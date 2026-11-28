@@ -683,7 +683,7 @@ test('encrypted backup restores each athlete’s saved description mode', async 
   } finally { restored.close(); }
 });
 
-test('encrypted backup round-trips warmup_preset, warmup_preset_item, and warmup_session_type_assignment', async () => {
+test('encrypted backup round-trips warmup_preset, warmup_preset_item, warmup_session_type_assignment, athlete_movement_grip_stance, and athlete_conditioning_preference', async () => {
   const livePath = join(mockLibraryDir, 'athlete_kinetics.db');
   const db = open(livePath);
   try {
@@ -695,6 +695,10 @@ test('encrypted backup round-trips warmup_preset, warmup_preset_item, and warmup
                (11, 1, 'custom_physio', NULL, NULL, NULL, 'Banded wall slide', 2, 'time', 30, 0, 'Slow lowering');
       INSERT INTO warmup_session_type_assignment (session_type, preset_id, updated_at_ms)
         VALUES ('upper', 11, 5000);
+      INSERT INTO athlete_movement_grip_stance (movement_id, grip_preset, stance_preset, updated_at_ms)
+        VALUES (8, 'cross_arm', 'heel_elevated', 5000);
+      INSERT INTO athlete_conditioning_preference (profile_id, tight_hips, tight_shoulders, tight_core, include_post_session_core_finisher, updated_at_ms)
+        VALUES (1, 1, 0, 1, 0, 5000);
     `);
   } finally { db.close(); }
 
@@ -703,10 +707,12 @@ test('encrypted backup round-trips warmup_preset, warmup_preset_item, and warmup
 
   const wiped = open(livePath);
   try {
-    wiped.exec('PRAGMA foreign_keys = ON; DELETE FROM warmup_preset;');
+    wiped.exec('PRAGMA foreign_keys = ON; DELETE FROM warmup_preset; DELETE FROM athlete_movement_grip_stance; DELETE FROM athlete_conditioning_preference;');
     expect(wiped.prepare('SELECT COUNT(*) AS c FROM warmup_preset').get().c).toBe(0);
     expect(wiped.prepare('SELECT COUNT(*) AS c FROM warmup_preset_item').get().c).toBe(0);
     expect(wiped.prepare('SELECT COUNT(*) AS c FROM warmup_session_type_assignment').get().c).toBe(0);
+    expect(wiped.prepare('SELECT COUNT(*) AS c FROM athlete_movement_grip_stance').get().c).toBe(0);
+    expect(wiped.prepare('SELECT COUNT(*) AS c FROM athlete_conditioning_preference').get().c).toBe(0);
   } finally { wiped.close(); }
 
   copyFileSync(mockSavedBackupPath, mockSelectedBackupPath);
@@ -728,6 +734,10 @@ test('encrypted backup round-trips warmup_preset, warmup_preset_item, and warmup
       ]);
     expect(restored.prepare('SELECT session_type, preset_id FROM warmup_session_type_assignment').all())
       .toEqual([{ session_type: 'upper', preset_id: 11 }]);
+    expect(restored.prepare('SELECT movement_id, grip_preset, stance_preset FROM athlete_movement_grip_stance').all())
+      .toEqual([{ movement_id: 8, grip_preset: 'cross_arm', stance_preset: 'heel_elevated' }]);
+    expect(restored.prepare('SELECT profile_id, tight_hips, tight_shoulders, tight_core, include_post_session_core_finisher FROM athlete_conditioning_preference').all())
+      .toEqual([{ profile_id: 1, tight_hips: 1, tight_shoulders: 0, tight_core: 1, include_post_session_core_finisher: 0 }]);
   } finally { restored.close(); }
 });
 
@@ -840,11 +850,11 @@ describe('every registered pre-upgrade schema restores, not only the first', () 
     expect(v81.fingerprint).not.toBe(v80.fingerprint);
     expect([v81.migrationSlot, v81.tableCount, v81.objectCount])
       .toEqual([82, v80.tableCount + 1, v80.objectCount + 1]);
-    // 083 adds four STRICT tables for athlete-owned warm-up presets & overrides.
+    // 083 adds six STRICT tables for athlete-owned warm-up presets, overrides, grip/stance & conditioning preferences.
     const v82 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 82);
     expect(v82).toBe(CURRENT);
     expect([v82.migrationSlot, v82.tableCount, v82.objectCount])
-      .toEqual([83, v81.tableCount + 4, v81.objectCount + 4]);
+      .toEqual([83, v81.tableCount + 6, v81.objectCount + 6]);
     expect(v70.fingerprint).not.toBe(v69.fingerprint);
     expect([v70.migrationSlot, v70.tableCount]).toEqual([71, v69.tableCount + 2]);
     expect(PRE_UPGRADE.length).toBeGreaterThanOrEqual(7);

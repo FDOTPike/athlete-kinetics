@@ -1,23 +1,21 @@
 /**
- * verify_warmup_presets.mjs — personalised warm-up presets & engine gate.
- *
- * Pins:
- *   [1] ratified bounds and verbatim WP-01..WP-29 copy constants;
- *   [2] draft validation bounds (24 presets, 12 items, 1..5 sets, 1..100 reps,
- *       5..1800 s, trimmed lengths, source-kind invariants);
- *   [3] session-type resolution precedence (override > specific > default > auto);
- *   [4] personalised protocol builder: null passthrough, all 3 purposes, all 4
- *       source kinds, includeRampSets true/false, safety/hold/capability
- *       withholding, all-withheld raise fallback, 240-char cueNote & max-dose
- *       parsePreparationProtocol round-trip, and WP-29 non-blocking over-cap note.
+ * verify_warmup_presets.mjs — personalised warm-up presets, movement autonomy,
+ * grip/stance presets, lift-class priority warm-ups, and core finishers gate.
  *
  * Run: npm run verify:preparation
  */
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const prep = require('./.build/preparationPolicy.js');
 const wp = require('./.build/warmupPresets.js');
+const cap = require('./.build/capabilityResolver.js');
+const tier = require('./.build/tierPolicy.js');
+const mag = require('./.build/movementAutonomyAndGrips.js');
+
+const ROOT = join(import.meta.dirname, '..', '..', '..');
 
 let fail = 0;
 const check = (label, ok, detail = '') => {
@@ -103,16 +101,32 @@ console.log('[1] ratified constants and verbatim copy');
       && wp.PREHAB_TARGET_LABEL.elbow_tendon === 'Elbow tendon'
       && wp.PREHAB_TARGET_LABEL.low_back_core === 'Lower back & trunk');
 
-  check('WP-01..WP-29 copy entries are present and exact',
+  check('WP-01..WP-29 + WP-17b + WP-19b copy entries are present and exact',
     wp.WARMUP_COPY['WP-01'] === 'WARM-UP PRESETS'
       && wp.WARMUP_COPY['WP-11'](3) === 'WARM-UP ITEMS (3 of 12)'
       && wp.WARMUP_COPY['WP-17'].presetCap === 'Up to 24 warm-up presets can be saved. Delete one to add another.'
+      && wp.WARMUP_COPY['WP-17b'] !== undefined
+      && Object.keys(wp.WARMUP_COPY['WP-17b']).length === 17
+      && wp.WARMUP_COPY['WP-17b'].presetNotFound === 'Warm-up preset not found.'
+      && wp.WARMUP_COPY['WP-17b'].presetReadbackFailed === 'Warm-up preset could not be read after saving.'
       && wp.WARMUP_COPY['WP-19'] === 'Automatic warm-up'
+      && wp.WARMUP_COPY['WP-19b'] === 'Use default'
       && wp.WARMUP_COPY['WP-21'](null) === 'Warm-up: Automatic warm-up'
       && wp.WARMUP_COPY['WP-21']('GPP') === 'Warm-up: GPP'
       && wp.WARMUP_COPY['WP-26'] === 'Move smoothly and stay within a comfortable range.'
       && wp.WARMUP_COPY['WP-29'](52, 12, 45)
         === 'This session is estimated at about 52 minutes including your 12-minute warm-up preset, which is over your 45-minute session limit. Your saved warm-up items were kept as written.');
+
+  // Negative invariant: validateWarmupPresetDraft must never return an inline literal error not in WP-17 / WP-17b.
+  const wpSource = readFileSync(join(ROOT, 'packages', 'inference', 'src', 'warmupPresets.ts'), 'utf8');
+  const validateBody = wpSource.slice(
+    wpSource.indexOf('export function validateWarmupPresetDraft'),
+    wpSource.indexOf('// ---------------------------------------------------------------------------\n// Resolution precedence'),
+  );
+  const inlineErrorLiterals = [...validateBody.matchAll(/error:\s*['"`]/g)];
+  check('negative invariant: validateWarmupPresetDraft contains zero unratified inline error string literals',
+    inlineErrorLiterals.length === 0,
+    `found=${inlineErrorLiterals.length}`);
 
   check('PREPARATION_CATALOG_DRILLS exposes the 8 built-in drills cleanly',
     Array.isArray(prep.PREPARATION_CATALOG_DRILLS)
@@ -136,8 +150,8 @@ console.log('[2] draft validation bounds');
 
   check('rejects missing name with exact WP-17 message',
     wp.validateWarmupPresetDraft({ ...validDraft, name: '   ' }, 0, false).error === wp.WARMUP_COPY['WP-17'].missingName);
-  check('rejects name > 60 chars',
-    wp.validateWarmupPresetDraft({ ...validDraft, name: 'a'.repeat(61) }, 0, false).ok === false);
+  check('rejects name > 60 chars with exact WP-17b message',
+    wp.validateWarmupPresetDraft({ ...validDraft, name: 'a'.repeat(61) }, 0, false).error === wp.WARMUP_COPY['WP-17b'].nameTooLong);
   check('rejects empty items with exact WP-17 message',
     wp.validateWarmupPresetDraft({ ...validDraft, items: [] }, 0, false).error === wp.WARMUP_COPY['WP-17'].emptyItems);
   check('rejects > 12 items with exact WP-17 message',
@@ -153,22 +167,23 @@ console.log('[2] draft validation bounds');
       ...validDraft,
       items: [item({ sourceKind: 'custom_physio', catalogDrillId: null, title: '  ' })],
     }, 0, false).error === wp.WARMUP_COPY['WP-17'].missingCustomTitle);
-  check('rejects title > 120 chars and cueNote > 240 chars',
-    wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ title: 'x'.repeat(121) })] }, 0, false).ok === false
-      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ cueNote: 'x'.repeat(241) })] }, 0, false).ok === false);
-  check('enforces sets 1..5, reps 1..100, seconds 5..1800',
-    wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ sets: 0 })] }, 0, false).ok === false
-      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ sets: 6 })] }, 0, false).ok === false
+  check('rejects title > 120 chars and cueNote > 240 chars with exact WP-17b messages',
+    wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ title: 'x'.repeat(121) })] }, 0, false).error === wp.WARMUP_COPY['WP-17b'].titleTooLong
+      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ cueNote: 'x'.repeat(241) })] }, 0, false).error === wp.WARMUP_COPY['WP-17b'].cueTooLong);
+  check('enforces sets 1..5, reps 1..100, seconds 5..1800 with WP-17b messages',
+    wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ sets: 0 })] }, 0, false).error === wp.WARMUP_COPY['WP-17b'].invalidSets
+      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ sets: 6 })] }, 0, false).error === wp.WARMUP_COPY['WP-17b'].invalidSets
       && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ sets: 5 })] }, 0, false).ok === true
-      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ doseKind: 'reps', doseAmount: 0 })] }, 0, false).ok === false
-      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ doseKind: 'reps', doseAmount: 101 })] }, 0, false).ok === false
+      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ doseKind: 'reps', doseAmount: 0 })] }, 0, false).error === wp.WARMUP_COPY['WP-17b'].invalidReps
+      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ doseKind: 'reps', doseAmount: 101 })] }, 0, false).error === wp.WARMUP_COPY['WP-17b'].invalidReps
       && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ doseKind: 'reps', doseAmount: 100 })] }, 0, false).ok === true
-      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ doseKind: 'time', doseAmount: 4 })] }, 0, false).ok === false
-      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ doseKind: 'time', doseAmount: 1801 })] }, 0, false).ok === false
+      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ doseKind: 'time', doseAmount: 4 })] }, 0, false).error === wp.WARMUP_COPY['WP-17b'].invalidSeconds
+      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ doseKind: 'time', doseAmount: 1801 })] }, 0, false).error === wp.WARMUP_COPY['WP-17b'].invalidSeconds
       && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ doseKind: 'time', doseAmount: 1800 })] }, 0, false).ok === true);
-  check('rejects malformed source-kind cross fields',
-    wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ catalogDrillId: 'missing.drill' })] }, 0, false).ok === false
-      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ sourceKind: 'library_movement', catalogDrillId: null, movementId: null })] }, 0, false).ok === false);
+  check('rejects malformed source-kind cross fields with WP-17b messages',
+    wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ catalogDrillId: 'missing.drill' })] }, 0, false).error === wp.WARMUP_COPY['WP-17b'].invalidCatalogDrill
+      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ sourceKind: 'library_movement', catalogDrillId: null, movementId: null })] }, 0, false).error === wp.WARMUP_COPY['WP-17b'].invalidLibraryMovement
+      && wp.validateWarmupPresetDraft({ ...validDraft, items: [item({ sourceKind: 'custom_physio', catalogDrillId: null, movementId: 1 })] }, 0, false).error === wp.WARMUP_COPY['WP-17b'].invalidCustomRefs);
 }
 
 // --- [3] session-type resolution precedence ----------------------------------
@@ -224,7 +239,7 @@ console.log('[3] session-type resolution precedence');
     }) === null);
 }
 
-// --- [4] personalised protocol builder ---------------------------------------
+// --- [4] personalised protocol builder + CodeRabbit fixes --------------------
 console.log('[4] personalised protocol builder');
 {
   const input = baseInput();
@@ -265,6 +280,53 @@ console.log('[4] personalised protocol builder');
   check('240-char cueNote round-trips through parsePreparationProtocol',
     JSON.stringify(prep.parsePreparationProtocol(JSON.stringify(built))) === JSON.stringify(built));
 
+  // CodeRabbit Fix 2: lower-limb seated adaptation on saved raise.easy_movement
+  const seatedRaise = wp.buildPersonalisedPreparationProtocol({
+    ...input,
+    restrictedJoints: ['knee'],
+    preset: preset({
+      includeRampSets: false,
+      items: [item({ sourceKind: 'catalog_drill', catalogDrillId: 'raise.easy_movement', title: 'Easy movement and breathing', doseKind: 'time', doseAmount: 180, perSide: false })],
+    }),
+  });
+  check('CodeRabbit fix: saved raise.easy_movement applies lower-limb seated adaptation when knee/hip/ankle restricted',
+    /seated arm cycling/.test(seatedRaise.items[0].instruction)
+      && /seated, with gentle arm swings/.test(seatedRaise.items[0].regression ?? ''));
+
+  // CodeRabbit Fix 3: preferLoadedAnchor skips leading unloaded bodyweight squat to ramp Competition Squat
+  const loadedAfterBodyweight = wp.buildPersonalisedPreparationProtocol({
+    ...input,
+    slots: [
+      { movementId: 28, movementName: 'Bodyweight Squat', pattern: 'squat', isCompound: true, externallyLoaded: false, target: { kind: 'reps', reps: 10 } },
+      { movementId: 1, movementName: 'Competition Squat', pattern: 'squat', isCompound: true, externallyLoaded: true, target: { kind: 'reps', reps: 5 } },
+    ],
+    preset: preset({
+      includeRampSets: true,
+      items: [item({ sourceKind: 'catalog_drill', catalogDrillId: 'mobilise.arm_circles', title: 'Arm circles', perSide: false })],
+    }),
+  });
+  check('CodeRabbit fix: includeRampSets prefers first eligible externally-loaded rep movement over leading bodyweight slot',
+    loadedAfterBodyweight.items.some((it) => it.stage === 'rehearse' && it.movementId === 1)
+      && loadedAfterBodyweight.items.filter((it) => it.stage === 'ramp').map((it) => it.movementId).join(',') === '1,1'
+      && loadedAfterBodyweight.basis.includes('First movement prepared: Competition Squat.'));
+
+  // Physio/athlete autonomy: custom_physio never withheld by tier or niggles
+  const physioAutonomy = wp.buildPersonalisedPreparationProtocol({
+    ...input,
+    tier: 'beginner',
+    restrictedJoints: ['knee', 'hip', 'ankle', 'shoulder', 'elbow', 'wrist', 'lower_back'],
+    excludedMovements: new Map([[1, { reasonCode: 'support_hold', detail: 'Hold' }]]),
+    preset: preset({
+      purpose: 'rehab',
+      includeRampSets: false,
+      items: [item({ sourceKind: 'custom_physio', catalogDrillId: null, title: 'Physio tendon slide', sets: 2, doseKind: 'reps', doseAmount: 12, perSide: true })],
+    }),
+  });
+  check('custom_physio is never withheld by beginner tier or automated niggle heuristics and carries PREHAB_STOP_RULE',
+    physioAutonomy.items.length === 1
+      && physioAutonomy.omitted.length === 0
+      && physioAutonomy.items[0].stopInstruction.includes('Stop the set if pain rises above 3/10'));
+
   const noRamp = wp.buildPersonalisedPreparationProtocol({
     ...input,
     preset: preset({ purpose: 'gpp', weaknessTarget: null, includeRampSets: false, items: [item({ sourceKind: 'catalog_drill', catalogDrillId: 'mobilise.arm_circles', title: 'Arm circles', perSide: false })] }),
@@ -272,7 +334,6 @@ console.log('[4] personalised protocol builder');
   check('includeRampSets=false emits no rehearse or ramp items',
     noRamp.items.length === 1 && !noRamp.items.some((it) => it.stage === 'rehearse' || it.stage === 'ramp'));
 
-  // Withholding on restrictedJoints + held movement + excluded movement
   const gated = wp.buildPersonalisedPreparationProtocol({
     ...input,
     restrictedJoints: ['knee'],
@@ -295,7 +356,6 @@ console.log('[4] personalised protocol builder');
       && gated.omitted.some((o) => o.reasonCode === 'support_hold')
       && JSON.stringify(prep.parsePreparationProtocol(JSON.stringify(gated))) === JSON.stringify(gated));
 
-  // WP-29 non-blocking over-cap note without dropping items
   const overCap = wp.buildPersonalisedPreparationProtocol({
     ...input,
     mainWorkMin: 40,
@@ -315,7 +375,6 @@ console.log('[4] personalised protocol builder');
       && overCap.notes.some((n) => /kept as written\./.test(n))
       && overCap.notes.some((n) => /eased/.test(n)));
 
-  // Max-bound 5 sets x 1800s round-trips safely
   const maxDose = wp.buildPersonalisedPreparationProtocol({
     ...input,
     preset: preset({
@@ -329,6 +388,202 @@ console.log('[4] personalised protocol builder');
   check('formatPresetItemDose formats WP-25 for sets > 1 and bare dose for sets === 1',
     wp.formatPresetItemDose(item({ sets: 3, doseKind: 'reps', doseAmount: 12, perSide: true })) === '3 sets · 12 reps each side'
       && wp.formatPresetItemDose(item({ sets: 1, doseKind: 'time', doseAmount: 30, perSide: false })) === '30 seconds');
+}
+
+// --- [5] movement autonomy, readiness guidelines & grip/stance presets --------
+console.log('[5] movement autonomy, readiness guidelines & grip/stance presets');
+{
+  check('isDifficultyAllowed keeps auto strict while athlete_selected admits Advanced for beginner',
+    tier.isDifficultyAllowed('beginner', 'Advanced', false, 'weight_room', false) === false
+      && tier.isDifficultyAllowed('beginner', 'Advanced', false, 'weight_room', false, 'auto') === false
+      && tier.isDifficultyAllowed('beginner', 'Advanced', false, 'weight_room', false, 'athlete_selected') === true);
+
+  const movements = [
+    { movementId: 8, difficulty: 'Intermediate', beginnerOk: false, sportTracking: false, requiredEquipment: ['barbell'] },
+    { movementId: 81, difficulty: 'Advanced', beginnerOk: false, sportTracking: false, requiredEquipment: ['barbell'] },
+    { movementId: 14, difficulty: 'Beginner', beginnerOk: true, sportTracking: false, requiredEquipment: ['kettlebell'] },
+  ];
+  const autoAvail = cap.resolveMovementAvailability({
+    movements,
+    edges: [{ prerequisiteMovementId: 14, movementId: 8, relationship: 'prerequisite', minSessions: 2, minSetsPerSession: 3, minValue: 8, valueKind: 'reps', maxRpe: 8, requiresAttestation: false }],
+    evidence: [],
+    attestedEdgeKeys: new Set(),
+    priorExperienceMovementIds: new Set(),
+    trainingAge: 'beginner',
+    accessContext: 'weight_room',
+    equipment: new Set(['barbell', 'kettlebell']),
+    safetyExcludedMovementIds: new Set(),
+  });
+  check('default auto availability still marks un-evidenced / above-tier movements teaching_only',
+    autoAvail.find((m) => m.movementId === 8)?.state === 'teaching_only'
+      && autoAvail.find((m) => m.movementId === 81)?.state === 'teaching_only'
+      && autoAvail.find((m) => m.movementId === 81)?.advisoryTierElevated === false);
+
+  const manualAvail = cap.resolveMovementAvailability({
+    movements,
+    edges: [{ prerequisiteMovementId: 14, movementId: 8, relationship: 'prerequisite', minSessions: 2, minSetsPerSession: 3, minValue: 8, valueKind: 'reps', maxRpe: 8, requiresAttestation: false }],
+    evidence: [],
+    attestedEdgeKeys: new Set(),
+    priorExperienceMovementIds: new Set(),
+    trainingAge: 'beginner',
+    accessContext: 'weight_room',
+    equipment: new Set(['barbell', 'kettlebell']),
+    safetyExcludedMovementIds: new Set(),
+    selectionOrigin: 'athlete_selected',
+  });
+  check('athlete_selected makes barbell/Advanced available when equipment+safety clear, flagging advisoryTierElevated',
+    manualAvail.find((m) => m.movementId === 8)?.state === 'available'
+      && manualAvail.find((m) => m.movementId === 8)?.advisoryTierElevated === true
+      && manualAvail.find((m) => m.movementId === 81)?.state === 'available'
+      && manualAvail.find((m) => m.movementId === 81)?.advisoryTierElevated === true
+      && manualAvail.find((m) => m.movementId === 14)?.advisoryTierElevated === false);
+
+  const manualNoBarbell = cap.resolveMovementAvailability({
+    movements,
+    edges: [],
+    evidence: [],
+    attestedEdgeKeys: new Set(),
+    priorExperienceMovementIds: new Set(),
+    trainingAge: 'beginner',
+    accessContext: 'weight_room',
+    equipment: new Set(['kettlebell']),
+    safetyExcludedMovementIds: new Set([14]),
+    selectionOrigin: 'athlete_selected',
+  });
+  check('athlete_selected still respects equipment and safety exclusions',
+    manualNoBarbell.find((m) => m.movementId === 8)?.reasons.includes('equipment')
+      && manualNoBarbell.find((m) => m.movementId === 14)?.reasons.includes('safety'));
+
+  const frontSquatGuide = mag.getMovementReadinessGuidelines({
+    movementId: 8,
+    pattern: 'squat',
+    difficulty: 'Intermediate',
+    beginnerOk: false,
+    trainingAge: 'beginner',
+  });
+  check('Front Squat family returns curated MA-07 benchmarks for beginner/intermediate',
+    frontSquatGuide !== null
+      && frontSquatGuide.heading === mag.MOVEMENT_AUTONOMY_COPY['MA-01']
+      && frontSquatGuide.sections.some((s) => /Cross-arm, Straps, or Zombie/.test(s.body))
+      && [205, 208, 48, 81].every((id) => mag.getMovementReadinessGuidelines({ movementId: id, pattern: 'squat', difficulty: 'Intermediate', trainingAge: 'intermediate' }) !== null));
+
+  const fallbackUpper = mag.getMovementReadinessGuidelines({
+    movementId: 99,
+    pattern: 'push_h',
+    difficulty: 'Advanced',
+    beginnerOk: false,
+    trainingAge: 'beginner',
+  });
+  check('above-tier non-front-squat movement returns general fallback benchmarks with upper-body label',
+    fallbackUpper !== null
+      && fallbackUpper.sections.some((s) => s.label === mag.MOVEMENT_AUTONOMY_COPY['MA-06']));
+
+  const fsOpts = mag.getSupportedGripAndStanceOptions(8);
+  const antOpts = mag.getSupportedGripAndStanceOptions(14);
+  const bsOpts = mag.getSupportedGripAndStanceOptions(1);
+  check('grip & stance presets cover Front Squat (8,205,208), Anterior (14,48,81), and Back Squat (1,38,123,140,299)',
+    fsOpts?.grips.map((g) => g.id).join(',') === 'front_rack,cross_arm,straps,zombie'
+      && fsOpts?.stances.map((s) => s.id).join(',') === 'standard,narrow,wide,heel_elevated'
+      && [205, 208].every((id) => mag.getSupportedGripAndStanceOptions(id)?.grips.length === 4)
+      && antOpts?.grips.map((g) => g.id).join(',') === 'standard_anterior,counterbalance_reach'
+      && [48, 81].every((id) => mag.getSupportedGripAndStanceOptions(id)?.grips.length === 2)
+      && bsOpts?.grips.map((g) => g.id).join(',') === 'high_bar,low_bar'
+      && [38, 123, 140, 299].every((id) => mag.getSupportedGripAndStanceOptions(id)?.grips.length === 2)
+      && mag.getSupportedGripAndStanceOptions(26) === null);
+}
+
+// --- [6] lift-class priority warm-ups, conditioning & core finishers ---------
+console.log('[6] lift-class priority warm-ups, conditioning & core finishers');
+{
+  check('built-in templates validate cleanly through validateWarmupPresetDraft',
+    Object.values(mag.BUILT_IN_CLASS_PRESETS).every((tpl) => wp.validateWarmupPresetDraft(tpl, 0, false).ok)
+      && Object.values(mag.BUILT_IN_CONDITIONING_ADDONS).every((tpl) => wp.validateWarmupPresetDraft(tpl, 0, false).ok));
+
+  // Squat + Bench priority merger + core conditioning
+  const squatBench = mag.mergeMovementClassAndConditioningProtocol({
+    ...baseInput({
+      slots: [
+        { movementId: 1, movementName: 'Competition Squat', pattern: 'squat', isCompound: true, externallyLoaded: true, target: { kind: 'reps', reps: 5 } },
+        { movementId: 2, movementName: 'Competition Bench', pattern: 'push_h', isCompound: true, externallyLoaded: true, target: { kind: 'reps', reps: 5 } },
+      ],
+    }),
+    preset: null,
+    useClassPriorityWhenAuto: true,
+    conditioning: { tightHips: false, tightShoulders: false, tightCore: true },
+  });
+  check('Squat+Bench merger emits single 120s raise, top Squat+Bench drills, Plank 2x30s + Side Plank 2x10s/side, and ramp sets',
+    squatBench.items.filter((i) => i.itemId === 'raise.easy_movement').length === 1
+      && squatBench.items.find((i) => i.itemId === 'raise.easy_movement')?.dose.seconds === 120
+      && squatBench.items.some((i) => i.itemId === 'mobilise.leg_swings')
+      && squatBench.items.some((i) => i.itemId === 'mobilise.arm_circles')
+      && squatBench.items.some((i) => i.movementId === 26 && i.title.includes('(2 sets)') && i.dose.seconds === 30)
+      && squatBench.items.some((i) => i.title.includes('Side Plank (2 sets)') && i.dose.seconds === 10 && i.dose.perSide === true)
+      && squatBench.items.some((i) => i.stage === 'ramp')
+      && JSON.stringify(prep.parsePreparationProtocol(JSON.stringify(squatBench))) === JSON.stringify(squatBench));
+
+  // Squat + Deadlift deduplication
+  const squatDeadlift = mag.mergeMovementClassAndConditioningProtocol({
+    ...baseInput({
+      slots: [
+        { movementId: 1, movementName: 'Competition Squat', pattern: 'squat', isCompound: true, externallyLoaded: true, target: { kind: 'reps', reps: 5 } },
+        { movementId: 3, movementName: 'Deadlift', pattern: 'hinge', isCompound: true, externallyLoaded: true, target: { kind: 'reps', reps: 5 } },
+      ],
+    }),
+    preset: null,
+    useClassPriorityWhenAuto: true,
+    conditioning: { tightHips: true, tightShoulders: false, tightCore: false },
+  });
+  check('Squat+Deadlift deduplicates overlapping lower-body mobility and includes tightHips conditioning',
+    squatDeadlift.items.filter((i) => i.itemId === 'raise.easy_movement').length === 1
+      && squatDeadlift.items.some((i) => i.itemId === 'mobilise.leg_swings')
+      && !squatDeadlift.items.some((i) => i.itemId === 'mobilise.hip_hinge_reach')
+      && squatDeadlift.items.some((i) => i.movementId === 18)
+      && squatDeadlift.items.some((i) => i.movementId === 75)
+      && JSON.stringify(prep.parsePreparationProtocol(JSON.stringify(squatDeadlift))) === JSON.stringify(squatDeadlift));
+
+  // Bench-only + tightCore -> Reverse Plank 2x20s
+  const benchCore = mag.mergeMovementClassAndConditioningProtocol({
+    ...baseInput({
+      slots: [
+        { movementId: 2, movementName: 'Competition Bench', pattern: 'push_h', isCompound: true, externallyLoaded: true, target: { kind: 'reps', reps: 5 } },
+      ],
+    }),
+    preset: null,
+    conditioning: { tightHips: false, tightShoulders: true, tightCore: true },
+  });
+  check('Bench-only with tightCore emits Reverse Plank 2x20s (not Front Plank) + shoulder conditioning',
+    benchCore.items.some((i) => i.title.includes('Reverse Plank (2 sets)') && i.dose.seconds === 20)
+      && !benchCore.items.some((i) => i.movementId === 26)
+      && benchCore.items.some((i) => i.title.includes('Y-T-W'))
+      && JSON.stringify(prep.parsePreparationProtocol(JSON.stringify(benchCore))) === JSON.stringify(benchCore));
+
+  // Auto passthrough when preset === null and no conditioning flags and !useClassPriorityWhenAuto
+  const autoPass = mag.mergeMovementClassAndConditioningProtocol({
+    ...baseInput(),
+    preset: null,
+  });
+  check('preset=null without conditioning or class-priority delegates identically to buildPreparationProtocol',
+    JSON.stringify(autoPass) === JSON.stringify(prep.buildPreparationProtocol(baseInput())));
+
+  // Core finishers
+  const squatSlot = { movementId: 1, name: 'Competition Squat', pattern: 'squat', isCompound: true };
+  const deadliftSlot = { movementId: 3, name: 'Deadlift', pattern: 'hinge', isCompound: true };
+  const benchSlot = { movementId: 2, name: 'Competition Bench', pattern: 'push_h', isCompound: true };
+
+  const fSquat = mag.resolvePostSessionCoreFinisher({ trainingAge: 'intermediate', includeOverride: null, slots: [squatSlot] });
+  const fDead = mag.resolvePostSessionCoreFinisher({ trainingAge: 'advanced', includeOverride: null, slots: [deadliftSlot] });
+  const fCombined = mag.resolvePostSessionCoreFinisher({ trainingAge: 'intermediate', includeOverride: null, slots: [squatSlot, deadliftSlot] });
+  const fBench = mag.resolvePostSessionCoreFinisher({ trainingAge: 'elite', includeOverride: null, slots: [benchSlot] });
+  const fBeginnerDefault = mag.resolvePostSessionCoreFinisher({ trainingAge: 'beginner', includeOverride: null, slots: [squatSlot] });
+  const fBeginnerOptIn = mag.resolvePostSessionCoreFinisher({ trainingAge: 'beginner', includeOverride: true, slots: [squatSlot] });
+
+  check('resolvePostSessionCoreFinisher handles single-lift, combined down-scaling, bench-only, and beginner default/opt-in',
+    fSquat?.kind === 'standard_axial' && fSquat.sets === 2 && fSquat.minSeconds === 20 && fSquat.maxSeconds === 30 && fSquat.copy === mag.CORE_FINISHER_COPY['CF-03']
+      && fDead?.kind === 'standard_axial'
+      && fCombined?.kind === 'downscaled_combined_axial' && fCombined.sets === 1 && fCombined.minSeconds === 10 && fCombined.maxSeconds === 15 && fCombined.copy === mag.CORE_FINISHER_COPY['CF-04']
+      && fBench === null
+      && fBeginnerDefault === null
+      && fBeginnerOptIn?.kind === 'standard_axial');
 }
 
 console.log(`\n${fail === 0 ? 'ALL CHECKS PASSED' : `${fail} CHECK(S) FAILED`}`);

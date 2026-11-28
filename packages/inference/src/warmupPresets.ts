@@ -18,9 +18,12 @@ import {
   type PrehabTargetId,
 } from './prehabCatalog';
 import {
+  LOWER_LIMB_JOINTS,
   PREPARATION_CATALOG_DRILLS,
   PREPARATION_HELD_MOVEMENT_IDS,
   PREPARATION_PROTOCOL_VERSION,
+  SEATED_RAISE_INSTRUCTION,
+  SEATED_RAISE_REGRESSION,
   STOP_GENERAL,
   STOP_JOINT,
   buildFirstMovementRehearsalAndRamp,
@@ -215,11 +218,31 @@ export const WARMUP_COPY = {
     presetCap: 'Up to 24 warm-up presets can be saved. Delete one to add another.',
     itemCap: 'Each preset holds up to 12 items.',
   },
+  'WP-17b': {
+    nameTooLong: 'Preset name must be 60 characters or fewer.',
+    invalidPurpose: 'Warm-up purpose is not recognised.',
+    invalidTarget: 'Target area is not recognised.',
+    invalidSourceKind: 'Warm-up item source kind is not recognised.',
+    titleTooLong: 'Item name must be 120 characters or fewer.',
+    invalidSets: 'Sets must be between 1 and 5.',
+    invalidReps: 'Reps must be between 1 and 100.',
+    invalidSeconds: 'Seconds must be between 5 and 1800.',
+    invalidDoseKind: 'Dose kind must be reps or time.',
+    cueTooLong: 'Cue or physio note must be 240 characters or fewer.',
+    invalidCatalogDrill: 'Built-in drill reference is invalid.',
+    invalidPrehabTarget: 'Prehab target reference is invalid.',
+    invalidPrehabMovement: 'Prehab movement reference is invalid.',
+    invalidLibraryMovement: 'Exercise library reference is invalid.',
+    invalidCustomRefs: 'Custom physio item cannot reference a catalogue or library id.',
+    presetNotFound: 'Warm-up preset not found.',
+    presetReadbackFailed: 'Warm-up preset could not be read after saving.',
+  },
   'WP-18': {
     heading: 'SESSION WARM-UP DEFAULTS',
     hint: 'Choose which preset runs for each session type. Specific session types override Default.',
   },
   'WP-19': 'Automatic warm-up',
+  'WP-19b': 'Use default',
   'WP-20': WARMUP_SESSION_TYPE_LABEL,
   'WP-21': (activePresetName: string | null): string => `Warm-up: ${activePresetName ?? 'Automatic warm-up'}`,
   'WP-22': 'Change warm-up',
@@ -363,13 +386,13 @@ export function validateWarmupPresetDraft(
     return { ok: false, error: WARMUP_COPY['WP-17'].missingName };
   }
   if (name.length > PRESET_NAME_MAX_LEN) {
-    return { ok: false, error: `Preset name must be ${PRESET_NAME_MAX_LEN} characters or fewer.` };
+    return { ok: false, error: WARMUP_COPY['WP-17b'].nameTooLong };
   }
   if (!isWarmupPurpose(draft.purpose)) {
-    return { ok: false, error: 'Warm-up purpose is not recognised.' };
+    return { ok: false, error: WARMUP_COPY['WP-17b'].invalidPurpose };
   }
   if (draft.weaknessTarget !== null && !isWarmupWeaknessTarget(draft.weaknessTarget)) {
-    return { ok: false, error: 'Target area is not recognised.' };
+    return { ok: false, error: WARMUP_COPY['WP-17b'].invalidTarget };
   }
   if (!Array.isArray(draft.items) || draft.items.length === 0) {
     return { ok: false, error: WARMUP_COPY['WP-17'].emptyItems };
@@ -382,40 +405,40 @@ export function validateWarmupPresetDraft(
   for (let index = 0; index < draft.items.length; index += 1) {
     const raw = draft.items[index]!;
     if (!SOURCE_KIND_SET.has(raw.sourceKind)) {
-      return { ok: false, error: 'Warm-up item source kind is not recognised.' };
+      return { ok: false, error: WARMUP_COPY['WP-17b'].invalidSourceKind };
     }
     const title = typeof raw.title === 'string' ? raw.title.trim() : '';
     if (title.length < CUSTOM_DRILL_TITLE_MIN_LEN) {
       return { ok: false, error: WARMUP_COPY['WP-17'].missingCustomTitle };
     }
     if (title.length > CUSTOM_DRILL_TITLE_MAX_LEN) {
-      return { ok: false, error: `Item name must be ${CUSTOM_DRILL_TITLE_MAX_LEN} characters or fewer.` };
+      return { ok: false, error: WARMUP_COPY['WP-17b'].titleTooLong };
     }
     if (!Number.isInteger(raw.sets) || raw.sets < PRESET_ITEM_SETS_MIN || raw.sets > PRESET_ITEM_SETS_MAX) {
-      return { ok: false, error: `Sets must be between ${PRESET_ITEM_SETS_MIN} and ${PRESET_ITEM_SETS_MAX}.` };
+      return { ok: false, error: WARMUP_COPY['WP-17b'].invalidSets };
     }
     if (raw.doseKind === 'reps') {
       if (!Number.isInteger(raw.doseAmount) || raw.doseAmount < PRESET_DOSE_REPS_MIN || raw.doseAmount > PRESET_DOSE_REPS_MAX) {
-        return { ok: false, error: `Reps must be between ${PRESET_DOSE_REPS_MIN} and ${PRESET_DOSE_REPS_MAX}.` };
+        return { ok: false, error: WARMUP_COPY['WP-17b'].invalidReps };
       }
     } else if (raw.doseKind === 'time') {
       if (!Number.isInteger(raw.doseAmount) || raw.doseAmount < PRESET_DOSE_SECONDS_MIN || raw.doseAmount > PRESET_DOSE_SECONDS_MAX) {
-        return { ok: false, error: `Seconds must be between ${PRESET_DOSE_SECONDS_MIN} and ${PRESET_DOSE_SECONDS_MAX}.` };
+        return { ok: false, error: WARMUP_COPY['WP-17b'].invalidSeconds };
       }
     } else {
-      return { ok: false, error: 'Dose kind must be reps or time.' };
+      return { ok: false, error: WARMUP_COPY['WP-17b'].invalidDoseKind };
     }
 
     const cueRaw = raw.cueNote === null || raw.cueNote === undefined ? '' : raw.cueNote.trim();
     if (cueRaw.length > CUE_NOTE_MAX_LEN) {
-      return { ok: false, error: `Cue or physio note must be ${CUE_NOTE_MAX_LEN} characters or fewer.` };
+      return { ok: false, error: WARMUP_COPY['WP-17b'].cueTooLong };
     }
     const cueNote = cueRaw.length > 0 ? cueRaw : null;
 
     if (raw.sourceKind === 'catalog_drill') {
       const drillId = typeof raw.catalogDrillId === 'string' ? raw.catalogDrillId.trim() : '';
       if (!CATALOG_DRILL_BY_ID.has(drillId) || raw.prehabTargetId !== null || raw.movementId !== null) {
-        return { ok: false, error: 'Built-in drill reference is invalid.' };
+        return { ok: false, error: WARMUP_COPY['WP-17b'].invalidCatalogDrill };
       }
       normalisedItems.push({
         itemOrder: index,
@@ -432,10 +455,10 @@ export function validateWarmupPresetDraft(
       });
     } else if (raw.sourceKind === 'prehab_target') {
       if (!isPrehabTargetId(raw.prehabTargetId) || raw.catalogDrillId !== null) {
-        return { ok: false, error: 'Prehab target reference is invalid.' };
+        return { ok: false, error: WARMUP_COPY['WP-17b'].invalidPrehabTarget };
       }
       if (raw.movementId !== null && (!Number.isInteger(raw.movementId) || raw.movementId <= 0)) {
-        return { ok: false, error: 'Prehab movement reference is invalid.' };
+        return { ok: false, error: WARMUP_COPY['WP-17b'].invalidPrehabMovement };
       }
       normalisedItems.push({
         itemOrder: index,
@@ -458,7 +481,7 @@ export function validateWarmupPresetDraft(
         || raw.catalogDrillId !== null
         || raw.prehabTargetId !== null
       ) {
-        return { ok: false, error: 'Exercise library reference is invalid.' };
+        return { ok: false, error: WARMUP_COPY['WP-17b'].invalidLibraryMovement };
       }
       normalisedItems.push({
         itemOrder: index,
@@ -475,7 +498,7 @@ export function validateWarmupPresetDraft(
       });
     } else {
       if (raw.catalogDrillId !== null || raw.prehabTargetId !== null || raw.movementId !== null) {
-        return { ok: false, error: 'Custom physio item cannot reference a catalogue or library id.' };
+        return { ok: false, error: WARMUP_COPY['WP-17b'].invalidCustomRefs };
       }
       normalisedItems.push({
         itemOrder: index,
@@ -633,7 +656,10 @@ export function buildPersonalisedPreparationProtocol(
         continue;
       }
       rawEstimateTotalSeconds += rawSeconds;
-      const instructionBase = trimmedCue !== null ? `${drill.instruction} ${trimmedCue}` : drill.instruction;
+      const lowerLimbRestricted =
+        drill.itemId === 'raise.easy_movement' && LOWER_LIMB_JOINTS.some((joint) => restricted.has(joint));
+      const baseInstruction = lowerLimbRestricted ? SEATED_RAISE_INSTRUCTION : drill.instruction;
+      const instructionBase = trimmedCue !== null ? `${baseInstruction} ${trimmedCue}` : baseInstruction;
       items.push({
         itemId: drill.itemId,
         itemRevision: drill.itemRevision,
@@ -642,7 +668,7 @@ export function buildPersonalisedPreparationProtocol(
         instruction: formatInstruction(instructionBase),
         cue: formatCue(trimmedCue, drill.cue),
         stopInstruction: drill.stopInstruction,
-        regression: drill.regression,
+        regression: lowerLimbRestricted ? SEATED_RAISE_REGRESSION : drill.regression,
         dose,
         movementId: null,
         effort: drill.effort,
@@ -745,6 +771,7 @@ export function buildPersonalisedPreparationProtocol(
       slots: input.slots,
       excludedMovements: input.excludedMovements,
       includeFirstChoiceWhenEmpty: false,
+      preferLoadedAnchor: true,
     });
     omitted.push(...anchorOmitted);
     if (anchor !== null) {

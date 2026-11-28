@@ -217,7 +217,10 @@ export interface PreparationCatalogDrill {
 export const STOP_GENERAL = 'Stop if you feel chest pain, dizziness or unusual breathlessness, and do not start the session.';
 export const STOP_JOINT = 'Stop the drill if it causes sharp or increasing pain, and skip it.';
 
-const LOWER_LIMB_JOINTS: readonly Joint[] = ['knee', 'hip', 'ankle'];
+export const LOWER_LIMB_JOINTS: readonly Joint[] = ['knee', 'hip', 'ankle'];
+export const SEATED_RAISE_INSTRUCTION =
+  'Use an option that keeps weight off the sore area, such as easy seated arm cycling or seated marching with the comfortable leg. Keep a pace where you could hold a conversation.';
+export const SEATED_RAISE_REGRESSION = 'Slow, relaxed breathing while seated, with gentle arm swings.';
 
 const DRILLS = {
   raise: {
@@ -419,6 +422,7 @@ export function buildFirstMovementRehearsalAndRamp(input: {
   readonly slots: readonly PreparationMainSlot[];
   readonly excludedMovements: PreparationInput['excludedMovements'];
   readonly includeFirstChoiceWhenEmpty?: boolean;
+  readonly preferLoadedAnchor?: boolean;
 }): {
   readonly anchor: PreparationMainSlot | null;
   readonly rehearse: PreparationItem | null;
@@ -426,21 +430,33 @@ export function buildFirstMovementRehearsalAndRamp(input: {
   readonly omitted: readonly PreparationOmission[];
 } {
   const omitted: PreparationOmission[] = [];
+  const checkedSlots = new Set<PreparationMainSlot>();
   const usable = (slot: PreparationMainSlot): boolean => {
     const held = PREPARATION_HELD_MOVEMENT_IDS.get(slot.movementId);
     if (held !== undefined) {
-      omitted.push({ itemId: 'rehearse.session_movement', movementId: slot.movementId, reasonCode: 'movement_hold', detail: `${slot.movementName}: ${held}` });
+      if (!checkedSlots.has(slot)) {
+        checkedSlots.add(slot);
+        omitted.push({ itemId: 'rehearse.session_movement', movementId: slot.movementId, reasonCode: 'movement_hold', detail: `${slot.movementName}: ${held}` });
+      }
       return false;
     }
     const excluded = input.excludedMovements.get(slot.movementId);
     if (excluded !== undefined) {
-      omitted.push({ itemId: 'rehearse.session_movement', movementId: slot.movementId, reasonCode: excluded.reasonCode, detail: `${slot.movementName}: ${excluded.detail}` });
+      if (!checkedSlots.has(slot)) {
+        checkedSlots.add(slot);
+        omitted.push({ itemId: 'rehearse.session_movement', movementId: slot.movementId, reasonCode: excluded.reasonCode, detail: `${slot.movementName}: ${excluded.detail}` });
+      }
       return false;
     }
+    checkedSlots.add(slot);
     return true;
   };
   const compoundFirst = [...input.slots.filter((slot) => slot.isCompound), ...input.slots.filter((slot) => !slot.isCompound)];
-  const anchor = compoundFirst.find(usable) ?? null;
+  const anchor = input.preferLoadedAnchor === true
+    ? (input.slots.find((slot) => slot.externallyLoaded && slot.target.kind === 'reps' && usable(slot))
+      ?? compoundFirst.find(usable)
+      ?? null)
+    : (compoundFirst.find(usable) ?? null);
 
   let rehearse: PreparationItem | null = null;
   const ramp: PreparationItem[] = [];
@@ -542,8 +558,8 @@ export function buildPreparationProtocol(input: PreparationInput): PreparationPr
   const raise: PreparationItem = {
     ...drillItem(DRILLS.raise, { kind: 'time', seconds: raiseSeconds, perSide: false }),
     ...(lowerLimbRestricted ? {
-      instruction: 'Use an option that keeps weight off the sore area, such as easy seated arm cycling or seated marching with the comfortable leg. Keep a pace where you could hold a conversation.',
-      regression: 'Slow, relaxed breathing while seated, with gentle arm swings.',
+      instruction: SEATED_RAISE_INSTRUCTION,
+      regression: SEATED_RAISE_REGRESSION,
     } : {}),
   };
 
