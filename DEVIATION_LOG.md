@@ -818,3 +818,18 @@ unusable, hold #389 until fresh qualifying evidence is available.
 Release promotion requires the final candidate's own sealed evidence
 and a successful `verify:release` against its live candidate manifest.
 Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
+
+## 2026-11-29 — Movement Autonomy, Grip/Stance Presets, Class Warm-Ups & Post-Session Core Finishers (A3, A4)
+
+1. **Movement Autonomy (`selectionOrigin: 'athlete_selected'`):**
+   - App-chosen routes (`blockGenerator.ts`, `movementRanking.ts`, automatic `substitution.ts`, `seedFreeFormSessionPlan`, and automatic `buildPreparationProtocol`) keep `isDifficultyAllowed` (`Beginner` / `Intermediate` / `Advanced`) strictly enforced.
+   - Athlete-, coach-, and physio-selected routes (`RoutineTemplateBuilder`, manual session additions/swaps, warm-up presets, and `custom_physio`) admit movements across all difficulty tiers (`selectionOrigin: 'athlete_selected'`) when equipment and safety checks clear, surfacing non-blocking readiness and prerequisite benchmarks (`MA-01`..`MA-07` in `packages/inference/src/movementAutonomyAndGrips.ts`) instead of hard locks.
+   - `custom_physio` warm-up items precede tier and automated niggle heuristics and always carry `PREHAB_STOP_RULE`.
+
+2. **Grip & Stance Presets (`athlete_movement_grip_stance`):**
+   - Migration `083_warmup_presets.sql` adds `athlete_movement_grip_stance` (`movement_id PRIMARY KEY`, `grip_preset`, `stance_preset`) for Front Squat family (`8`, `205`, `208`), anterior squat holds (`14`, `48`, `81`), and back squat variants (`1`, `38`, `123`, `140`, `299`), leaving the canonical `MovementPreview` artwork unchanged alongside `GS-01`..`GS-07` cue copy.
+
+3. **Lift-Class Priority Warm-Ups, Tight-Area Conditioning & Post-Session Core Finishers (`athlete_conditioning_preference`):**
+   - Migration `083_warmup_presets.sql` adds `athlete_conditioning_preference` (`profile_id = 1`, `tight_hips`, `tight_shoulders`, `tight_core`, `include_post_session_core_finisher`), preserved across `resetTrainingData` and encrypted backups.
+   - Multi-lift sessions run one `120s` pulse raiser, deduplicated top-priority lift-class drills, lift-complementary conditioning add-ons (`Plank` + `Side Plank` on Squat/Deadlift vs `Reverse Plank` on Bench), and `preferLoadedAnchor` ramp sets.
+   - High-demand trunk finishers (`Supine GHD Hold` `2×20–30s`, automatically down-scaled to `1×10–15s` when Squat and Deadlift share a session) surface post-session (`CF-01`..`CF-04`) for Intermediate+ athletes (or Beginner opt-in), never inside the pre-session warm-up.

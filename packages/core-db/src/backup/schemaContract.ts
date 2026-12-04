@@ -194,6 +194,14 @@ export const SUPPORTED_BACKUP_SCHEMA_CONTRACTS: readonly BackupSchemaContract[] 
     objectCount: 230,
     fingerprint: 'feae0da792ded0c3b07b073d502023487d3b8ac25890c9006917f87de9ac3bba',
   },
+  // Through 083: personalised warm-up presets, overrides, grip/stance & conditioning preferences.
+  {
+    userVersion: 82,
+    migrationSlot: 83,
+    tableCount: 147,
+    objectCount: 236,
+    fingerprint: '25fc2e8606f5686fa7ac03c9b928bd6f33b67082e70d21e284bf325bf7df5626',
+  },
 ];
 
 export const CURRENT_BACKUP_SCHEMA_CONTRACT: BackupSchemaContract =
