@@ -12,11 +12,11 @@
 
 | Order | WO ID | Deaddrop File | GitHub Issue(s) | Target PR / Branch | Status & Verification Gate |
 | --- | --- | --- | --- | --- | --- |
-| 1 | **`WO-SOL-001`** | `workorders/WO-SOL-001-pr392-citation-verifier.md` | *Populated on GitHub issue creation* | PR `#392` (`feat/wo04-closed-beta-packaging`) | Part A executable now · Local `verify:ci` (25 gates) + CodeRabbit loop |
-| 2 | **`WO-SOL-002`** | `workorders/WO-SOL-002-pr393-warmup-engine-coderabbit.md` | *Populated on GitHub issue creation* | PR `#393` (`feat/warmup-pr1-schema-and-engine`) | Part A executable now · Part B held on **`OD-01`, `OD-02`, `OD-03`** · Local `verify:ci` + CodeRabbit loop |
-| 3 | **`WO-SOL-003`** | `workorders/WO-SOL-003-ios-uitest-hardening-396-397.md` | Reassigned `#396`, `#397` (+ deaddrop issue) | New PR (`fix/sol-ios-uitest-396-397` → `claude/release-integration`) | Executable now · Local `[N10]` falsifiers + **GitHub Actions Xcode 26 & 27 CI** + CodeRabbit loop |
-| 4 | **`WO-SOL-004`** | `workorders/WO-SOL-004-pr394-warmup-ui-store-and-ios-395.md` | Reassigned `#395` (+ deaddrop issue) | PR `#394` (`feat/warmup-pr2-store-and-ui`) | Part A executable after `#393` sync · Part B held on **`OD-04`, `OD-05`** · Local `verify:ci` + **GitHub Actions Xcode 26/27 & Android APK CI** + CodeRabbit loop |
-| 5 | **`WO-SOL-005`** | `workorders/WO-SOL-005-post-stack-release-handoff.md` | *Populated on GitHub issue creation* | `claude/release-integration` (post-owner-merge) | Runs after owner merges `#392`, `#393`, `WO-SOL-003` PR, `#394` · Clean 25-gate `verify:ci` + Owner Release Handoff |
+| 1 | **`WO-SOL-001`** | `workorders/WO-SOL-001-pr392-citation-verifier.md` | [`#398`](https://github.com/FDOTPike/athlete-kinetics/issues/398) | PR `#392` (`feat/wo04-closed-beta-packaging`) | Part A executable now · Local `verify:ci` (25 gates) + CodeRabbit loop |
+| 2 | **`WO-SOL-002`** | `workorders/WO-SOL-002-pr393-warmup-engine-coderabbit.md` | [`#399`](https://github.com/FDOTPike/athlete-kinetics/issues/399) | PR `#393` (`feat/warmup-pr1-schema-and-engine`) | Part A executable now · Part B held on **`OD-01`, `OD-02`, `OD-03`** · Local `verify:ci` + CodeRabbit loop |
+| 3 | **`WO-SOL-003`** | `workorders/WO-SOL-003-ios-uitest-hardening-396-397.md` | [`#400`](https://github.com/FDOTPike/athlete-kinetics/issues/400) (absorbs reassigned `#396`, `#397`) | New PR (`fix/sol-ios-uitest-396-397` → `claude/release-integration`) | Executable now · Local `[N10]` falsifiers + **GitHub Actions Xcode 26 & 27 CI** + CodeRabbit loop |
+| 4 | **`WO-SOL-004`** | `workorders/WO-SOL-004-pr394-warmup-ui-store-and-ios-395.md` | [`#401`](https://github.com/FDOTPike/athlete-kinetics/issues/401) (absorbs reassigned `#395`) | PR `#394` (`feat/warmup-pr2-store-and-ui`) | Part A executable after `#393` sync · Part B held on **`OD-04`, `OD-05`** · Local `verify:ci` + **GitHub Actions Xcode 26/27 & Android APK CI** + CodeRabbit loop |
+| 5 | **`WO-SOL-005`** | `workorders/WO-SOL-005-post-stack-release-handoff.md` | [`#402`](https://github.com/FDOTPike/athlete-kinetics/issues/402) | `claude/release-integration` (post-owner-merge) | Runs after owner merges `#392`, `#393`, `WO-SOL-003` PR, `#394` · Clean 25-gate `verify:ci` + Owner Release Handoff |
 
 ---
 
