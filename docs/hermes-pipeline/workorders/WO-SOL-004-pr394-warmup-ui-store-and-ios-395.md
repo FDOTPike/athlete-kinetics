@@ -1,6 +1,6 @@
 # Work Order `WO-SOL-004` — PR `#394` (`WO-WARMUP-02`) Rebase, CodeRabbit Fixes & iOS `#395` Remediation
 
-- **Assigned Executor:** GPT Sol 6.2 (`ak-orchestrator`, solo — absorbs former macOS `@forgeaura` issue `#395` per Owner Directive `2026-12-04`)
+- **Assigned Executor:** **1 GPT Sol 6.2 worker (`ak-orchestrator`, `reasoning_effort = medium`)** (verify `#395` locally on **macOS with Xcode Simulator**)
 - **Priority:** `P0` (Third and final PR in the Closed-Beta warm-up stack)
 - **Target PR:** `FDOTPike/athlete-kinetics#394` (`feat/warmup-pr2-store-and-ui` → `feat/warmup-pr1-schema-and-engine`)
 - **Starting Head SHA (verified `2026-12-04`):** `c7d025281a1acc13c374c0cb12b42b7d827f16bb` (currently `CONFLICTING` with updated PR `#393` `2793f22b`)
@@ -86,7 +86,7 @@ Do **NOT** invent policy or UI copy for the two threads below unless Francis rec
 
 ## 5. Required Verification Commands
 
-### Local Host (Windows)
+### Local Host + macOS Xcode Simulator Verification (Before Push)
 ```bash
 npm run typecheck
 npx jest --config apps/mobile/jest.config.js \
@@ -98,20 +98,30 @@ node tools/verify_native_config.mjs
 npm run verify:store
 npm run verify:beta-citations
 npm run verify:ci   # all 25 gates + typecheck, exit 0
+
+# Local macOS Simulator verification for #395 (reusing apps/mobile/ios/build from WO-SOL-003):
+(
+  cd apps/mobile/ios && \
+  AK_BETA_BUILD=on xcodebuild -workspace AthleteKinetics.xcworkspace -scheme AthleteKinetics \
+    -configuration Release -sdk iphonesimulator \
+    -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath build COMPILER_INDEX_STORE_ENABLE=NO \
+    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+    AK_BETA_BUILD=on build-for-testing
+) > ~/ak-wo004-build.log 2>&1; echo "build exit=$?"
+
+XCTESTRUN=$(ls apps/mobile/ios/build/Build/Products/*.xctestrun | head -1)
+bash tools/ios_ui_tests.sh "$XCTESTRUN" \
+  apps/mobile/ios/build/Build/Products/Release-iphonesimulator/AthleteKinetics.app \
+  com.pikemethods.training ui-results-wo004 > ~/ak-wo004-ui.log 2>&1; echo "ui exit=$?"
 ```
 
 ### Remote CI Verification (GitHub Actions — Mandatory Gate)
-Push `origin feat/warmup-pr2-store-and-ui` and verify ALL 5 checks via `gh pr checks 394`:
-- `Verification suite (25 gates + typecheck)` — `SUCCESS`
-- `Android QA + debug APKs (sideloadable, never for Play)` — `SUCCESS`
-- `iOS unsigned simulator build + native smoke` (Xcode 26) — `SUCCESS` (proving `#395` `test4_backupToFilesAndRestore` passes!)
-- `iOS unsigned simulator build + native smoke (Xcode 27)` — `SUCCESS`
-- `CodeRabbit` — `SUCCESS`
+Push `origin feat/warmup-pr2-store-and-ui` and verify ALL 5 checks via `gh pr checks 394` (`Verification suite`, `Android QA + debug APKs`, `iOS Xcode 26`, `iOS Xcode 27`, `CodeRabbit`) return `SUCCESS`.
 
-## 6. Git, PR & Per-PR CodeRabbit Loop (Authorized — Max 3 Rounds)
+## 6. Git, PR & Per-PR CodeRabbit Loop (Single Sol 6.2 `medium` Worker — Max 3 Rounds)
 
 1. Commit cleanly referencing `WO-SOL-004`, `#394`, and `#395`, push `origin feat/warmup-pr2-store-and-ui`.
-2. Wait for all 5 GitHub Actions checks and CodeRabbit review (comment `@coderabbitai review` if not triggered within 3 min).
-3. Reply `fixed (<sha>)` on `#discussion_r4726450761`, `#discussion_r4726450763`, `#discussion_r4726450774`, `#discussion_r4726450777`, and the picker half of `#discussion_r4726450767`; reply `owner decision (OD-04 / OD-05)` on the held policy/copy items until Francis rules.
-4. Max **3** CodeRabbit remediation rounds; **2-strike stop rule** on repeated gate or Xcode/Android CI failures. **NEVER run `gh pr merge`**.
-5. Post the 5-part report (including exact Actions Run/Job URLs) on PR `#394`, on `#395`, and on this WO's deaddrop issue.
+2. Wait for all 5 GitHub Actions checks and CodeRabbit review (comment `@coderabbitai review` if not started within 3 min).
+3. Reply `fixed (<sha>)` on `#discussion_r4726450761`, `#discussion_r4726450763`, `#discussion_r4726450774`, `#discussion_r4726450777`, and the picker half of `#discussion_r4726450767`; reply `owner decision (OD-04 / OD-05)` on held items until Francis rules.
+4. Max **3** CodeRabbit rounds; **2-strike stop rule** on repeated failures. **NEVER run `gh pr merge`**. Mask local paths (`~`) and post the 5-part report on PR `#394`, `#395`, and `#401`.
