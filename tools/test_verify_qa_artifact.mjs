@@ -894,11 +894,29 @@ async function main() {
       check('SUBPROCESS: CLI with no arguments exits 2 with usage',
         usageRun.code === 2 && usageRun.stderr.includes('usage:'), `exit=${usageRun.code}`);
 
+      const flagOnlyRun = run(['--fixture-mode']);
+      check('SUBPROCESS: CLI with flag-only argument exits 2 with usage',
+        flagOnlyRun.code === 2 && flagOnlyRun.stderr.includes('usage:')
+          && !flagOnlyRun.stdout.includes('QA ARTIFACT'),
+        `exit=${flagOnlyRun.code}`);
+
       // ...and the CLI at its real in-repo location behaves identically.
       const inRepo = runFrom(VERIFIER, [validPath, '--fixture-mode']);
       check('SUBPROCESS: the in-repo CLI path also runs and verifies',
         inRepo.code === 0 && inRepo.stdout.includes('QA ARTIFACT VERIFIED'),
         `exit=${inRepo.code}`);
+
+      // Negative invariant (nodejs/node#67596): the CLI must drain the event
+      // loop via process.exitCode rather than calling process.exit(), which can
+      // deadlock MainThread joining a V8 background worker after heavy buffer
+      // allocation in Node 24.
+      const verifierSource = readFileSync(VERIFIER, 'utf8');
+      const cliEntryIdx = verifierSource.indexOf('if (isMainModule)');
+      const cliSource = cliEntryIdx >= 0 ? verifierSource.slice(cliEntryIdx) : '';
+      const forcedExitMatches = [...verifierSource.matchAll(/\bprocess\.exit\s*\(/g)];
+      check('CLI entry avoids forced process.exit() and drains via process.exitCode',
+        cliEntryIdx >= 0 && forcedExitMatches.length === 0 && /\bprocess\.exitCode\s*=/.test(cliSource),
+        `cliEntry=${cliEntryIdx >= 0} forcedExit=${forcedExitMatches.length}`);
     }
 
     // =====================================================================
@@ -1095,9 +1113,9 @@ async function main() {
   }
 
   console.log(`\n${fail === 0 ? 'ALL FIXTURE CHECKS PASSED' : `${fail} FIXTURE CHECK(S) FAILED`}`);
-  process.exit(fail ? 1 : 0);
+  process.exitCode = fail ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((e) => { console.error(e); process.exit(1); });
+  main().catch((e) => { console.error(e); process.exitCode = 1; });
 }
