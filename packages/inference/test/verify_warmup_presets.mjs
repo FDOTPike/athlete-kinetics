@@ -10,6 +10,7 @@ import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const prep = require('./.build/preparationPolicy.js');
+const prehab = require('./.build/prehabCatalog.js');
 const wp = require('./.build/warmupPresets.js');
 const cap = require('./.build/capabilityResolver.js');
 const tier = require('./.build/tierPolicy.js');
@@ -289,10 +290,12 @@ console.log('[4] personalised protocol builder');
       && built.items[4].stage === 'rehearse'
       && built.items[5].stage === 'ramp'
       && built.items[6].stage === 'ramp');
-  check('240-char cueNote round-trips through parsePreparationProtocol',
-    JSON.stringify(prep.parsePreparationProtocol(JSON.stringify(built))) === JSON.stringify(built));
+  const parsedBuilt = prep.parsePreparationProtocol(JSON.stringify(built));
+  check('240-char cueNote round-trips through parsePreparationProtocol with full note preserved',
+    JSON.stringify(parsedBuilt) === JSON.stringify(built)
+      && parsedBuilt.items[0].instruction.includes(longCue));
 
-  // CodeRabbit Fix 2: lower-limb seated adaptation on saved raise.easy_movement
+  // Lower-limb seated adaptation on saved raise.easy_movement
   const seatedRaise = wp.buildPersonalisedPreparationProtocol({
     ...input,
     restrictedJoints: ['knee'],
@@ -301,11 +304,11 @@ console.log('[4] personalised protocol builder');
       items: [item({ sourceKind: 'catalog_drill', catalogDrillId: 'raise.easy_movement', title: 'Easy movement and breathing', doseKind: 'time', doseAmount: 180, perSide: false })],
     }),
   });
-  check('CodeRabbit fix: saved raise.easy_movement applies lower-limb seated adaptation when knee/hip/ankle restricted',
+  check('saved raise.easy_movement applies lower-limb seated adaptation when knee/hip/ankle restricted',
     /seated arm cycling/.test(seatedRaise.items[0].instruction)
       && /seated, with gentle arm swings/.test(seatedRaise.items[0].regression ?? ''));
 
-  // CodeRabbit Fix 3: preferLoadedAnchor skips leading unloaded bodyweight squat to ramp Competition Squat
+  // preferLoadedAnchor skips leading unloaded bodyweight squat to ramp Competition Squat
   const loadedAfterBodyweight = wp.buildPersonalisedPreparationProtocol({
     ...input,
     slots: [
@@ -317,7 +320,7 @@ console.log('[4] personalised protocol builder');
       items: [item({ sourceKind: 'catalog_drill', catalogDrillId: 'mobilise.arm_circles', title: 'Arm circles', perSide: false })],
     }),
   });
-  check('CodeRabbit fix: includeRampSets prefers first eligible externally-loaded rep movement over leading bodyweight slot',
+  check('includeRampSets prefers first eligible externally-loaded rep movement over leading bodyweight slot',
     loadedAfterBodyweight.items.some((it) => it.stage === 'rehearse' && it.movementId === 1)
       && loadedAfterBodyweight.items.filter((it) => it.stage === 'ramp').map((it) => it.movementId).join(',') === '1,1'
       && loadedAfterBodyweight.basis.includes('First movement prepared: Competition Squat.'));
@@ -334,10 +337,10 @@ console.log('[4] personalised protocol builder');
       items: [item({ sourceKind: 'custom_physio', catalogDrillId: null, title: 'Physio tendon slide', sets: 2, doseKind: 'reps', doseAmount: 12, perSide: true })],
     }),
   });
-  check('custom_physio is never withheld by beginner tier or automated niggle heuristics and carries PREHAB_STOP_RULE',
+  check('custom_physio is never withheld by beginner tier or automated niggle heuristics and carries full PREHAB_STOP_RULE',
     physioAutonomy.items.length === 1
       && physioAutonomy.omitted.length === 0
-      && physioAutonomy.items[0].stopInstruction.includes('Stop the set if pain rises above 3/10'));
+      && physioAutonomy.items[0].stopInstruction === prehab.PREHAB_STOP_RULE);
 
   const noRamp = wp.buildPersonalisedPreparationProtocol({
     ...input,
@@ -414,10 +417,15 @@ console.log('[5] movement autonomy, readiness guidelines & grip/stance presets')
     { movementId: 8, difficulty: 'Intermediate', beginnerOk: false, sportTracking: false, requiredEquipment: ['barbell'] },
     { movementId: 81, difficulty: 'Advanced', beginnerOk: false, sportTracking: false, requiredEquipment: ['barbell'] },
     { movementId: 14, difficulty: 'Beginner', beginnerOk: true, sportTracking: false, requiredEquipment: ['kettlebell'] },
+    { movementId: 28, difficulty: 'Beginner', beginnerOk: true, sportTracking: false, requiredEquipment: ['kettlebell'] },
+  ];
+  const edges = [
+    { prerequisiteMovementId: 14, movementId: 8, relationship: 'prerequisite', minSessions: 2, minSetsPerSession: 3, minValue: 8, valueKind: 'reps', maxRpe: 8, requiresAttestation: false },
+    { prerequisiteMovementId: 14, movementId: 28, relationship: 'prerequisite', minSessions: 2, minSetsPerSession: 3, minValue: 8, valueKind: 'reps', maxRpe: 8, requiresAttestation: false },
   ];
   const autoAvail = cap.resolveMovementAvailability({
     movements,
-    edges: [{ prerequisiteMovementId: 14, movementId: 8, relationship: 'prerequisite', minSessions: 2, minSetsPerSession: 3, minValue: 8, valueKind: 'reps', maxRpe: 8, requiresAttestation: false }],
+    edges,
     evidence: [],
     attestedEdgeKeys: new Set(),
     priorExperienceMovementIds: new Set(),
@@ -431,9 +439,31 @@ console.log('[5] movement autonomy, readiness guidelines & grip/stance presets')
       && autoAvail.find((m) => m.movementId === 81)?.state === 'teaching_only'
       && autoAvail.find((m) => m.movementId === 81)?.advisoryTierElevated === false);
 
+  const inTierBlocked = autoAvail.find((m) => m.movementId === 28);
+  const autoAvailWithEvidence = cap.resolveMovementAvailability({
+    movements,
+    edges,
+    evidence: [
+      { movementId: 14, sessionId: 1, qualifyingSets: 3, minimumValue: 8, maximumRpe: 7, verified: true },
+      { movementId: 14, sessionId: 2, qualifyingSets: 3, minimumValue: 8, maximumRpe: 7, verified: true },
+    ],
+    attestedEdgeKeys: new Set(),
+    priorExperienceMovementIds: new Set(),
+    trainingAge: 'beginner',
+    accessContext: 'weight_room',
+    equipment: new Set(['barbell', 'kettlebell']),
+    safetyExcludedMovementIds: new Set(),
+  });
+  const inTierCleared = autoAvailWithEvidence.find((m) => m.movementId === 28);
+  check('default auto availability isolates in-tier prerequisite enforcement (blocked until met, available once met)',
+    inTierBlocked?.state === 'teaching_only'
+      && inTierBlocked?.reasons.join(',') === 'capability'
+      && inTierCleared?.state === 'available'
+      && inTierCleared?.reasons.length === 0);
+
   const manualAvail = cap.resolveMovementAvailability({
     movements,
-    edges: [{ prerequisiteMovementId: 14, movementId: 8, relationship: 'prerequisite', minSessions: 2, minSetsPerSession: 3, minValue: 8, valueKind: 'reps', maxRpe: 8, requiresAttestation: false }],
+    edges,
     evidence: [],
     attestedEdgeKeys: new Set(),
     priorExperienceMovementIds: new Set(),
@@ -462,8 +492,10 @@ console.log('[5] movement autonomy, readiness guidelines & grip/stance presets')
     safetyExcludedMovementIds: new Set([14]),
     selectionOrigin: 'athlete_selected',
   });
-  check('athlete_selected still respects equipment and safety exclusions',
-    manualNoBarbell.find((m) => m.movementId === 8)?.reasons.includes('equipment')
+  check('athlete_selected still blocks availability on equipment and safety exclusions',
+    manualNoBarbell.find((m) => m.movementId === 8)?.state === 'teaching_only'
+      && manualNoBarbell.find((m) => m.movementId === 8)?.reasons.includes('equipment')
+      && manualNoBarbell.find((m) => m.movementId === 14)?.state === 'teaching_only'
       && manualNoBarbell.find((m) => m.movementId === 14)?.reasons.includes('safety'));
 
   const frontSquatGuide = mag.getMovementReadinessGuidelines({
@@ -523,15 +555,16 @@ console.log('[6] lift-class priority warm-ups, conditioning & core finishers');
     useClassPriorityWhenAuto: true,
     conditioning: { tightHips: false, tightShoulders: false, tightCore: true },
   });
-  check('Squat+Bench merger emits single 120s raise, top Squat+Bench drills, Plank 2x30s + Side Plank 2x10s/side, and ramp sets',
+  const squatBenchPriorityIds = squatBench.items.slice(0, 5).map((i) => i.itemId);
+  check('Squat+Bench merger emits ordered priority mobility + primers (including Bodyweight Squat), single 120s raise, Plank 2x30s + Side Plank 2x10s/side, and ramp sets',
     squatBench.items.filter((i) => i.itemId === 'raise.easy_movement').length === 1
       && squatBench.items.find((i) => i.itemId === 'raise.easy_movement')?.dose.seconds === 120
-      && squatBench.items.some((i) => i.itemId === 'mobilise.leg_swings')
-      && squatBench.items.some((i) => i.itemId === 'mobilise.arm_circles')
+      && squatBenchPriorityIds.join(',') === 'raise.easy_movement,mobilise.leg_swings,preset.movement_28,mobilise.arm_circles,prehab.shoulder_cuff'
       && squatBench.items.some((i) => i.movementId === 26 && i.title.includes('(2 sets)') && i.dose.seconds === 30)
       && squatBench.items.some((i) => i.title.includes('Side Plank (2 sets)') && i.dose.seconds === 10 && i.dose.perSide === true)
       && squatBench.items.some((i) => i.stage === 'ramp')
-      && JSON.stringify(prep.parsePreparationProtocol(JSON.stringify(squatBench))) === JSON.stringify(squatBench));
+      && JSON.stringify(prep.parsePreparationProtocol(JSON.stringify(squatBench))) === JSON.stringify(squatBench),
+    `priority=${squatBenchPriorityIds.join(',')}`);
 
   // Squat + Deadlift deduplication
   const squatDeadlift = mag.mergeMovementClassAndConditioningProtocol({
@@ -545,13 +578,15 @@ console.log('[6] lift-class priority warm-ups, conditioning & core finishers');
     useClassPriorityWhenAuto: true,
     conditioning: { tightHips: true, tightShoulders: false, tightCore: false },
   });
-  check('Squat+Deadlift deduplicates overlapping lower-body mobility and includes tightHips conditioning',
+  const squatDeadliftPriorityIds = squatDeadlift.items.slice(0, 5).map((i) => i.itemId);
+  check('Squat+Deadlift deduplicates overlapping lower-body mobility, keeps ordered priority primers (including Bodyweight Squat), and includes tightHips conditioning',
     squatDeadlift.items.filter((i) => i.itemId === 'raise.easy_movement').length === 1
-      && squatDeadlift.items.some((i) => i.itemId === 'mobilise.leg_swings')
+      && squatDeadliftPriorityIds.join(',') === 'raise.easy_movement,mobilise.leg_swings,preset.movement_28,preset.movement_44,preset.movement_29'
       && !squatDeadlift.items.some((i) => i.itemId === 'mobilise.hip_hinge_reach')
       && squatDeadlift.items.some((i) => i.movementId === 18)
       && squatDeadlift.items.some((i) => i.movementId === 75)
-      && JSON.stringify(prep.parsePreparationProtocol(JSON.stringify(squatDeadlift))) === JSON.stringify(squatDeadlift));
+      && JSON.stringify(prep.parsePreparationProtocol(JSON.stringify(squatDeadlift))) === JSON.stringify(squatDeadlift),
+    `priority=${squatDeadliftPriorityIds.join(',')}`);
 
   // Bench-only + tightCore -> Reverse Plank 2x20s
   const benchCore = mag.mergeMovementClassAndConditioningProtocol({
