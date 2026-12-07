@@ -555,7 +555,7 @@ export default function ProfileScreen(): React.JSX.Element {
       {/* Work order 3: the sport answer and the weekly sport workload the next
           block will be planned with. */}
       <SportPanel />
-      <WarmupPresetsPanel />
+      <WarmupPresetsPanel key={activeAthleteId ?? 'default'} />
       <ChipRow
         label="2 · TRAINING AGE"
         options={TRAINING_AGES}

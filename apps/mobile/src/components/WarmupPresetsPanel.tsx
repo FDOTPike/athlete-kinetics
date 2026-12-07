@@ -51,7 +51,7 @@ import {
 import { useSubViewBack } from '../navigation/navigation';
 import { useStore, type Movement } from '../state/useStore';
 import { theme } from '../theme/theme';
-import { Chip, PrimaryButton, SecondaryButton, Stepper } from './ui';
+import { Chip, Disclosure, PrimaryButton, SecondaryButton, Stepper } from './ui';
 
 const PATTERN_LABELS: Record<string, string> = {
   push_h: 'Horizontal Press',
@@ -82,11 +82,20 @@ function clampInt(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-export function WarmupPresetsPanel(): React.JSX.Element | null {
+export function WarmupPresetsPanel(): React.JSX.Element {
+  const activeAthleteId = useStore((s) => s.activeAthleteId) ?? 'default';
+  return <WarmupPresetsPanelBody key={activeAthleteId} />;
+}
+
+function WarmupPresetsPanelBody(): React.JSX.Element | null {
   const ready = useStore((s) => s.status === 'ready');
   const warmupPresets = useStore((s) => s.warmupPresets);
   const warmupSessionTypeAssignments = useStore((s) => s.warmupSessionTypeAssignments) ?? {};
   const movements = useStore((s) => s.movements) ?? [];
+  const profile = useStore((s) => s.profile);
+  const niggles = useStore((s) => s.niggles);
+  const activePriorExperienceMovementIds = useStore((s) => s.activePriorExperienceMovementIds);
+  const movementAvailabilityRevision = useStore((s) => s.movementAvailabilityRevision);
   const getMovementAvailabilityVerdicts = useStore((s) => s.getMovementAvailabilityVerdicts);
   const saveWarmupPreset = useStore((s) => s.saveWarmupPreset);
   const deleteWarmupPreset = useStore((s) => s.deleteWarmupPreset);
@@ -146,7 +155,14 @@ export function WarmupPresetsPanel(): React.JSX.Element | null {
       (m) => !PREPARATION_HELD_MOVEMENT_IDS.has(m.movement_id)
         && (availableIds === null || availableIds.has(m.movement_id)),
     );
-  }, [movements, getMovementAvailabilityVerdicts]);
+  }, [
+    movements,
+    getMovementAvailabilityVerdicts,
+    profile,
+    niggles,
+    activePriorExperienceMovementIds,
+    movementAvailabilityRevision,
+  ]);
 
   const availablePatterns = useMemo(() => {
     const seen = new Set<string>();
@@ -287,7 +303,7 @@ export function WarmupPresetsPanel(): React.JSX.Element | null {
           sourceKind: 'prehab_target',
           catalogDrillId: null,
           prehabTargetId: target.id,
-          movementId: resolvePrehabMovementId(target, movements),
+          movementId: resolvePrehabMovementId(target, eligibleMovements),
           title: PREHAB_TARGET_LABEL[target.id],
           sets: itemSets,
           doseKind: itemDoseKind,
@@ -381,20 +397,17 @@ export function WarmupPresetsPanel(): React.JSX.Element | null {
     : null;
 
   return (
-    <View style={styles.panel} testID="warmup-presets-panel">
-      <Text style={styles.heading} accessibilityRole="header">{WARMUP_COPY['WP-01']}</Text>
-      <Text style={styles.dim}>{WARMUP_COPY['WP-02']}</Text>
-      <SecondaryButton
-        fullWidth
-        label={expanded ? WARMUP_COPY['WP-03'].hide : WARMUP_COPY['WP-03'].manage}
-        onPress={() => setExpanded((prev) => !prev)}
-        accessibilityLabel={expanded ? WARMUP_COPY['WP-03'].hide : WARMUP_COPY['WP-03'].manage}
-        testID="warmup-presets-toggle"
-      />
-
-      {expanded && (
-        <View style={styles.section}>
-          {warmupPresets.length === 0 ? (
+    <Disclosure
+      label={WARMUP_COPY['WP-01']}
+      open={expanded}
+      onOpenChange={setExpanded}
+      accessibilityLabel={expanded ? WARMUP_COPY['WP-03'].hide : WARMUP_COPY['WP-03'].manage}
+      style={styles.disclosure}
+      testID="warmup-presets-panel"
+    >
+      <View style={styles.section}>
+        <Text style={styles.dim}>{WARMUP_COPY['WP-02']}</Text>
+        {warmupPresets.length === 0 ? (
             <Text style={styles.dim} testID="warmup-presets-empty">{WARMUP_COPY['WP-04']}</Text>
           ) : (
             <View style={styles.list}>
@@ -778,16 +791,19 @@ export function WarmupPresetsPanel(): React.JSX.Element | null {
               <Text style={styles.dim}>{WARMUP_COPY['WP-18'].hint}</Text>
               {WARMUP_SESSION_TYPES.map((sessionType) => {
                 const assignedId = warmupSessionTypeAssignments[sessionType];
+                const unassignedLabel = sessionType === 'default'
+                  ? WARMUP_COPY['WP-19']
+                  : WARMUP_COPY['WP-19b'];
                 return (
                   <View key={sessionType} style={styles.assignmentRow}>
                     <Text style={styles.body}>{WARMUP_COPY['WP-20'][sessionType]}</Text>
                     <View style={styles.chipWrap}>
                       <Chip
                         wrap
-                        label={WARMUP_COPY['WP-19']}
+                        label={unassignedLabel}
                         selected={assignedId === undefined}
                         onPress={() => setWarmupSessionTypeAssignment(sessionType, null)}
-                        accessibilityLabel={`${WARMUP_COPY['WP-20'][sessionType]}: ${WARMUP_COPY['WP-19']}`}
+                        accessibilityLabel={`${WARMUP_COPY['WP-20'][sessionType]}: ${unassignedLabel}`}
                         testID={`warmup-assign-${sessionType}-auto`}
                       />
                       {warmupPresets.map((preset) => (
@@ -807,21 +823,14 @@ export function WarmupPresetsPanel(): React.JSX.Element | null {
               })}
             </View>
           )}
-        </View>
-      )}
-    </View>
+      </View>
+    </Disclosure>
   );
 }
 
 const styles = StyleSheet.create({
-  panel: {
+  disclosure: {
     marginBottom: theme.space[4],
-    padding: theme.space[4],
-    borderWidth: 1,
-    borderColor: theme.color.line,
-    borderRadius: theme.radius.control,
-    backgroundColor: theme.color.ink1,
-    gap: theme.space[2],
   },
   heading: { ...theme.font.eyebrow, color: theme.color.textHi },
   cardTitle: { ...theme.font.cue, color: theme.color.textHi },

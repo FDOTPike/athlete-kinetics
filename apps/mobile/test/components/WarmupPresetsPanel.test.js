@@ -113,13 +113,17 @@ const draft = (overrides = {}) => ({
 describe('WarmupPresetsPanel UI CRUD & validation', () => {
   test('is collapsed by default in ProfileScreen, expands to empty copy, and supports GPP, Prehab, and Rehab/Physio CRUD', () => {
     render(<ProfileScreen />);
-    expect(screen.getByTestId('warmup-presets-panel')).toBeOnTheScreen();
+    const panel = screen.getByTestId('warmup-presets-panel');
+    expect(panel).toBeOnTheScreen();
     expect(screen.getByText(WARMUP_COPY['WP-01'])).toBeOnTheScreen();
-    expect(screen.getByText(WARMUP_COPY['WP-02'])).toBeOnTheScreen();
+    expect(screen.queryByText(WARMUP_COPY['WP-02'])).toBeNull();
     expect(screen.queryByTestId('warmup-presets-empty')).toBeNull();
 
-    // Expand panel
-    press('warmup-presets-toggle');
+    // Expand panel via compact Disclosure trigger
+    act(() => {
+      fireEvent.press(within(panel).getByRole('button', { name: WARMUP_COPY['WP-03'].manage }));
+    });
+    expect(screen.getByText(WARMUP_COPY['WP-02'])).toBeOnTheScreen();
     expect(screen.getByTestId('warmup-presets-empty')).toHaveTextContent(WARMUP_COPY['WP-04']);
 
     // 1) Create GPP preset with built-in drill
@@ -234,7 +238,9 @@ describe('WarmupPresetsPanel UI CRUD & validation', () => {
 
   test('enforces WP-17 validation errors (missing name, empty items, missing custom title, 12-item cap, 24-preset cap)', () => {
     render(<WarmupPresetsPanel />);
-    press('warmup-presets-toggle');
+    act(() => {
+      fireEvent.press(within(screen.getByTestId('warmup-presets-panel')).getByRole('button', { name: WARMUP_COPY['WP-03'].manage }));
+    });
     press('warmup-preset-new');
 
     // Empty name
@@ -439,7 +445,9 @@ describe('UI Laws: zero hex literals, >=56pt touch targets, Dynamic Type fontSca
     jest.spyOn(PixelRatio, 'getFontScale').mockReturnValue(2);
     expect(state().saveWarmupPreset(draft({ name: 'Dynamic Type Preset' }))).toBe(true);
     render(<WarmupPresetsPanel />);
-    press('warmup-presets-toggle');
+    act(() => {
+      fireEvent.press(within(screen.getByTestId('warmup-presets-panel')).getByRole('button', { name: WARMUP_COPY['WP-03'].manage }));
+    });
     press('warmup-preset-new');
 
     const buttons = screen.getAllByRole('button');
@@ -452,5 +460,201 @@ describe('UI Laws: zero hex literals, >=56pt touch targets, Dynamic Type fontSca
     expect(screen.getByText(WARMUP_COPY['WP-06'].label)).toBeOnTheScreen();
     expect(screen.getByText(WARMUP_COPY['WP-18'].heading)).toBeOnTheScreen();
     expect(screen.getByText(WARMUP_SESSION_TYPE_LABEL.bjj)).toBeOnTheScreen();
+  });
+});
+
+describe('PR #394 regressions (safety, isolation, reactivity, WP-19b, compact Disclosure)', () => {
+  const expandPanel = () => {
+    const panel = screen.getByTestId('warmup-presets-panel');
+    const toggle = within(panel).getByRole('button', { name: WARMUP_COPY['WP-03'].manage });
+    act(() => { fireEvent.press(toggle); });
+  };
+
+  test('collapsed panel uses a single compact Disclosure row (WP-02 hidden until expanded)', () => {
+    render(<ProfileScreen />);
+    const panel = screen.getByTestId('warmup-presets-panel');
+    const toggle = within(panel).getByRole('button', { name: WARMUP_COPY['WP-03'].manage });
+    expect(toggle.props.accessibilityState?.expanded).toBe(false);
+    expect(screen.queryByText(WARMUP_COPY['WP-02'])).toBeNull();
+
+    act(() => { fireEvent.press(toggle); });
+    expect(screen.getByText(WARMUP_COPY['WP-02'])).toBeOnTheScreen();
+    expect(screen.getByTestId('warmup-presets-empty')).toHaveTextContent(WARMUP_COPY['WP-04']);
+  });
+
+  test('switching athletes clears open draft, editing state, and pending delete confirmation', async () => {
+    expect(state().saveWarmupPreset(draft({ name: 'Athlete A Saved' }))).toBe(true);
+    const presetAId = state().warmupPresets[0].presetId;
+
+    // Seed Athlete B with its own preset (same presetId = 1 in its isolated DB).
+    expect(await state().switchAthlete('athlete-b')).toBe(true);
+    await settle();
+    expect(state().saveWarmupPreset(draft({ name: 'Athlete B Saved' }))).toBe(true);
+    expect(await state().switchAthlete('default')).toBe(true);
+    await settle();
+
+    render(<ProfileScreen />);
+    expandPanel();
+    press(`warmup-preset-delete-${presetAId}`);
+    expect(screen.getByTestId(`warmup-preset-confirm-delete-${presetAId}`)).toBeOnTheScreen();
+    press('warmup-preset-new');
+    type('warmup-preset-name-input', 'Athlete A Unsaved Draft');
+    expect(screen.getByTestId('warmup-preset-name-input').props.value).toBe('Athlete A Unsaved Draft');
+
+    await act(async () => {
+      expect(await state().switchAthlete('athlete-b')).toBe(true);
+      await settle();
+    });
+
+    // Panel must reset cleanly: editor closed, no Athlete A draft text, no armed delete on Athlete B's preset.
+    expect(screen.queryByTestId('warmup-preset-name-input')).toBeNull();
+    expect(screen.queryByTestId(`warmup-preset-confirm-delete-${presetAId}`)).toBeNull();
+    expandPanel();
+    expect(within(screen.getByTestId(`warmup-preset-row-${presetAId}`)).getByText('Athlete B Saved')).toBeOnTheScreen();
+    expect(screen.queryByTestId('warmup-preset-name-input')).toBeNull();
+    expect(screen.queryByTestId(`warmup-preset-confirm-delete-${presetAId}`)).toBeNull();
+  });
+
+  test('eligibleMovements updates immediately when profile training_age or equipment changes', () => {
+    state().saveProfile({ training_age: 'advanced', equipment_inventory: OWNED_EQUIPMENT });
+    const barbellSquat = state().movements.find((m) => m.name === 'Competition Squat');
+    expect(barbellSquat).toBeDefined();
+
+    render(<WarmupPresetsPanel />);
+    expandPanel();
+    press('warmup-preset-new');
+    press('warmup-tab-library');
+    expect(screen.getByTestId(`warmup-source-movement-${barbellSquat.movement_id}`)).toBeOnTheScreen();
+
+    // Downgrade to beginner without barbell while panel remains mounted.
+    act(() => {
+      state().saveProfile({ training_age: 'beginner', equipment_inventory: ['mats'] });
+    });
+
+    expect(screen.queryByTestId(`warmup-source-movement-${barbellSquat.movement_id}`)).toBeNull();
+  });
+
+  test('beginner knee_patellar prehab item resolves to an eligible beginner movement, never Competition Squat (id 1)', () => {
+    state().saveProfile({ training_age: 'beginner', equipment_inventory: OWNED_EQUIPMENT });
+    const bodyweightSquat = state().movements.find((m) => m.name === 'Bodyweight Squat');
+    expect(bodyweightSquat).toBeDefined();
+
+    render(<WarmupPresetsPanel />);
+    expandPanel();
+    press('warmup-preset-new');
+    type('warmup-preset-name-input', 'Beginner Knee Prehab');
+    press('warmup-purpose-prehab');
+    press('warmup-tab-built-in');
+    press('warmup-source-prehab-knee_patellar');
+    press('warmup-item-add');
+    press('warmup-preset-save');
+
+    expect(state().warmupPresets).toHaveLength(1);
+    const savedItem = state().warmupPresets[0].items[0];
+    expect(savedItem.sourceKind).toBe('prehab_target');
+    expect(savedItem.prehabTargetId).toBe('knee_patellar');
+    expect(savedItem.movementId).toBe(bodyweightSquat.movement_id);
+    expect(savedItem.movementId).not.toBe(1);
+  });
+
+  test('SESSION WARM-UP DEFAULTS renders WP-19 on default row and ratified WP-19b Use default on specific session types', () => {
+    expect(state().saveWarmupPreset(draft({ name: 'Default Warmup' }))).toBe(true);
+    render(<WarmupPresetsPanel />);
+    expandPanel();
+
+    expect(screen.getByTestId('warmup-assign-default-auto')).toHaveTextContent(WARMUP_COPY['WP-19']);
+    expect(screen.getByTestId('warmup-assign-lower-auto')).toHaveTextContent(WARMUP_COPY['WP-19b']);
+    expect(screen.getByTestId('warmup-assign-free_form-auto')).toHaveTextContent(WARMUP_COPY['WP-19b']);
+  });
+
+  test('startSession gates preset library_movement and prehab_target items against support holds, niggles, and capability/tier', () => {
+    // 1) Beginner with an already-saved prehab_target referencing barbell Competition Squat (movement 1):
+    //    must be omitted with reasonCode 'capability' even when movement 1 is not in sessionPlan.
+    state().saveProfile({ training_age: 'beginner', equipment_inventory: OWNED_EQUIPMENT });
+    expect(state().saveWarmupPreset(draft({
+      name: 'Legacy Prehab',
+      purpose: 'prehab',
+      includeRampSets: false,
+      items: [
+        item({
+          sourceKind: 'prehab_target',
+          catalogDrillId: null,
+          prehabTargetId: 'knee_patellar',
+          movementId: 1,
+          title: PREHAB_TARGET_LABEL.knee_patellar,
+        }),
+      ],
+    }))).toBe(true);
+    const legacyPresetId = state().warmupPresets[0].presetId;
+    state().setFreeFormWarmupOverride({ mode: 'preset', presetId: legacyPresetId });
+    state().startSession();
+    expect(state().error).toBeNull();
+    let proto = state().preparation.protocol;
+    expect(proto.items.some((x) => x.movementId === 1)).toBe(false);
+    expect(proto.omitted).toEqual(expect.arrayContaining([
+      expect.objectContaining({ movementId: 1, reasonCode: 'capability' }),
+    ]));
+    state().finishPreparation('already_warm', state().preparation.revision);
+    state().runnerHalt();
+    state().endSession();
+
+    // 2) Intermediate athlete starting a planned session with preset library movements NOT in sessionPlan:
+    //    - heldCandidate held via training support -> 'support_hold'
+    //    - kneeCandidate with active knee niggle -> 'safety'
+    state().saveProfile({ training_age: 'intermediate', equipment_inventory: OWNED_EQUIPMENT });
+    state().reportNiggle('knee', 6);
+    expect(state().createTrainingProgram({ horizon: { kind: 'weeks', blockCount: 2 }, schemaType: 'LINEAR', dayIndices: [1, 3, 5] })).toBe(true);
+    expect(state().todayPlan).not.toBeNull();
+    const plannedIds = new Set(state().todayPlan.slots.map((s) => s.movementId));
+    const heldCandidate = state().movements.find((m) => m.name === 'Face Pull' && !plannedIds.has(m.movement_id))
+      ?? state().movements.find((m) => !plannedIds.has(m.movement_id) && m.pattern === 'isolation');
+    const kneeCandidate = state().movements.find((m) => m.name === 'Bodyweight Squat' && !plannedIds.has(m.movement_id))
+      ?? state().movements.find((m) => !plannedIds.has(m.movement_id) && m.pattern === 'squat');
+    expect(heldCandidate).toBeDefined();
+    expect(kneeCandidate).toBeDefined();
+
+    expect(state().saveWarmupPreset(draft({
+      name: 'Safety Gate Preset',
+      purpose: 'gpp',
+      includeRampSets: false,
+      items: [
+        item({
+          itemOrder: 0,
+          sourceKind: 'library_movement',
+          catalogDrillId: null,
+          movementId: heldCandidate.movement_id,
+          title: heldCandidate.name,
+        }),
+        item({
+          itemOrder: 1,
+          sourceKind: 'library_movement',
+          catalogDrillId: null,
+          movementId: kneeCandidate.movement_id,
+          title: kneeCandidate.name,
+        }),
+      ],
+    }))).toBe(true);
+    const safetyPresetId = state().warmupPresets[1].presetId;
+
+    // Place heldCandidate on support hold (not in todayPlan, so session itself starts cleanly).
+    raw().prepare(`INSERT INTO health_support_hold
+      (hold_id,revision,origin,state,reason_code,created_at_ms,updated_at_ms)
+      VALUES ('preset-hold',1,'user_requested','held','review_requested',1,1)`).run();
+    raw().prepare(`INSERT INTO health_support_scope (scope_id,hold_id,target_kind,movement_id)
+      VALUES ('preset-scope','preset-hold','movement',?)`).run(heldCandidate.movement_id);
+
+    expect(state().setPlannedSessionWarmupOverride(state().todayPlan.plannedSessionId, {
+      mode: 'preset',
+      presetId: safetyPresetId,
+    })).toBe(true);
+    state().startSession();
+    expect(state().error).toBeNull();
+    proto = state().preparation.protocol;
+    expect(proto.items.some((x) => x.movementId === heldCandidate.movement_id)).toBe(false);
+    expect(proto.items.some((x) => x.movementId === kneeCandidate.movement_id)).toBe(false);
+    expect(proto.omitted).toEqual(expect.arrayContaining([
+      expect.objectContaining({ movementId: heldCandidate.movement_id, reasonCode: 'support_hold' }),
+      expect.objectContaining({ movementId: kneeCandidate.movement_id, reasonCode: 'safety' }),
+    ]));
   });
 });

@@ -2226,16 +2226,34 @@ const buildSessionPreparationProtocol = (input: {
     // Unreadable support state is not permission: nothing is rehearsed or ramped.
     supportAvailable = () => false;
   }
+  const presets = readWarmupPresets(input.d);
+  const sessionTypeAssignments = readWarmupSessionTypeAssignments(input.d);
+  const activePreset = resolveActiveWarmupPreset({
+    presets,
+    sessionTypeAssignments,
+    sessionType: input.sessionType,
+    sessionOverride: input.sessionOverride,
+  });
+  const candidateMovementIds = new Set<number>(sessionPlan.map((slot) => slot.movementId));
+  if (activePreset !== null) {
+    for (const presetItem of activePreset.items) {
+      if (
+        (presetItem.sourceKind === 'library_movement' || presetItem.sourceKind === 'prehab_target')
+        && presetItem.movementId !== null
+      ) {
+        candidateMovementIds.add(presetItem.movementId);
+      }
+    }
+  }
   const excludedMovements = new Map<number, { reasonCode: PreparationOmissionReason; detail: string }>();
-  for (const slot of sessionPlan) {
-    if (excludedMovements.has(slot.movementId)) continue;
-    if (!supportAvailable(slot.movementId)) {
-      excludedMovements.set(slot.movementId, { reasonCode: 'support_hold', detail: 'it is on hold under your training support settings.' });
-    } else if (safetyExcluded.has(slot.movementId)) {
-      excludedMovements.set(slot.movementId, { reasonCode: 'safety', detail: 'it loads an area with an active niggle.' });
-    } else if (!permittedForProfile(byId.get(slot.movementId), profile, accessContext)
-        || !capabilityAvailable.has(slot.movementId)) {
-      excludedMovements.set(slot.movementId, { reasonCode: 'capability', detail: 'it is not currently available to you.' });
+  for (const movementId of candidateMovementIds) {
+    if (!supportAvailable(movementId)) {
+      excludedMovements.set(movementId, { reasonCode: 'support_hold', detail: 'it is on hold under your training support settings.' });
+    } else if (safetyExcluded.has(movementId)) {
+      excludedMovements.set(movementId, { reasonCode: 'safety', detail: 'it loads an area with an active niggle.' });
+    } else if (!permittedForProfile(byId.get(movementId), profile, accessContext)
+        || !capabilityAvailable.has(movementId)) {
+      excludedMovements.set(movementId, { reasonCode: 'capability', detail: 'it is not currently available to you.' });
     }
   }
   const capMin = profile.session_duration_cap_min;
@@ -2250,14 +2268,6 @@ const buildSessionPreparationProtocol = (input: {
   const timeConflictNote = sessionPlan.length > 0 && mainWorkMin + PREPARATION_FLOOR_MIN > capMin
     ? `This session is estimated at about ${Math.ceil(mainWorkMin + PREPARATION_FLOOR_MIN)} minutes including ${PREPARATION_FLOOR_MIN} minutes of preparation, which is over your ${capMin}-minute session limit. The plan was set earlier and has not been changed, and preparation has not been shortened below ${PREPARATION_FLOOR_MIN} minutes.`
     : null;
-  const presets = readWarmupPresets(input.d);
-  const sessionTypeAssignments = readWarmupSessionTypeAssignments(input.d);
-  const activePreset = resolveActiveWarmupPreset({
-    presets,
-    sessionTypeAssignments,
-    sessionType: input.sessionType,
-    sessionOverride: input.sessionOverride,
-  });
   const movementCatalog = new Map(
     movements.map((movement) => [
       movement.movement_id,

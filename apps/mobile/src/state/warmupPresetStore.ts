@@ -6,6 +6,7 @@
  * scope.
  */
 import {
+  WARMUP_COPY,
   isPrehabTargetId,
   isWarmupPurpose,
   isWarmupSessionType,
@@ -119,7 +120,7 @@ export function saveWarmupPreset(
       [input.presetId],
     ))[0];
     if (existingRow === undefined) {
-      return { ok: false, error: 'Warm-up preset not found.' };
+      return { ok: false, error: WARMUP_COPY['WP-17b'].presetNotFound };
     }
     existingCreatedAtMs = existingRow.created_at_ms;
   }
@@ -193,7 +194,7 @@ export function saveWarmupPreset(
 
   const saved = readWarmupPresets(db).find((preset) => preset.presetId === savedPresetId);
   if (saved === undefined) {
-    return { ok: false, error: 'Warm-up preset could not be read after saving.' };
+    return { ok: false, error: WARMUP_COPY['WP-17b'].presetReadbackFailed };
   }
   return { ok: true, preset: saved };
 }
