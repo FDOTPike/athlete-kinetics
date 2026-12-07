@@ -832,6 +832,20 @@ console.log('\n[3] Round 9 regressions');
     .replace('<application', `<application ${backupFlag.spec.startAnchor}`));
   checkCitationError('allowBackup attribute must be on the cited line', displacedBackupFlag, backupFlag,
     'missing active XML <application android:allowBackup="false"> attribute');
+  const backupOnOtherElement = mutateRepoFile(backupFlag.target, (real) => {
+    const lines = real.split(/\r\n?|\n/);
+    const { start, spec: { startAnchor } } = backupFlag;
+    lines[start - 2] += ` ${startAnchor} ${lines.splice(start, 3).map((line) => line.trim()).join(' ')}`;
+    lines.splice(start - 1, 1, `      <meta-data ${startAnchor} />`, '', '', '');
+    return lines.join('\n');
+  });
+  checkCitationError('allowBackup on a different element cannot satisfy the citation', backupOnOtherElement, backupFlag,
+    'missing active XML <application android:allowBackup="false"> attribute');
+  const splitBackupFlag = mutateRepoFile(backupFlag.target, (real) => real
+    .replace('android:roundIcon="@mipmap/ic_launcher_round"', 'android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup=')
+    .replace(backupFlag.spec.startAnchor, `"false" data-decoy='${backupFlag.spec.startAnchor}'`));
+  checkCitationError('a displaced allowBackup name cannot borrow matching text on its value line', splitBackupFlag, backupFlag,
+    'missing active XML <application android:allowBackup="false"> attribute');
   const displacedPermission = mutateRepoFile(sleepPermission.target, (real) => {
     const lines = real.split(/\r\n?|\n/);
     const { start, spec: { startAnchor } } = sleepPermission;

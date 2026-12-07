@@ -360,6 +360,8 @@ export const SENTINELS: readonly MigrationSentinel[] = [
   { type: 'table', name: 'warmup_preset_item' },                            // 083
   { type: 'table', name: 'warmup_session_type_assignment' },                // 083
   { type: 'table', name: 'planned_session_warmup_override' },               // 083
+  { type: 'table', name: 'athlete_movement_grip_stance' },                  // 083
+  { type: 'table', name: 'athlete_conditioning_preference' },               // 083
 ];
 
 /** Durable tables deliberately absent from SENTINELS, each with the reason it

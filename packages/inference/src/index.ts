@@ -67,6 +67,7 @@ export {
   isDifficultyAllowed,
   type ExecutableMovementAccessContext,
   type MovementAccessContext,
+  type MovementSelectionOrigin,
 } from './tierPolicy';
 export {
   ANCHOR_MOVEMENT_NAMES,
@@ -724,6 +725,7 @@ export {
   type ProgramEmphasis,
 } from './programEmphasis';
 export {
+  LOWER_LIMB_JOINTS,
   EXTRA_WORK_RATIO,
   PREPARATION_CATALOG_DRILLS,
   PREPARATION_HELD_MOVEMENT_IDS,
@@ -738,6 +740,8 @@ export {
   PREPARATION_STATUSES,
   PREPARATION_STATUS_LABEL,
   PreparationProtocolError,
+  SEATED_RAISE_INSTRUCTION,
+  SEATED_RAISE_REGRESSION,
   STOP_GENERAL,
   STOP_JOINT,
   buildFirstMovementRehearsalAndRamp,
@@ -819,6 +823,31 @@ export {
   type WarmupSessionType,
   type WarmupWeaknessTarget,
 } from './warmupPresets';
+
+export {
+  BUILT_IN_CLASS_PRESETS,
+  BUILT_IN_CONDITIONING_ADDONS,
+  CORE_FINISHER_COPY,
+  FRONT_SQUAT_FAMILY_MOVEMENT_IDS,
+  GRIP_PRESET_IDS,
+  GRIP_STANCE_COPY,
+  MOVEMENT_AUTONOMY_COPY,
+  STANCE_PRESET_IDS,
+  buildClassPriorityPreparationProtocol,
+  getMovementReadinessGuidelines,
+  getSupportedGripAndStanceOptions,
+  mergeMovementClassAndConditioningProtocol,
+  resolvePostSessionCoreFinisher,
+  type ConditioningFlags,
+  type GripPresetId,
+  type GripPresetOption,
+  type MovementReadinessGuidelines,
+  type MovementReadinessSection,
+  type PostSessionCoreFinisher,
+  type StancePresetId,
+  type StancePresetOption,
+  type SupportedGripAndStanceOptions,
+} from './movementAutonomyAndGrips';
 
 export * from './prehabCatalog';
 export * from './flexibilityPolicy';

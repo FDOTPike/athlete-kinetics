@@ -39,21 +39,21 @@ const cryptoProvider = {
 const runnerSource = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'migrationRunner.ts'), 'utf8');
 const sentinelTables = [...runnerSource.matchAll(/type: 'table', name: '([^']+)'/g)].map((match) => match[1]);
 const tableNames = [...new Set([...sentinelTables, 'routine_template_contract_cutoff'])].sort();
-assert.equal(tableNames.length, 145, 'live durable inventory must contain exactly 145 tables');
+assert.equal(tableNames.length, 147, 'live durable inventory must contain exactly 147 tables');
 
 // The supported-schema registry. The current contract is pinned here as
 // literals on purpose (adding a migration must be a conscious act), and the
 // pre-upgrade contract is the EXACT one that shipped: its fingerprint
 // authenticates backups already in the field and must never be edited.
 assert.deepEqual(backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS.map((contract) => [contract.userVersion, contract.migrationSlot, contract.tableCount, contract.objectCount]),
-  [[63, 64, 104, 174], [64, 65, 106, 181], [65, 66, 114, 198], [66, 67, 117, 203], [67, 68, 117, 203], [68, 69, 118, 204], [69, 70, 119, 205], [70, 71, 121, 207], [71, 72, 122, 208], [72, 73, 123, 209], [73, 74, 124, 210], [74, 75, 125, 211], [75, 76, 125, 211], [76, 77, 127, 216], [77, 78, 128, 217], [78, 79, 129, 218], [79, 80, 134, 223], [80, 81, 140, 229], [81, 82, 141, 230], [82, 83, 145, 234]], 'supported schema registry must list every supported contract, oldest first, ending with the current one');
+  [[63, 64, 104, 174], [64, 65, 106, 181], [65, 66, 114, 198], [66, 67, 117, 203], [67, 68, 117, 203], [68, 69, 118, 204], [69, 70, 119, 205], [70, 71, 121, 207], [71, 72, 122, 208], [72, 73, 123, 209], [73, 74, 124, 210], [74, 75, 125, 211], [75, 76, 125, 211], [76, 77, 127, 216], [77, 78, 128, 217], [78, 79, 129, 218], [79, 80, 134, 223], [80, 81, 140, 229], [81, 82, 141, 230], [82, 83, 147, 236]], 'supported schema registry must list every supported contract, oldest first, ending with the current one');
 assert.equal(backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[0].fingerprint, 'f829bcba999b7f125d70c6f2a4053f11bdfe3bbda42781f6ef8ee8e3449590f6',
   'the shipped v63 fingerprint must never change');
 assert.equal(backup.CURRENT_BACKUP_SCHEMA_CONTRACT, backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS.at(-1));
 assert.equal(backup.BACKUP_SCHEMA_USER_VERSION, 82);
 assert.equal(backup.BACKUP_SCHEMA_MIGRATION_SLOT, 83);
-assert.equal(backup.BACKUP_SCHEMA_TABLE_COUNT, 145);
-assert.equal(backup.BACKUP_SCHEMA_OBJECT_COUNT, 234);
+assert.equal(backup.BACKUP_SCHEMA_TABLE_COUNT, 147);
+assert.equal(backup.BACKUP_SCHEMA_OBJECT_COUNT, 236);
 assert.equal(backup.backupSchemaContractFor(63, 64), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[0]);
 assert.equal(backup.backupSchemaContractFor(64, 65), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[1]);
 assert.equal(backup.backupSchemaContractFor(65, 66), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[2]);
@@ -219,7 +219,7 @@ function makeDatabase(file, label) {
 function snapshot(athleteId, dbName, bytes) {
   return {
     athleteId, dbName, byteLength: bytes.length, sha256Hex: cryptoProvider.sha256Hex(bytes),
-    userVersion: 82, tableCount: 145, databaseBase64: backup.bytesToBase64(bytes),
+    userVersion: 82, tableCount: 147, databaseBase64: backup.bytesToBase64(bytes),
   };
 }
 
@@ -457,7 +457,7 @@ try {
     ...archive, sourceSchemaVersion: version, sourceMigrationSlot: slot,
     databases: archive.databases.map((database) => ({ ...database, userVersion: version, tableCount })),
   });
-  await assert.rejects(() => backup.sealBackup(withSchema(83, 84, 145), password, cryptoProvider),
+  await assert.rejects(() => backup.sealBackup(withSchema(83, 84, 147), password, cryptoProvider),
     (error) => error.code === 'newer_version', 'a future schema must be refused as newer, not as corruption');
   await assert.rejects(() => backup.sealBackup(withSchema(81, 84, 141), password, cryptoProvider),
     (error) => error.code === 'newer_version');
@@ -653,8 +653,8 @@ try {
   assert.match(inventory, /Final live durable tables: 125/);
   assert.match(inventory, /Final live durable tables: 128/);
   assert.match(inventory, /Final live durable tables: 141/);
-  assert.match(inventory, /Final live durable tables: 145/);
-  console.log('verify:backup PASS — 145 durable tables at schema v82 (slot 083), v63-v81 forward-restore contracts, encryption and compatibility checks');
+  assert.match(inventory, /Final live durable tables: 147/);
+  console.log('verify:backup PASS — 147 durable tables at schema v82 (slot 083), v63-v81 forward-restore contracts, encryption and compatibility checks');
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

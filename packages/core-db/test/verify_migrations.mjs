@@ -4939,11 +4939,15 @@ console.log('[083] warm-up presets, items, session-type assignments, and planned
     'warmup_preset_item',
     'warmup_session_type_assignment',
     'planned_session_warmup_override',
+    'athlete_movement_grip_stance',
+    'athlete_conditioning_preference',
   ];
-  check('083 creates all 4 STRICT tables',
+  check('083 creates all 6 STRICT tables',
     tables083.every((t) => has(t) && /STRICT/.test(ddlOf(t))));
-  check('083 marks warmup_preset_item and warmup_session_type_assignment WITHOUT ROWID',
-    /WITHOUT ROWID$/.test(ddlOf('warmup_preset_item')) && /WITHOUT ROWID$/.test(ddlOf('warmup_session_type_assignment')));
+  check('083 marks warmup_preset_item, warmup_session_type_assignment, and athlete_movement_grip_stance WITHOUT ROWID',
+    /WITHOUT ROWID$/.test(ddlOf('warmup_preset_item'))
+      && /WITHOUT ROWID$/.test(ddlOf('warmup_session_type_assignment'))
+      && /WITHOUT ROWID$/.test(ddlOf('athlete_movement_grip_stance')));
 
   const rejects = (sql) => { try { d.raw.exec(sql); return false; } catch { return true; } };
 
@@ -4966,6 +4970,10 @@ console.log('[083] warm-up presets, items, session-type assignments, and planned
       VALUES (1, 1, 1, 1, 'lower', 'accumulation', '2026-11-28');
     INSERT INTO planned_session_warmup_override (planned_session_id, mode, preset_id, updated_at_ms)
       VALUES (1, 'preset', 1, 1000);
+    INSERT INTO athlete_movement_grip_stance (movement_id, grip_preset, stance_preset, updated_at_ms)
+      VALUES (8, 'cross_arm', 'heel_elevated', 1000);
+    INSERT INTO athlete_conditioning_preference (profile_id, tight_hips, tight_shoulders, tight_core, include_post_session_core_finisher, updated_at_ms)
+      VALUES (1, 1, 0, 1, 1, 1000);
   `);
 
   check('083 rejects invalid warmup_preset rows',
@@ -4987,19 +4995,27 @@ console.log('[083] warm-up presets, items, session-type assignments, and planned
     && rejects("INSERT INTO warmup_preset_item (preset_id, item_order, source_kind, movement_id, title, sets, dose_kind, dose_amount) VALUES (1, 4, 'library_movement', NULL, 'Bad', 1, 'reps', 10)")
     && rejects("INSERT INTO warmup_preset_item (preset_id, item_order, source_kind, movement_id, title, sets, dose_kind, dose_amount) VALUES (1, 4, 'custom_physio', 1, 'Bad', 1, 'reps', 10)"));
 
-  check('083 rejects invalid session_type and invalid override mode/preset_id pairs',
+  check('083 rejects invalid session_type, invalid override mode/preset_id pairs, and invalid grip/stance/conditioning rows',
     rejects("INSERT INTO warmup_session_type_assignment (session_type, preset_id, updated_at_ms) VALUES ('cardio', 1, 1000)")
     && rejects("INSERT INTO planned_session_warmup_override (planned_session_id, mode, preset_id, updated_at_ms) VALUES (1, 'invalid', NULL, 1000)")
     && rejects("UPDATE planned_session_warmup_override SET preset_id = NULL WHERE planned_session_id = 1")
-    && rejects("UPDATE planned_session_warmup_override SET mode = 'standard_auto', preset_id = 1 WHERE planned_session_id = 1"));
+    && rejects("UPDATE planned_session_warmup_override SET mode = 'standard_auto', preset_id = 1 WHERE planned_session_id = 1")
+    && rejects("INSERT INTO athlete_movement_grip_stance (movement_id, grip_preset, stance_preset, updated_at_ms) VALUES (1, 'invalid_grip', 'standard', 1000)")
+    && rejects("INSERT INTO athlete_movement_grip_stance (movement_id, grip_preset, stance_preset, updated_at_ms) VALUES (1, 'high_bar', 'invalid_stance', 1000)")
+    && rejects("INSERT INTO athlete_movement_grip_stance (movement_id, grip_preset, stance_preset, updated_at_ms) VALUES (1, NULL, NULL, 1000)")
+    && rejects("INSERT INTO athlete_conditioning_preference (profile_id, tight_hips, tight_shoulders, tight_core, include_post_session_core_finisher, updated_at_ms) VALUES (2, 0, 0, 0, NULL, 1000)")
+    && rejects("UPDATE athlete_conditioning_preference SET tight_hips = 2 WHERE profile_id = 1")
+    && rejects("UPDATE athlete_conditioning_preference SET include_post_session_core_finisher = 2 WHERE profile_id = 1"));
 
   // Replay idempotence preserves data
   d.raw.exec(MIGRATIONS.at(-1));
-  check('083 replay preserves existing preset, items, assignment, and override rows',
+  check('083 replay preserves existing preset, items, assignment, override, grip/stance, and conditioning rows',
     d.raw.prepare('SELECT COUNT(*) c FROM warmup_preset').get().c === 1
       && d.raw.prepare('SELECT COUNT(*) c FROM warmup_preset_item').get().c === 4
       && d.raw.prepare('SELECT COUNT(*) c FROM warmup_session_type_assignment').get().c === 1
-      && d.raw.prepare('SELECT COUNT(*) c FROM planned_session_warmup_override').get().c === 1);
+      && d.raw.prepare('SELECT COUNT(*) c FROM planned_session_warmup_override').get().c === 1
+      && d.raw.prepare('SELECT COUNT(*) c FROM athlete_movement_grip_stance').get().c === 1
+      && d.raw.prepare('SELECT COUNT(*) c FROM athlete_conditioning_preference').get().c === 1);
 
   // Cascade delete from warmup_preset
   d.raw.exec('DELETE FROM warmup_preset WHERE preset_id = 1');

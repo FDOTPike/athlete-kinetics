@@ -891,8 +891,8 @@ const resetTables = [...resetBody.matchAll(/DELETE FROM (\w+)'/g)].map((m) => m[
 a('resetTrainingData body found with its unconditional DELETEs', resetTables.length >= 15, `${resetTables.length} tables`);
 a('reset NEVER clears athlete_profile / movement / profile_slot (settings survive)',
   !['athlete_profile', 'movement', 'movement_detail', 'movement_preference', 'profile_slot'].some((t) => resetTables.includes(t)));
-a('reset NEVER clears the load preference (035), UI preferences (023/082), or warm-up presets (083) — profile settings survive',
-  !['profile_load_preference', 'profile_ui_preference', 'profile_ui_description_preference', 'warmup_preset', 'warmup_preset_item', 'warmup_session_type_assignment'].some((t) => resetTables.includes(t)));
+a('reset NEVER clears the load preference (035), UI preferences (023/082), or warm-up/grip/conditioning presets (083) — profile settings survive',
+  !['profile_load_preference', 'profile_ui_preference', 'profile_ui_description_preference', 'warmup_preset', 'warmup_preset_item', 'warmup_session_type_assignment', 'athlete_movement_grip_stance', 'athlete_conditioning_preference'].some((t) => resetTables.includes(t)));
 a('reset explicitly clears planned_session_warmup_override before planned_session',
   resetTables.includes('planned_session_warmup_override')
     && resetTables.indexOf('planned_session_warmup_override') < resetTables.indexOf('planned_session'));
@@ -985,6 +985,8 @@ if (resetTables.length >= 15) {
   db.exec("INSERT INTO warmup_preset (preset_id,name,purpose,weakness_target,include_ramp_sets,created_at_ms,updated_at_ms) VALUES (701,'Reset Warmup','prehab','shoulder_cuff',1,1000,1000)");
   db.exec("INSERT INTO warmup_preset_item (preset_id,item_order,source_kind,catalog_drill_id,title,sets,dose_kind,dose_amount,per_side) VALUES (701,0,'catalog_drill','mobilise.arm_circles','Arm circles',1,'time',30,0)");
   db.exec("INSERT INTO warmup_session_type_assignment (session_type,preset_id,updated_at_ms) VALUES ('upper',701,1000)");
+  db.exec("INSERT INTO athlete_movement_grip_stance (movement_id,grip_preset,stance_preset,updated_at_ms) VALUES (8,'cross_arm','heel_elevated',1000)");
+  db.exec("INSERT INTO athlete_conditioning_preference (profile_id,tight_hips,tight_shoulders,tight_core,include_post_session_core_finisher,updated_at_ms) VALUES (1,1,0,1,1,1000)");
   db.exec("INSERT INTO planned_session_warmup_override (planned_session_id,mode,preset_id,updated_at_ms) VALUES (701,'preset',701,1000)");
   db.exec("INSERT INTO planned_session_focus_ext (planned_session_id,focus) VALUES (701,'push')");
   db.exec("INSERT INTO planned_session_method (planned_session_id,schema_type,routine_template_id,template_name,frozen_at_ms) VALUES (701,'APRE',NULL,'Reset probe',0)");
@@ -999,14 +1001,17 @@ if (resetTables.length >= 15) {
   a('seed populated the history tables', seeded.every((t) => cnt(t) > 0));
   const profBefore = cnt('athlete_profile'); const movBefore = cnt('movement');
   const presetBefore = cnt('warmup_preset'); const presetItemBefore = cnt('warmup_preset_item'); const assignBefore = cnt('warmup_session_type_assignment');
+  const gripBefore = cnt('athlete_movement_grip_stance'); const condBefore = cnt('athlete_conditioning_preference');
   for (const t of resetTables) db.prepare(`DELETE FROM ${t}`).run(); // the store's exact sequence
   a('reset cleared EVERY history table (demo can re-load)', resetTables.every((t) => cnt(t) === 0), seeded.map((t) => `${t}=${cnt(t)}`).filter((s) => !s.endsWith('=0')).join(',') || 'all empty');
-  a('athlete_profile + movement library + warm-up presets SURVIVE the reset',
+  a('athlete_profile + movement library + warm-up/grip/conditioning presets SURVIVE the reset',
     cnt('athlete_profile') === profBefore && profBefore === 1 && cnt('movement') === movBefore && movBefore === 300
       && cnt('warmup_preset') === presetBefore && presetBefore === 1
       && cnt('warmup_preset_item') === presetItemBefore && presetItemBefore === 1
-      && cnt('warmup_session_type_assignment') === assignBefore && assignBefore === 1,
-    `profile ${cnt('athlete_profile')}/${profBefore}, movement ${cnt('movement')}/${movBefore}, preset ${cnt('warmup_preset')}/${presetBefore}`);
+      && cnt('warmup_session_type_assignment') === assignBefore && assignBefore === 1
+      && cnt('athlete_movement_grip_stance') === gripBefore && gripBefore === 1
+      && cnt('athlete_conditioning_preference') === condBefore && condBefore === 1,
+    `profile ${cnt('athlete_profile')}/${profBefore}, movement ${cnt('movement')}/${movBefore}, preset ${cnt('warmup_preset')}/${presetBefore}, grip ${cnt('athlete_movement_grip_stance')}/${gripBefore}, cond ${cnt('athlete_conditioning_preference')}/${condBefore}`);
   db.exec('ROLLBACK');
 }
 

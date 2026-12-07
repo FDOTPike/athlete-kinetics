@@ -58,3 +58,24 @@ CREATE TABLE IF NOT EXISTS planned_session_warmup_override (
   updated_at_ms      INTEGER NOT NULL CHECK (updated_at_ms >= 0),
   CHECK ((mode = 'preset' AND preset_id IS NOT NULL) OR (mode = 'standard_auto' AND preset_id IS NULL))
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS athlete_movement_grip_stance (
+  movement_id   INTEGER PRIMARY KEY REFERENCES movement(movement_id),
+  grip_preset   TEXT CHECK (grip_preset IS NULL OR grip_preset IN (
+    'front_rack','cross_arm','straps','zombie','standard_anterior','counterbalance_reach','high_bar','low_bar'
+  )),
+  stance_preset TEXT CHECK (stance_preset IS NULL OR stance_preset IN (
+    'standard','narrow','wide','heel_elevated'
+  )),
+  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0),
+  CHECK (grip_preset IS NOT NULL OR stance_preset IS NOT NULL)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS athlete_conditioning_preference (
+  profile_id                         INTEGER PRIMARY KEY CHECK (profile_id = 1),
+  tight_hips                         INTEGER NOT NULL DEFAULT 0 CHECK (tight_hips IN (0, 1)),
+  tight_shoulders                    INTEGER NOT NULL DEFAULT 0 CHECK (tight_shoulders IN (0, 1)),
+  tight_core                         INTEGER NOT NULL DEFAULT 0 CHECK (tight_core IN (0, 1)),
+  include_post_session_core_finisher INTEGER CHECK (include_post_session_core_finisher IS NULL OR include_post_session_core_finisher IN (0, 1)),
+  updated_at_ms                      INTEGER NOT NULL CHECK (updated_at_ms >= 0)
+) STRICT;
