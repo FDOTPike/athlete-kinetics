@@ -1362,13 +1362,17 @@ function stripSqlCommentsAndLiteralsPreservingLines(rawText, maskKeepNewlines) {
   return out;
 }
 
+function normalizeXmlLocatorText(text) {
+  return text.replace(/\r\n?/g, '\n').replace(/\u2028/g, '&#x2028;').replace(/\u2029/g, '&#x2029;');
+}
+
 function inspectXmlDom(rawText, DOMParser) {
   if (DOMParser === null) return { parseErrors: ['XML parser is unavailable'], doc: null };
   const parseErrors = [];
   let doc = null;
   try {
     // Keep locator lines aligned to splitPhysicalLines, including literal Unicode separators.
-    const source = rawText.replace(/\r\n?/g, '\n').replace(/\u2028/g, '&#x2028;').replace(/\u2029/g, '&#x2029;');
+    const source = normalizeXmlLocatorText(rawText);
     doc = new DOMParser({
       locator: {},
       normalizeLineEndings: (text) => text,
@@ -1426,31 +1430,18 @@ function inspectSqliteTables(repoRoot, relPath, rawText, readFile) {
 const ANDROID_XML_NS = 'http://schemas.android.com/apk/res/android';
 const ANDROID_TOOLS_XML_NS = 'http://schemas.android.com/tools';
 
-function xmlAttributeIsInSpan(el, attr, c, lines) {
-  if (Number.isInteger(attr.lineNumber)) return c.start <= attr.lineNumber && attr.lineNumber <= c.end;
-  if (!Number.isInteger(el.lineNumber) || el.lineNumber < 1 || el.lineNumber > lines.length) return false;
-
-  // The element locator starts at its opening tag, whose attributes can span multiple lines.
-  const [firstLine, ...followingLines] = lines.slice(el.lineNumber - 1);
-  const source = [firstLine.slice((el.columnNumber ?? 1) - 1), ...followingLines].join('\n');
-  const openingTag = /^[ \t]*<(?:[^<>"']|"[^"]*"|'[^']*')*>/.exec(source)?.[0];
-  if (!openingTag) return false;
-  const lastLine = el.lineNumber + openingTag.split('\n').length - 1;
-  return c.start <= lastLine && el.lineNumber <= c.end;
-}
-
 function verifyXmlElementSemantics(xmlInfo, spec, c, lines) {
   const root = xmlInfo.doc?.documentElement;
   if (!root) return 'malformed XML: XML document has no root element';
   if (Boolean(root.namespaceURI) || (root.localName ?? root.tagName) !== 'manifest') {
     return 'AndroidManifest root element must be unprefixed <manifest> in default namespace';
   }
+  const inSpan = (node) => Number.isInteger(node?.lineNumber) && c.start <= node.lineNumber && node.lineNumber <= c.end;
   const allAnchors = [spec.startAnchor, ...(spec.rangeAnchors ?? []), ...(spec.endAnchor ? [spec.endAnchor] : [])].join('\n');
   const permMatch = /android:name="([^"]+)"/.exec(allAnchors);
   if (permMatch) {
     const targetPerm = permMatch[1];
     const requiresRemove = allAnchors.includes('tools:node="remove"');
-    const inSpan = (node) => Number.isInteger(node?.lineNumber) && c.start <= node.lineNumber && node.lineNumber <= c.end;
     const nodes = root.getElementsByTagName('uses-permission');
     let found = false;
     for (let i = 0; i < nodes.length; i += 1) {
@@ -1470,14 +1461,19 @@ function verifyXmlElementSemantics(xmlInfo, spec, c, lines) {
       return `missing active XML <uses-permission android:name="${targetPerm}"${requiresRemove ? ' tools:node="remove"' : ''}> element in lines ${c.start}-${c.end}`;
     }
   }
-  if (allAnchors.includes('android:allowBackup="false"')) {
+  const backupAnchor = 'android:allowBackup="false"';
+  if (allAnchors.includes(backupAnchor)) {
     const apps = root.getElementsByTagName('application');
     let found = false;
     for (let i = 0; i < apps.length; i += 1) {
       const el = apps.item(i);
       if (!el || el.parentNode !== root || el.namespaceURI) continue;
       const attr = el.getAttributeNodeNS(ANDROID_XML_NS, 'allowBackup');
-      if (attr?.value === 'false' && xmlAttributeIsInSpan(el, attr, c, lines)) {
+      if (attr?.name !== 'android:allowBackup' || attr.value !== 'false' || !inSpan(attr)
+        || !Number.isInteger(attr.columnNumber)) continue;
+      // xmldom locates the opening quote of the value. Verify the full anchor at that offset.
+      const attrStart = attr.columnNumber - 1 - backupAnchor.indexOf('"');
+      if (attrStart >= 0 && normalizeXmlLocatorText(lines[attr.lineNumber - 1]).startsWith(backupAnchor, attrStart)) {
         found = true;
         break;
       }
