@@ -976,6 +976,25 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     'falsifier: XCTWaiter-based settledLabel fails the snapshot-polling contract',
     !isSnapshotPollingSettledLabel(waiterSettledLabel),
   );
+  const limitationsGate = stripSwiftComments(onboardingBody).match(
+    /tap\("No, nothing to note"\)([\s\S]*?)tap\("Next", "Next to review/,
+  )?.[1] ?? '';
+  const hasSnapshotLimitationsGate = (code) =>
+    !/XCTWaiter|XCTNSPredicateExpectation|\b(?:return|continue)\b/.test(code)
+    && /for attempt in 1\.\.\.2 \{\s*if attempt == 2 \{\s*log\([^\n]+\)\s*bringClear\(noNotes,[^\n]+\)\s*noNotes\.tap\(\)/.test(code)
+    && /addingTimeInterval\(10\)\s*repeat \{[\s\S]*?while Date\(\) < deadline/.test(code)
+    && code.includes('(try? noNotes.snapshot())?.isSelected == true')
+    && code.includes('(try? nextToReview.snapshot())?.isEnabled == true')
+    && code.includes('usleep(250_000)')
+    && /\n    \}\s*XCTAssertTrue\(selected,[^\n]+\)\s*XCTAssertTrue\(enabled,/.test(code);
+  check('Step 8 polls selection and Next via snapshots, retries once, and asserts both states',
+    hasSnapshotLimitationsGate(limitationsGate));
+  const staleLimitationsGate = limitationsGate.replace('(try? noNotes.snapshot())?.isSelected == true',
+    'XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in noNotes.isSelected }, object: noNotes)], timeout: 10) == .completed');
+  const uncheckedLimitationsGate = limitationsGate.replace(/XCTAssertTrue\(enabled,[^\n]+/, '');
+  check('falsifier: a predicate waiter or missing Next assertion fails the Step 8 contract',
+    staleLimitationsGate !== limitationsGate && !hasSnapshotLimitationsGate(staleLimitationsGate)
+      && uncheckedLimitationsGate !== limitationsGate && !hasSnapshotLimitationsGate(uncheckedLimitationsGate));
   const hasSafeOnboardingTransition = (src) => {
     const code = stripSwiftComments(src);
     const startIdx = code.indexOf('"START TRAINING"');
@@ -1530,6 +1549,24 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     'falsifier: unhardened saveInFiles using .exists and .label fails closed',
     !isHardenedSaveInFiles(unhardenedSaveInFiles),
   );
+  const pickBackupBody = suite.match(/private func pickBackupInFiles\([\s\S]*?\n  \}/)?.[0] ?? '';
+  const previewWait = stripSwiftComments(pickBackupBody).split('let preview = element("restore-preview")')[1] ?? '';
+  const hasSnapshotPreviewWait = (code) =>
+    !/\.exists\b|\.waitForExistence\b/.test(code)
+    && /while \(try\? preview\.snapshot\(\)\) == nil \{/.test(code)
+    && /if unexpected >= 2 && \(try\? preview\.snapshot\(\)\) == nil \{\s*XCTFail\(/.test(code)
+    && /if waited >= 300 \{\s*XCTFail\(/.test(code)
+    && code.includes('log("restore preview t=')
+    && code.includes('log("restore preview shown ');
+  check('pickBackupInFiles uses non-throwing preview snapshots and retains both failure conditions',
+    hasSnapshotPreviewWait(previewWait));
+  const blockingPreviewWait = previewWait.replace('while (try? preview.snapshot()) == nil', 'while !preview.exists');
+  const extendedPreviewWait = previewWait.replace('waited >= 300', 'waited >= 301');
+  const uncheckedPreviewWait = previewWait.replace(/(if unexpected >= 2[^\n]+\n\s*)XCTFail\(/, '$1log(');
+  check('falsifier: a blocking preview check, changed deadline, or missing status failure fails the restore preview contract',
+    blockingPreviewWait !== previewWait && !hasSnapshotPreviewWait(blockingPreviewWait)
+      && extendedPreviewWait !== previewWait && !hasSnapshotPreviewWait(extendedPreviewWait)
+      && uncheckedPreviewWait !== previewWait && !hasSnapshotPreviewWait(uncheckedPreviewWait));
   const test1Body = suite.match(/func test1_onboardingNavigationAndAccessibility\([\s\S]*?\n  \}/)?.[0] ?? '';
   const extractUnconditionalSwift = (src) => {
     const chars = [...src];
@@ -1740,7 +1777,7 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     const helpersClean = !/\.textView|textViews|app\.keyboards|\.isHittable/.test(f)
       && f.includes('value(forKey: "hasKeyboardFocus")')
       && !/\.textView|textViews|target:/.test(e)
-      && e.includes('let el = element(key)');
+      && e.includes('textInputElement(key)');
     if (!helpersClean) return false;
     if (/enterText\(\s*into:\s*"Question"/.test(t)) return false;
     const firstTap = t.indexOf('questionInput.tap()');
