@@ -118,15 +118,27 @@ console.log('[1] ratified constants and verbatim copy');
         === 'This session is estimated at about 52 minutes including your 12-minute warm-up preset, which is over your 45-minute session limit. Your saved warm-up items were kept as written.');
 
   // Negative invariant: validateWarmupPresetDraft must never return an inline literal error not in WP-17 / WP-17b.
-  const wpSource = readFileSync(join(ROOT, 'packages', 'inference', 'src', 'warmupPresets.ts'), 'utf8');
-  const validateBody = wpSource.slice(
-    wpSource.indexOf('export function validateWarmupPresetDraft'),
-    wpSource.indexOf('// ---------------------------------------------------------------------------\n// Resolution precedence'),
-  );
-  const inlineErrorLiterals = [...validateBody.matchAll(/error:\s*['"`]/g)];
+  const extractSectionBetweenMarkers = (source, startMarker, endMarker) => {
+    const start = source.indexOf(startMarker);
+    const end = start >= 0 ? source.indexOf(endMarker, start + startMarker.length) : -1;
+    if (start < 0 || end <= start) return null;
+    return source.slice(start, end);
+  };
+  const wpSource = readFileSync(join(ROOT, 'packages', 'inference', 'src', 'warmupPresets.ts'), 'utf8')
+    .replace(/\r\n/g, '\n');
+  const startMarker = 'export function validateWarmupPresetDraft';
+  const endMarker = '// ---------------------------------------------------------------------------\n// Resolution precedence';
+  const validateBody = extractSectionBetweenMarkers(wpSource, startMarker, endMarker);
+  check('validateWarmupPresetDraft source markers exist in order before slicing',
+    validateBody !== null && validateBody.length > 0,
+    validateBody === null ? 'missing or misordered markers' : `chars=${validateBody.length}`);
+  check('marker extractor fails closed when start marker is absent or misordered',
+    extractSectionBetweenMarkers(wpSource, 'export function missingValidatorMarker', endMarker) === null
+      && extractSectionBetweenMarkers(wpSource, endMarker, startMarker) === null);
+  const inlineErrorLiterals = validateBody === null ? null : [...validateBody.matchAll(/error:\s*['"`]/g)];
   check('negative invariant: validateWarmupPresetDraft contains zero unratified inline error string literals',
-    inlineErrorLiterals.length === 0,
-    `found=${inlineErrorLiterals.length}`);
+    inlineErrorLiterals !== null && inlineErrorLiterals.length === 0,
+    inlineErrorLiterals === null ? 'unextracted' : `found=${inlineErrorLiterals.length}`);
 
   check('PREPARATION_CATALOG_DRILLS exposes the 8 built-in drills cleanly',
     Array.isArray(prep.PREPARATION_CATALOG_DRILLS)
