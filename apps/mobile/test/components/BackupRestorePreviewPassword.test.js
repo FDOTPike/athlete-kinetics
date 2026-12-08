@@ -235,7 +235,7 @@ describe('BackupTransferPanel restore preview password retention', () => {
       status: 'preview',
       message: 'Review the previous data recovery before replacing current data.',
     });
-  });
+  }, 30_000); // Ratified A5 (RATIFIED_WARMUP_PRESETS_MANIFEST.md): measured 18,626 ms for 3 SQLite restores on Windows NTFS.
 
   test('remounting BackupTransferPanel during RESTORE PREVIEW keeps confirmation enabled and consumes the pending restore candidate without local password state', async () => {
     const tree = render(<BackupTransferPanel />);
