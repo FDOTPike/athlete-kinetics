@@ -167,10 +167,28 @@ final class AthleteKineticsUITests: XCTestCase {
     XCTFail("\(what) did not take keyboard focus after 3 taps", file: file, line: line)
   }
 
+  private func textInputElement(_ key: String) -> XCUIElement {
+    let match = NSPredicate(format: "identifier == %@ OR label == %@", key, key)
+    let field = app.textFields.matching(match).firstMatch
+    if (try? field.snapshot()) != nil { return field }
+    let secureField = app.secureTextFields.matching(match).firstMatch
+    if (try? secureField.snapshot()) != nil { return secureField }
+    return element(key)
+  }
+
   /// Replaces the field's text, then submits (single-line fields blur on
   /// return, so the keyboard never covers the next control).
   private func enterText(into key: String, _ text: String, submit: Bool = true) {
-    let el = element(key)
+    let deadline = Date().addingTimeInterval(30)
+    var el = textInputElement(key)
+    while (try? el.snapshot()) == nil {
+      guard Date() < deadline else {
+        XCTFail("\(key) did not appear within 30 s")
+        return
+      }
+      usleep(250_000)
+      el = textInputElement(key)
+    }
     reveal(el, key)
     focus(el, key)
     let existing = (el.value as? String) ?? ""
@@ -256,17 +274,26 @@ final class AthleteKineticsUITests: XCTestCase {
     // START TRAINING.
     tap("No, nothing to note")
     let noNotes = app.buttons.matching(NSPredicate(format: "label == %@", "No, nothing to note")).firstMatch
-    let noNotesSelected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in noNotes.isSelected }, object: noNotes)
-    if XCTWaiter.wait(for: [noNotesSelected], timeout: 10) != .completed {
-      log("limitations: No, nothing to note not selected after first tap; retrying (\(who))")
-      bringClear(noNotes, "No, nothing to note (retry)")
-      noNotes.tap()
-      let retrySelected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in noNotes.isSelected }, object: noNotes)
-      XCTAssertEqual(XCTWaiter.wait(for: [retrySelected], timeout: 10), .completed, "No, nothing to note did not become selected")
-    }
     let nextToReview = app.buttons.matching(NSPredicate(format: "label == %@", "Next")).firstMatch
-    let nextEnabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in nextToReview.isEnabled }, object: nextToReview)
-    XCTAssertEqual(XCTWaiter.wait(for: [nextEnabled], timeout: 10), .completed, "Next did not become enabled after answering limitations")
+    var selected = false
+    var enabled = false
+    for attempt in 1...2 {
+      if attempt == 2 {
+        log("limitations: selection and Next did not settle after first tap; retrying (\(who))")
+        bringClear(noNotes, "No, nothing to note (retry)")
+        noNotes.tap()
+      }
+      let deadline = Date().addingTimeInterval(10)
+      repeat {
+        selected = (try? noNotes.snapshot())?.isSelected == true
+        enabled = (try? nextToReview.snapshot())?.isEnabled == true
+        if selected && enabled { break }
+        usleep(250_000)
+      } while Date() < deadline
+      if selected && enabled { break }
+    }
+    XCTAssertTrue(selected, "No, nothing to note did not become selected")
+    XCTAssertTrue(enabled, "Next did not become enabled after answering limitations")
     tap("Next", "Next to review (\(who))")
     let startBtn = element("START TRAINING")
     reveal(startBtn, "START TRAINING")
@@ -1447,7 +1474,7 @@ final class AthleteKineticsUITests: XCTestCase {
     let started = Date()
     var lastStatus = ""
     var unexpected = 0
-    while !preview.exists {
+    while (try? preview.snapshot()) == nil {
       let waited = Int(Date().timeIntervalSince(started))
       let now = currentLabel(status) ?? "<absent>"
       if now != lastStatus {
@@ -1457,7 +1484,7 @@ final class AthleteKineticsUITests: XCTestCase {
       let inProgress = now == "<absent>" || now.hasPrefix("Opening encrypted backup") || now.hasPrefix("Review this backup")
       // Read twice, 2 s apart, before it counts: one read can catch a redraw.
       unexpected = inProgress ? 0 : unexpected + 1
-      if unexpected >= 2 && !preview.exists {
+      if unexpected >= 2 && (try? preview.snapshot()) == nil {
         XCTFail("the backup did not open: no restore preview, and the status read: \(now)")
         return
       }
