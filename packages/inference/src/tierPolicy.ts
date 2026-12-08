@@ -16,10 +16,14 @@ export function effectiveMovementAccessContext(
   return accessContext;
 }
 
+export type MovementSelectionOrigin = 'auto' | 'athlete_selected';
+
 /**
  * One progressive difficulty ceiling for every movement-selection route.
  * Undefined difficulty remains eligible solely for legacy callers that predate
  * movement_detail; every persisted library row has an authored difficulty.
+ * When `selectionOrigin === 'athlete_selected'`, athletes/coaches/physios may
+ * select any difficulty tier with non-blocking readiness guidance (`A3`).
  */
 export function isDifficultyAllowed(
   trainingAge: TrainingAge,
@@ -27,7 +31,9 @@ export function isDifficultyAllowed(
   beginnerOk: boolean,
   accessContext: MovementAccessContext,
   sportTracking: boolean,
+  selectionOrigin: MovementSelectionOrigin = 'auto',
 ): boolean {
+  if (selectionOrigin === 'athlete_selected') return true;
   const effectiveContext = effectiveMovementAccessContext(accessContext, sportTracking);
   if (sportTracking || effectiveContext === 'sport_conditioning') return true;
   if (difficulty === undefined) return true;

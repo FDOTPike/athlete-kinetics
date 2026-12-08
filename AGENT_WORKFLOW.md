@@ -152,6 +152,12 @@ Beginner sees/receives ONLY: difficulty = Beginner, OR the ratified
 beginners). Enforced in blockGenerator (hard drop + warning, never an upward
 fill), substitution layers 1/2/3 (via `trainingAge`), and the picker.
 Untagged rows stay eligible (legacy back-compat, byte-identity is gated).
+Per Francis's 2026-11-29 ruling (A3), this difficulty tier ceiling governs
+app-chosen routes (`blockGenerator`, `movementRanking`, automatic `substitution`,
+`seedFreeFormSessionPlan`, and automatic `buildPreparationProtocol`), while
+athlete/coach/physio-selected routes (`selectionOrigin: 'athlete_selected'`)
+admit all difficulty tiers with non-blocking readiness/prerequisite guidelines
+(`MA-01`..`MA-07`).
 
 ## 7. UI freeze (until Francis's pikeMethods template lands)
 Brand: **pikeMethods** (lowercase p, uppercase M), white strong text, sleek

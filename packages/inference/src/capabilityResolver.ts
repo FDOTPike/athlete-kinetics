@@ -4,6 +4,7 @@ import {
   isDifficultyAllowed,
   type ExecutableMovementAccessContext,
   type MovementAccessContext,
+  type MovementSelectionOrigin,
 } from './tierPolicy';
 
 export type MovementAvailabilityState = 'available' | 'teaching_only';
@@ -46,6 +47,7 @@ export interface MovementAvailability {
   readonly blockingPrerequisiteMovementIds: readonly number[];
   readonly confirmationWouldClear: boolean;
   readonly separateAttestationRequired: boolean;
+  readonly advisoryTierElevated: boolean;
 }
 
 export type CapabilitySource =
@@ -65,6 +67,7 @@ export interface ResolveMovementAvailabilityInput {
   readonly accessContext: MovementAccessContext;
   readonly equipment: ReadonlySet<string>;
   readonly safetyExcludedMovementIds: ReadonlySet<number>;
+  readonly selectionOrigin?: MovementSelectionOrigin;
 }
 
 export const capabilityEdgeKey = (edge: Pick<CapabilityEdge, 'prerequisiteMovementId' | 'movementId'>): string =>
@@ -107,14 +110,16 @@ export function resolveMovementAvailability(
         input.accessContext,
         movement.sportTracking,
       );
-      const tierAllowed = isDifficultyAllowed(
+      const selectionOrigin: MovementSelectionOrigin = input.selectionOrigin ?? 'auto';
+      const autoTierAllowed = isDifficultyAllowed(
         input.trainingAge,
         movement.difficulty,
         movement.beginnerOk,
         effectiveContext,
         movement.sportTracking,
+        'auto',
       );
-      if (!tierAllowed) reasons.push('tier');
+      if (selectionOrigin === 'auto' && !autoTierAllowed) reasons.push('tier');
       if (!movement.requiredEquipment.every((item) => input.equipment.has(item))) reasons.push('equipment');
       if (input.safetyExcludedMovementIds.has(movement.movementId)) reasons.push('safety');
       const prerequisites = incoming.get(movement.movementId) ?? [];
@@ -137,9 +142,12 @@ export function resolveMovementAvailability(
       } else if (advancedBypassPermitted) capabilitySource = 'advanced_bypass';
       else capabilitySource = 'blocked';
 
-      if (capabilitySource === 'blocked') {
+      if (selectionOrigin === 'auto' && capabilitySource === 'blocked') {
         reasons.push('capability');
       }
+      const advisoryTierElevated = selectionOrigin === 'athlete_selected'
+        ? (!autoTierAllowed || capabilitySource === 'blocked')
+        : false;
       const blockingPrerequisiteMovementIds = capabilitySource === 'blocked'
         ? [...new Set([...missingEvidence, ...missingAttestation]
             .map((edge) => edge.prerequisiteMovementId))].sort((a, b) => a - b)
@@ -157,6 +165,7 @@ export function resolveMovementAvailability(
         blockingPrerequisiteMovementIds,
         confirmationWouldClear,
         separateAttestationRequired,
+        advisoryTierElevated,
       };
     });
 }

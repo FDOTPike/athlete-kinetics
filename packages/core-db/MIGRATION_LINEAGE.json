@@ -411,6 +411,11 @@
         "ordinal": 81,
         "file": "082_profile_ui_description_mode.sql",
         "sha256": "e0a7453af5b23d22eb6dbb74f7d9f1739c0e5de2a9bed325aa540a0187967a5e"
+      },
+      {
+        "ordinal": 82,
+        "file": "083_warmup_presets.sql",
+        "sha256": "fd0ccf364dc8d2a2053dc2cd2ba7d3624bc71de4ba10dc371d80fc4562d2f7a0"
       }
     ]
   },
