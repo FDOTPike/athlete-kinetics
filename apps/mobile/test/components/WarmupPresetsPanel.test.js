@@ -726,4 +726,95 @@ describe('PR #394 regressions (safety, isolation, reactivity, WP-19b, compact Di
     expect(screen.getByTestId('warmup-preset-name-input').props.value).toBe('Unsaved Draft Text');
     expect(screen.getByTestId(`warmup-preset-confirm-delete-${presetId}`)).toBeOnTheScreen();
   });
+
+  test('failed switchProfile publishes athleteContextRevision so subsequent preset saves succeed', () => {
+    render(<WarmupPresetsPanel />);
+    expandPanel();
+    press('warmup-preset-new');
+    type('warmup-preset-name-input', 'Draft Before Failed Switch');
+
+    const driver = mockDrivers.get(A);
+    const realExec = driver.executeSync.bind(driver);
+    driver.executeSync = (sql, params) => {
+      if (/UPDATE training_program SET status = 'archived'/.test(sql)) {
+        throw new Error('simulated profile switch failure');
+      }
+      return realExec(sql, params);
+    };
+    try {
+      act(() => {
+        state().switchProfile(3);
+      });
+    } finally {
+      driver.executeSync = realExec;
+    }
+
+    expect(state().error).toMatch(/simulated profile switch failure/);
+    // Pre-switch draft must be closed by the published athleteContextRevision remount.
+    expect(screen.queryByTestId('warmup-preset-name-input')).toBeNull();
+
+    // Opening a fresh editor after the rollback must save with the updated revision.
+    expandPanel();
+    press('warmup-preset-new');
+    type('warmup-preset-name-input', 'Saved After Rollback');
+    press('warmup-tab-built-in');
+    press(`warmup-source-drill-${PREPARATION_CATALOG_DRILLS[0].itemId}`);
+    press('warmup-item-add');
+    press('warmup-preset-save');
+
+    expect(state().warmupPresets).toHaveLength(1);
+    expect(state().warmupPresets[0].name).toBe('Saved After Rollback');
+  });
+
+  test('eligibleMovements fails closed when availability verdicts throw or return empty so beginner prehab never gets movement 1', () => {
+    state().saveProfile({ training_age: 'beginner', equipment_inventory: OWNED_EQUIPMENT });
+    const realVerdicts = state().getMovementAvailabilityVerdicts;
+
+    // 1) When verdict lookup throws: eligibleMovements must be empty -> prehab movementId stays null (never 1).
+    useStore.setState({
+      getMovementAvailabilityVerdicts: () => {
+        throw new Error('verdicts unavailable');
+      },
+    });
+    try {
+      render(<WarmupPresetsPanel />);
+      expandPanel();
+      press('warmup-preset-new');
+      type('warmup-preset-name-input', 'Throw Fallback Prehab');
+      press('warmup-purpose-prehab');
+      press('warmup-tab-built-in');
+      press('warmup-source-prehab-knee_patellar');
+      press('warmup-item-add');
+      press('warmup-preset-save');
+    } finally {
+      useStore.setState({ getMovementAvailabilityVerdicts: realVerdicts });
+    }
+
+    expect(state().warmupPresets).toHaveLength(1);
+    expect(state().warmupPresets[0].items[0]).toMatchObject({
+      sourceKind: 'prehab_target',
+      prehabTargetId: 'knee_patellar',
+      movementId: null,
+    });
+
+    // 2) When verdict lookup returns an empty array: must also fail closed with empty library picker and movementId: null.
+    useStore.setState({ getMovementAvailabilityVerdicts: () => [] });
+    try {
+      press('warmup-preset-new');
+      type('warmup-preset-name-input', 'Empty Verdicts Prehab');
+      press('warmup-purpose-prehab');
+      press('warmup-tab-library');
+      expect(screen.queryByTestId('warmup-source-movement-1')).toBeNull();
+      expect(screen.queryByTestId('warmup-source-movement-28')).toBeNull();
+      press('warmup-tab-built-in');
+      press('warmup-source-prehab-knee_patellar');
+      press('warmup-item-add');
+      press('warmup-preset-save');
+    } finally {
+      useStore.setState({ getMovementAvailabilityVerdicts: realVerdicts });
+    }
+
+    expect(state().warmupPresets).toHaveLength(2);
+    expect(state().warmupPresets[1].items[0].movementId).toBeNull();
+  });
 });

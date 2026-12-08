@@ -5121,7 +5121,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
         d.executeSync('COMMIT');
       } catch (e) {
         d.executeSync('ROLLBACK');
-        set({ error: e instanceof Error ? e.message : String(e) });
+        set({ error: e instanceof Error ? e.message : String(e), athleteContextRevision });
         return;
       }
       set({

@@ -146,23 +146,20 @@ function WarmupPresetsPanelBody({ contextRevision }: { readonly contextRevision:
   useSubViewBack(editorOpen, cancelEditor);
 
   const eligibleMovements = useMemo(() => {
-    if (!ready) return [];
-    let availableIds: Set<number> | null = null;
-    if (typeof getMovementAvailabilityVerdicts === 'function') {
-      try {
-        const verdicts = getMovementAvailabilityVerdicts('weight_room');
-        if (Array.isArray(verdicts) && verdicts.length > 0) {
-          availableIds = new Set(
-            verdicts.filter((v) => v.state === 'available').map((v) => v.movementId),
-          );
-        }
-      } catch {
-        availableIds = null;
-      }
+    if (!ready || typeof getMovementAvailabilityVerdicts !== 'function') return [];
+    let availableIds: Set<number>;
+    try {
+      const verdicts = getMovementAvailabilityVerdicts('weight_room');
+      if (!Array.isArray(verdicts) || verdicts.length === 0) return [];
+      availableIds = new Set(
+        verdicts.filter((v) => v.state === 'available').map((v) => v.movementId),
+      );
+    } catch {
+      return [];
     }
     return movements.filter(
       (m) => !PREPARATION_HELD_MOVEMENT_IDS.has(m.movement_id)
-        && (availableIds === null || availableIds.has(m.movement_id)),
+        && availableIds.has(m.movement_id),
     );
   }, [
     ready,
