@@ -15,7 +15,7 @@ import {
   WARMUP_PURPOSE_LABEL,
   WARMUP_SESSION_TYPE_LABEL,
 } from '@ak/inference';
-import { useStore } from '../../src/state/useStore';
+import { closeStoreDatabaseForRestore, restartStoreAfterRestore, useStore } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot, resetDataMaintenanceLockForTests } from '../../src/state/dataMaintenanceLock';
 import ProfileScreen from '../../src/screens/ProfileScreen';
 import { WarmupPresetsPanel } from '../../src/components/WarmupPresetsPanel';
@@ -656,5 +656,74 @@ describe('PR #394 regressions (safety, isolation, reactivity, WP-19b, compact Di
       expect.objectContaining({ movementId: heldCandidate.movement_id, reasonCode: 'support_hold' }),
       expect.objectContaining({ movementId: kneeCandidate.movement_id, reasonCode: 'safety' }),
     ]));
+  });
+
+  test('same-athlete backup restore closes open preset editor and rejects stale context-revision save', async () => {
+    expect(state().saveWarmupPreset(draft({ name: 'Pre-Restore Preset' }))).toBe(true);
+    const presetId = state().warmupPresets[0].presetId;
+    const preRestoreRev = state().athleteContextRevision;
+
+    render(<ProfileScreen />);
+    expandPanel();
+    press(`warmup-preset-edit-${presetId}`);
+    type('warmup-preset-name-input', 'Stale Pre-Restore Edit');
+    expect(screen.getByTestId('warmup-preset-name-input').props.value).toBe('Stale Pre-Restore Edit');
+
+    // Simulate confirmRestore replacing the database for the SAME activeAthleteId ('default') in one batch.
+    const restoredDbName = 'restored_default.db';
+    mockDrivers.set(restoredDbName, { ...makeNodeSqliteDriver(), close: jest.fn() });
+    mockRegistry = {
+      ...mockRegistry,
+      athletes: [
+        { id: 'default', name: 'Athlete 1 Restored', dbName: restoredDbName, createdAtMs: 2 },
+        mockRegistry.athletes[1],
+      ],
+    };
+    await act(async () => {
+      closeStoreDatabaseForRestore();
+      restartStoreAfterRestore();
+      await settle();
+    });
+    expect(state().status).toBe('ready');
+    expect(state().activeAthleteId).toBe('default');
+    expect(state().saveWarmupPreset(draft({ name: 'Restored Preset' }))).toBe(true);
+    const restoredId = state().warmupPresets[0].presetId;
+    expect(restoredId).toBe(presetId);
+
+    // Editor must have closed on restore even though activeAthleteId did not change.
+    expect(screen.queryByTestId('warmup-preset-name-input')).toBeNull();
+    // Stale closure calling saveWarmupPreset with pre-restore context revision must be refused without overwriting.
+    expect(state().athleteContextRevision).toBeGreaterThan(preRestoreRev);
+    expect(state().saveWarmupPreset(draft({ name: 'Stale Overwrite' }), restoredId, preRestoreRev)).toBe(false);
+    expect(state().warmupPresets[0].name).toBe('Restored Preset');
+  });
+
+  test('failed deleteWarmupPreset keeps open editor and unsaved draft intact', () => {
+    expect(state().saveWarmupPreset(draft({ name: 'Keep On Delete Fail' }))).toBe(true);
+    const presetId = state().warmupPresets[0].presetId;
+
+    render(<WarmupPresetsPanel />);
+    expandPanel();
+    press(`warmup-preset-edit-${presetId}`);
+    type('warmup-preset-name-input', 'Unsaved Draft Text');
+    press(`warmup-preset-delete-${presetId}`);
+    expect(screen.getByTestId(`warmup-preset-confirm-delete-${presetId}`)).toBeOnTheScreen();
+
+    const driver = mockDrivers.get(A);
+    const realExec = driver.executeSync.bind(driver);
+    driver.executeSync = (sql, params) => {
+      if (/DELETE FROM warmup_preset\b/.test(sql)) throw new Error('simulated delete failure');
+      return realExec(sql, params);
+    };
+    try {
+      press(`warmup-preset-confirm-delete-${presetId}`);
+    } finally {
+      driver.executeSync = realExec;
+    }
+
+    expect(state().error).toMatch(/simulated delete failure/);
+    expect(state().warmupPresets).toHaveLength(1);
+    expect(screen.getByTestId('warmup-preset-name-input').props.value).toBe('Unsaved Draft Text');
+    expect(screen.getByTestId(`warmup-preset-confirm-delete-${presetId}`)).toBeOnTheScreen();
   });
 });

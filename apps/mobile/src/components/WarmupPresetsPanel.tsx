@@ -82,12 +82,20 @@ function clampInt(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-export function WarmupPresetsPanel(): React.JSX.Element {
+export function WarmupPresetsPanel(): React.JSX.Element | null {
+  const ready = useStore((s) => s.status === 'ready');
   const activeAthleteId = useStore((s) => s.activeAthleteId) ?? 'default';
-  return <WarmupPresetsPanelBody key={activeAthleteId} />;
+  const athleteContextRevision = useStore((s) => s.athleteContextRevision) ?? 0;
+  if (!ready) return null;
+  return (
+    <WarmupPresetsPanelBody
+      key={`${activeAthleteId}|${athleteContextRevision}`}
+      contextRevision={athleteContextRevision}
+    />
+  );
 }
 
-function WarmupPresetsPanelBody(): React.JSX.Element | null {
+function WarmupPresetsPanelBody({ contextRevision }: { readonly contextRevision: number }): React.JSX.Element | null {
   const ready = useStore((s) => s.status === 'ready');
   const warmupPresets = useStore((s) => s.warmupPresets);
   const warmupSessionTypeAssignments = useStore((s) => s.warmupSessionTypeAssignments) ?? {};
@@ -138,6 +146,7 @@ function WarmupPresetsPanelBody(): React.JSX.Element | null {
   useSubViewBack(editorOpen, cancelEditor);
 
   const eligibleMovements = useMemo(() => {
+    if (!ready) return [];
     let availableIds: Set<number> | null = null;
     if (typeof getMovementAvailabilityVerdicts === 'function') {
       try {
@@ -156,6 +165,7 @@ function WarmupPresetsPanelBody(): React.JSX.Element | null {
         && (availableIds === null || availableIds.has(m.movement_id)),
     );
   }, [
+    ready,
     movements,
     getMovementAvailabilityVerdicts,
     profile,
@@ -384,7 +394,7 @@ function WarmupPresetsPanelBody(): React.JSX.Element | null {
       setEditorError(validation.error);
       return;
     }
-    const ok = saveWarmupPreset(validation.value, editingPresetId);
+    const ok = saveWarmupPreset(validation.value, editingPresetId, contextRevision);
     if (!ok) {
       setEditorError(useStore.getState().error ?? WARMUP_COPY['WP-17'].presetCap);
       return;
@@ -429,7 +439,7 @@ function WarmupPresetsPanelBody(): React.JSX.Element | null {
                       <PrimaryButton
                         label={WARMUP_COPY['WP-05'].confirmDelete}
                         onPress={() => {
-                          deleteWarmupPreset(preset.presetId);
+                          if (!deleteWarmupPreset(preset.presetId)) return;
                           if (editingPresetId === preset.presetId) cancelEditor();
                           setConfirmDeleteId(null);
                         }}

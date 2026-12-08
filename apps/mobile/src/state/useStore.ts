@@ -1352,12 +1352,13 @@ interface KineticsStore {
   finishPreparation: (outcome: 'finished' | 'already_warm' | 'skipped', expectedRevision: number) => void;
   /** What was recorded for a session's preparation; null = not recorded. */
   loadSessionPreparation: (sessionId: number) => PreparationSummary | null;
+  athleteContextRevision: number;
   warmupPresets: WarmupPreset[];
   warmupSessionTypeAssignments: Partial<Record<WarmupSessionType, number>>;
   plannedSessionWarmupOverrides: Record<number, WarmupSessionOverride>;
   freeFormWarmupOverride: WarmupSessionOverride | null;
   refreshWarmupPresets: () => void;
-  saveWarmupPreset: (draft: WarmupPresetDraft, presetId?: number | null) => boolean;
+  saveWarmupPreset: (draft: WarmupPresetDraft, presetId?: number | null, expectedContextRevision?: number) => boolean;
   deleteWarmupPreset: (presetId: number) => boolean;
   setWarmupSessionTypeAssignment: (sessionType: WarmupSessionType, presetId: number | null) => boolean;
   setPlannedSessionWarmupOverride: (plannedSessionId: number, override: WarmupSessionOverride | null) => boolean;
@@ -1530,7 +1531,7 @@ export function closeStoreDatabaseForRestore(): void {
   dbAthleteId = null;
   bootInFlight = false;
   athleteContextRevision += 1;
-  useStore.setState({ ...PER_ATHLETE_RESET, status: 'booting' });
+  useStore.setState({ ...PER_ATHLETE_RESET, status: 'booting', athleteContextRevision });
 }
 
 /** Re-open and rehydrate after either replacement or deterministic rollback. */
@@ -4394,6 +4395,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
   movementPrefixes: [],
   athletes: [],
   activeAthleteId: 'default',
+  athleteContextRevision: 0,
   healthSupportRevision: 0,
   getTrainingSupportDecision: (ids) => supportDecision(ids),
   isBroadHoldFromNarrowScopes: (ids, decision) => isBroadHoldFromNarrowScopes(ids, decision),
@@ -4507,6 +4509,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
         oneRepMaxes: Object.fromEntries(rms.map((r) => [r.movement_id, r.load_kg])),
         lastLoggedLoads,
         status: 'ready',
+        athleteContextRevision,
         error: null,
         freeFormWarmupOverride: null,
         onboarded: onboardStamp !== undefined && onboardStamp.updated_at_ms > 0,
@@ -5123,6 +5126,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       }
       set({
         profile: loaded,
+        athleteContextRevision,
         block: null, blockMeta: null, blockMeetMeta: null, blockSessions: [], todayPlan: null, program: null,
         niggles: [], lastTriage: null,
       });
@@ -5409,7 +5413,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       return false;
     }
     athleteContextRevision += 1;
-    set({ status: 'booting', error: null });
+    set({ status: 'booting', error: null, athleteContextRevision });
     try {
       const reg = setActiveAthlete(await loadRegistry(), id);
       if (reg.activeId !== id) {
@@ -5446,7 +5450,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       return false;
     }
     athleteContextRevision += 1;
-    set({ status: 'booting', error: null });
+    set({ status: 'booting', error: null, athleteContextRevision });
     try {
       const { reg, entry } = addAthlete(await loadRegistry(), name, Date.now());
       if (!(await saveRegistry(setActiveAthlete(reg, entry.id)))) {
@@ -9045,8 +9049,11 @@ export const useStore = create<KineticsStore>()((set, get) => {
     });
   },
 
-  saveWarmupPreset: (draft, presetId = null) => {
+  saveWarmupPreset: (draft, presetId = null, expectedContextRevision) => {
     if (get().status !== 'ready') return false;
+    if (expectedContextRevision !== undefined && expectedContextRevision !== athleteContextRevision) {
+      return false;
+    }
     const d = getDb();
     const nowMs = Date.now();
     d.executeSync('BEGIN');
@@ -10983,6 +10990,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     // reset). profileNotes intentionally stay: athlete_profile — including
     // injury/mobility notes — is preserved by this wipe and the dialog says so.
     set({
+      athleteContextRevision,
       oneRepMaxes: {},
       lastLoggedLoads: {},
       session: null, sessionPlan: [], activeSessionPlanSlotId: null, activeMovementId: null, runner: null, sessionMode: null,
