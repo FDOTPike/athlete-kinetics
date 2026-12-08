@@ -1062,13 +1062,14 @@ if (isMainModule) {
   const apkPath = process.argv[2];
   if (!apkPath || apkPath.startsWith('--')) {
     console.error('usage: node tools/verify_qa_artifact.mjs <apk-path> [--fixture-mode]');
-    process.exit(2);
+    process.exitCode = 2;
+  } else {
+    const fixtureMode = process.argv.includes('--fixture-mode');
+    verifyQaArtifact(apkPath, { fixtureMode })
+      .then((r) => { process.exitCode = r.ok ? 0 : 1; })
+      .catch((e) => {
+        console.error(`\nQA ARTIFACT REJECTED: ${e.message}`);
+        process.exitCode = 1;
+      });
   }
-  const fixtureMode = process.argv.includes('--fixture-mode');
-  verifyQaArtifact(apkPath, { fixtureMode })
-    .then((r) => process.exit(r.ok ? 0 : 1))
-    .catch((e) => {
-      console.error(`\nQA ARTIFACT REJECTED: ${e.message}`);
-      process.exit(1);
-    });
 }
