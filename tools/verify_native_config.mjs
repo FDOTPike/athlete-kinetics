@@ -1159,12 +1159,19 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     if (tapIdx < 0) return false;
     const beforeTaps = code.slice(0, tapIdx);
     const hasBareFrameOnly = /\blet\s+frame\s*=\s*build\.frame\b/.test(beforeTaps);
-    const pollsSnapshotFrame = /\bwhile\s+Date\(\)\s*<\s*\w+\s*\{[\s\S]*?build\.snapshot\(\)[\s\S]*?\.frame[\s\S]*?\bif\s+!frame\.isEmpty\s*&&\s*abs\(\s*next\.midY\s*-\s*frame\.midY\s*\)\s*<=?\s*\d+(?:\.\d+)?\s*&&\s*abs\(\s*next\.midX\s*-\s*frame\.midX\s*\)\s*<=?\s*\d+(?:\.\d+)?\s*\{[\s\S]*?\bbreak\b/.test(beforeTaps);
+    const settleMatch = beforeTaps.match(
+      /\bwhile\s+Date\(\)\s*<\s*\w+\s*\{[\s\S]*?build\.snapshot\(\)[\s\S]*?\.frame[\s\S]*?\bif\s+!frame\.isEmpty\s*&&\s*abs\(\s*next\.midY\s*-\s*frame\.midY\s*\)\s*<=?\s*(\d+(?:\.\d+)?)\s*&&\s*abs\(\s*next\.midX\s*-\s*frame\.midX\s*\)\s*<=?\s*(\d+(?:\.\d+)?)\s*\{[\s\S]*?\bbreak\b/,
+    );
+    if (!settleMatch) return false;
+    const midYTol = Number(settleMatch[1]);
+    const midXTol = Number(settleMatch[2]);
+    const validTolerance = Number.isFinite(midYTol) && Number.isFinite(midXTol)
+      && midYTol > 0 && midYTol <= 1 && midXTol > 0 && midXTol <= 1;
     const guardsNonEmpty = /!next\.isEmpty/.test(beforeTaps) && /!frame\.isEmpty/.test(beforeTaps);
-    return !hasBareFrameOnly && pollsSnapshotFrame && guardsNonEmpty;
+    return !hasBareFrameOnly && validTolerance && guardsNonEmpty;
   };
   check(
-    'unlockAdvancedTools polls build.snapshot().frame until scroll deceleration settles before the 7-tap gesture (#395)',
+    'unlockAdvancedTools polls build.snapshot().frame until scroll deceleration settles within <= 1 pt before the 7-tap gesture (#395)',
     hasSettledUnlockFrame(unlockBody),
     unlockBody.match(/(?:let|var)\s+frame\s*=\s*[^\n]+/)?.[0]?.trim() ?? 'missing',
   );
@@ -1190,6 +1197,21 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
       && invertedMidXUnlock !== unlockBody
       && !hasSettledUnlockFrame(invertedMidYUnlock)
       && !hasSettledUnlockFrame(invertedMidXUnlock),
+  );
+  const looseMidYUnlock = unlockBody.replace(
+    /(abs\(\s*next\.midY\s*-\s*frame\.midY\s*\)\s*<=?\s*)\d+(?:\.\d+)?/,
+    '$1100',
+  );
+  const looseMidXUnlock = unlockBody.replace(
+    /(abs\(\s*next\.midX\s*-\s*frame\.midX\s*\)\s*<=?\s*)\d+(?:\.\d+)?/,
+    '$1100',
+  );
+  check(
+    'falsifier: loosening midY or midX settling tolerance to <= 100 fails the <= 1 pt settled-frame contract (#395)',
+    looseMidYUnlock !== unlockBody
+      && looseMidXUnlock !== unlockBody
+      && !hasSettledUnlockFrame(looseMidYUnlock)
+      && !hasSettledUnlockFrame(looseMidXUnlock),
   );
   // #362 (2026-11-16 owner ruling): keep UIDeviceFamily = [1] on the app target
   // and ensure XCUITest supports the 375 x 667 pt compatibility viewport.
