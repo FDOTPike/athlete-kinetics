@@ -1153,6 +1153,29 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     'falsifier: unlockAdvancedTools using element("Build 0.1.0") fails the decoupled build-label contract',
     hardcodedBuildUnlock.includes('element("Build 0.1.0")') && !hasDecoupledBuildUnlock(hardcodedBuildUnlock),
   );
+  const hasSettledUnlockFrame = (src) => {
+    const code = stripSwiftComments(src);
+    const tapIdx = code.search(/\bfor\s+_\s+in\s+1\.\.\.7\s*\{/);
+    if (tapIdx < 0) return false;
+    const beforeTaps = code.slice(0, tapIdx);
+    const hasBareFrameOnly = /\blet\s+frame\s*=\s*build\.frame\b/.test(beforeTaps);
+    const pollsSnapshotFrame = /\bwhile\s+Date\(\)\s*<\s*\w+\s*\{[\s\S]*?build\.snapshot\(\)[\s\S]*?\.frame[\s\S]*?abs\([\s\S]*?\.midY\s*-\s*\w+\.midY\)/.test(beforeTaps);
+    const guardsNonEmpty = /!next\.isEmpty/.test(beforeTaps) && /!frame\.isEmpty/.test(beforeTaps);
+    return !hasBareFrameOnly && pollsSnapshotFrame && guardsNonEmpty;
+  };
+  check(
+    'unlockAdvancedTools polls build.snapshot().frame until scroll deceleration settles before the 7-tap gesture (#395)',
+    hasSettledUnlockFrame(unlockBody),
+    unlockBody.match(/(?:let|var)\s+frame\s*=\s*[^\n]+/)?.[0]?.trim() ?? 'missing',
+  );
+  const bareFrameUnlock = unlockBody.replace(
+    /var\s+frame\s*=[\s\S]*?(?=\n\s*let\s+centre\s*=)/,
+    'let frame = build.frame',
+  );
+  check(
+    'falsifier: unlockAdvancedTools reading bare build.frame once fails the settled-frame contract (#395)',
+    bareFrameUnlock.includes('let frame = build.frame') && !hasSettledUnlockFrame(bareFrameUnlock),
+  );
   // #362 (2026-11-16 owner ruling): keep UIDeviceFamily = [1] on the app target
   // and ensure XCUITest supports the 375 x 667 pt compatibility viewport.
   const appConfigs = configs.filter((b) => b.includes('PRODUCT_BUNDLE_IDENTIFIER = com.pikemethods.training;') && !b.includes('TEST_TARGET_NAME'));

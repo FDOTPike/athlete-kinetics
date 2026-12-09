@@ -2562,6 +2562,13 @@ const runBlockWipe = (d: DB, today: string): void => {
      )`,
   );
   d.executeSync(
+    `DELETE FROM planned_session_warmup_override WHERE planned_session_id IN (
+       SELECT p.planned_session_id FROM planned_session p
+       JOIN training_block tb ON tb.block_id = p.block_id
+       WHERE tb.status = 'active'
+     )`,
+  );
+  d.executeSync(
     "DELETE FROM training_block_meet_meta WHERE block_id IN (SELECT block_id FROM training_block WHERE status = 'active')",
   );
   d.executeSync("DELETE FROM training_block WHERE status = 'active'");
@@ -5137,6 +5144,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       get().refreshNiggles();
       get().refreshBlock();
       get().refreshProgram();
+      get().refreshWarmupPresets();
       get().refreshVector();
       get().computePrescription([]);
     } finally {
@@ -5167,6 +5175,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     get().refreshNiggles();
     get().refreshBlock();
     get().refreshProgram();
+    get().refreshWarmupPresets();
     get().refreshVector();
     get().computePrescription([]);
   },
