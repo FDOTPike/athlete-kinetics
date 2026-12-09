@@ -1153,6 +1153,83 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     'falsifier: unlockAdvancedTools using element("Build 0.1.0") fails the decoupled build-label contract',
     hardcodedBuildUnlock.includes('element("Build 0.1.0")') && !hasDecoupledBuildUnlock(hardcodedBuildUnlock),
   );
+  const hasSettledUnlockFrame = (src) => {
+    const code = stripSwiftComments(src);
+    const tapIdx = code.search(/\bfor\s+_\s+in\s+1\.\.\.7\s*\{/);
+    if (tapIdx < 0) return false;
+    const beforeTaps = code.slice(0, tapIdx);
+    const hasBareFrameOnly = /\blet\s+frame\s*=\s*build\.frame\b/.test(beforeTaps);
+    const settleMatch = beforeTaps.match(
+      /\bwhile\s+Date\(\)\s*<\s*\w+\s*\{[\s\S]*?build\.snapshot\(\)[\s\S]*?\.frame[\s\S]*?\bif\s+!frame\.isEmpty\s*&&\s*abs\(\s*next\.midY\s*-\s*frame\.midY\s*\)\s*<=?\s*(\d+(?:\.\d+)?)\s*&&\s*abs\(\s*next\.midX\s*-\s*frame\.midX\s*\)\s*<=?\s*(\d+(?:\.\d+)?)\s*\{[\s\S]*?\bbreak\b/,
+    );
+    if (!settleMatch) return false;
+    const midYTol = Number(settleMatch[1]);
+    const midXTol = Number(settleMatch[2]);
+    const validTolerance = Number.isFinite(midYTol) && Number.isFinite(midXTol)
+      && midYTol > 0 && midYTol <= 1 && midXTol > 0 && midXTol <= 1;
+    const guardsNonEmpty = /!next\.isEmpty/.test(beforeTaps) && /!frame\.isEmpty/.test(beforeTaps);
+    const deadlineVar = settleMatch[0].match(/\bwhile\s+Date\(\)\s*<\s*(\w+)/)?.[1];
+    const deadlineMatch = deadlineVar
+      ? beforeTaps.match(new RegExp(`\\blet\\s+${deadlineVar}\\s*=\\s*Date\\(\\)\\.addingTimeInterval\\(\\s*(\\d+(?:\\.\\d+)?)\\s*\\)`))
+      : null;
+    const deadlineSec = deadlineMatch ? Number(deadlineMatch[1]) : NaN;
+    const validDeadline = Number.isFinite(deadlineSec) && deadlineSec > 0 && deadlineSec <= 30;
+    const loopSlice = beforeTaps.slice(beforeTaps.indexOf(settleMatch[0]));
+    const sampleAssignments = (loopSlice.match(/\bframe\s*=\s*next\b/g) ?? []).length;
+    return !hasBareFrameOnly && validTolerance && guardsNonEmpty && validDeadline && sampleAssignments >= 2;
+  };
+  check(
+    'unlockAdvancedTools polls build.snapshot().frame until scroll deceleration settles within <= 1 pt before the 7-tap gesture (#395)',
+    hasSettledUnlockFrame(unlockBody),
+    unlockBody.match(/(?:let|var)\s+frame\s*=\s*[^\n]+/)?.[0]?.trim() ?? 'missing',
+  );
+  const bareFrameUnlock = unlockBody.replace(
+    /var\s+frame\s*=[\s\S]*?(?=\n\s*let\s+centre\s*=)/,
+    'let frame = build.frame',
+  );
+  check(
+    'falsifier: unlockAdvancedTools reading bare build.frame once fails the settled-frame contract (#395)',
+    bareFrameUnlock.includes('let frame = build.frame') && !hasSettledUnlockFrame(bareFrameUnlock),
+  );
+  const invertedMidYUnlock = unlockBody.replace(
+    /abs\(\s*next\.midY\s*-\s*frame\.midY\s*\)\s*<=?\s*/,
+    'abs(next.midY - frame.midY) >= ',
+  );
+  const invertedMidXUnlock = unlockBody.replace(
+    /abs\(\s*next\.midX\s*-\s*frame\.midX\s*\)\s*<=?\s*/,
+    'abs(next.midX - frame.midX) >= ',
+  );
+  check(
+    'falsifier: inverting midY or midX settling comparison (>=) fails the settled-frame contract (#395)',
+    invertedMidYUnlock !== unlockBody
+      && invertedMidXUnlock !== unlockBody
+      && !hasSettledUnlockFrame(invertedMidYUnlock)
+      && !hasSettledUnlockFrame(invertedMidXUnlock),
+  );
+  const looseMidYUnlock = unlockBody.replace(
+    /(abs\(\s*next\.midY\s*-\s*frame\.midY\s*\)\s*<=?\s*)\d+(?:\.\d+)?/,
+    '$1100',
+  );
+  const looseMidXUnlock = unlockBody.replace(
+    /(abs\(\s*next\.midX\s*-\s*frame\.midX\s*\)\s*<=?\s*)\d+(?:\.\d+)?/,
+    '$1100',
+  );
+  check(
+    'falsifier: loosening midY or midX settling tolerance to <= 100 fails the <= 1 pt settled-frame contract (#395)',
+    looseMidYUnlock !== unlockBody
+      && looseMidXUnlock !== unlockBody
+      && !hasSettledUnlockFrame(looseMidYUnlock)
+      && !hasSettledUnlockFrame(looseMidXUnlock),
+  );
+  const zeroDeadlineUnlock = unlockBody.replace('addingTimeInterval(5)', 'addingTimeInterval(0)');
+  const droppedSampleAssignUnlock = unlockBody.replace(/\n\s*frame = next\n(\s*\}\n\s*if frame\.isEmpty)/, '\n$1');
+  check(
+    'falsifier: a zero polling deadline or dropped trailing frame = next fails the settled-frame contract (#395)',
+    zeroDeadlineUnlock !== unlockBody
+      && droppedSampleAssignUnlock !== unlockBody
+      && !hasSettledUnlockFrame(zeroDeadlineUnlock)
+      && !hasSettledUnlockFrame(droppedSampleAssignUnlock),
+  );
   // #362 (2026-11-16 owner ruling): keep UIDeviceFamily = [1] on the app target
   // and ensure XCUITest supports the 375 x 667 pt compatibility viewport.
   const appConfigs = configs.filter((b) => b.includes('PRODUCT_BUNDLE_IDENTIFIER = com.pikemethods.training;') && !b.includes('TEST_TARGET_NAME'));

@@ -817,4 +817,46 @@ describe('PR #394 regressions (safety, isolation, reactivity, WP-19b, compact Di
     expect(state().warmupPresets).toHaveLength(2);
     expect(state().warmupPresets[1].items[0].movementId).toBeNull();
   });
+
+  test('wipeActiveBlockState clears planned_session_warmup_override in SQLite (even with FK off) and in-memory state', () => {
+    state().saveProfile({ training_age: 'intermediate', equipment_inventory: OWNED_EQUIPMENT });
+    expect(state().saveWarmupPreset(draft({ name: 'Wipe Target Preset' }))).toBe(true);
+    const presetId = state().warmupPresets[0].presetId;
+
+    expect(state().createTrainingProgram({ horizon: { kind: 'weeks', blockCount: 2 }, schemaType: 'LINEAR', dayIndices: [1, 3, 5] })).toBe(true);
+    const plannedId = state().todayPlan.plannedSessionId;
+    expect(state().setPlannedSessionWarmupOverride(plannedId, { mode: 'preset', presetId })).toBe(true);
+    expect(state().plannedSessionWarmupOverrides[plannedId]).toEqual({ mode: 'preset', presetId });
+
+    raw().exec('PRAGMA foreign_keys = OFF');
+    try {
+      state().wipeActiveBlockState();
+      const remaining = raw().prepare('SELECT COUNT(*) AS n FROM planned_session_warmup_override').get().n;
+      expect(remaining).toBe(0);
+      expect(state().plannedSessionWarmupOverrides).toEqual({});
+    } finally {
+      raw().exec('PRAGMA foreign_keys = ON');
+    }
+  });
+
+  test('switchProfile clears planned_session_warmup_override in SQLite (even with FK off) and in-memory state', () => {
+    state().saveProfile({ training_age: 'intermediate', equipment_inventory: OWNED_EQUIPMENT });
+    expect(state().saveWarmupPreset(draft({ name: 'Switch Target Preset' }))).toBe(true);
+    const presetId = state().warmupPresets[0].presetId;
+
+    expect(state().createTrainingProgram({ horizon: { kind: 'weeks', blockCount: 2 }, schemaType: 'LINEAR', dayIndices: [1, 3, 5] })).toBe(true);
+    const plannedId = state().todayPlan.plannedSessionId;
+    expect(state().setPlannedSessionWarmupOverride(plannedId, { mode: 'preset', presetId })).toBe(true);
+    expect(state().plannedSessionWarmupOverrides[plannedId]).toEqual({ mode: 'preset', presetId });
+
+    raw().exec('PRAGMA foreign_keys = OFF');
+    try {
+      state().switchProfile(3);
+      const remaining = raw().prepare('SELECT COUNT(*) AS n FROM planned_session_warmup_override').get().n;
+      expect(remaining).toBe(0);
+      expect(state().plannedSessionWarmupOverrides).toEqual({});
+    } finally {
+      raw().exec('PRAGMA foreign_keys = ON');
+    }
+  });
 });

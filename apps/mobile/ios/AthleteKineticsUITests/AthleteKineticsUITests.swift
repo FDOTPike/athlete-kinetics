@@ -422,7 +422,20 @@ final class AthleteKineticsUITests: XCTestCase {
     // 38873157462, test4 after the restore: gaps of 6.9, 6.7, 5.9 and 9.3 s),
     // so the gesture never reached seven. The label is found once and the
     // seven taps go to its centre; each gap is recorded.
-    let frame = build.frame
+    // Wait for scroll deceleration to settle before capturing tap coordinates (#395).
+    var frame = CGRect.zero
+    if let initial = (try? build.snapshot())?.frame, !initial.isEmpty { frame = initial }
+    let settleDeadline = Date().addingTimeInterval(5)
+    while Date() < settleDeadline {
+      usleep(200_000)
+      guard let next = (try? build.snapshot())?.frame, !next.isEmpty else { continue }
+      if !frame.isEmpty && abs(next.midY - frame.midY) <= 1 && abs(next.midX - frame.midX) <= 1 {
+        frame = next
+        break
+      }
+      frame = next
+    }
+    if frame.isEmpty { frame = build.frame }
     let centre = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
       .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
     var times: [Date] = []
