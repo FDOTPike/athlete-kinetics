@@ -1159,7 +1159,7 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     if (tapIdx < 0) return false;
     const beforeTaps = code.slice(0, tapIdx);
     const hasBareFrameOnly = /\blet\s+frame\s*=\s*build\.frame\b/.test(beforeTaps);
-    const pollsSnapshotFrame = /\bwhile\s+Date\(\)\s*<\s*\w+\s*\{[\s\S]*?build\.snapshot\(\)[\s\S]*?\.frame[\s\S]*?abs\([\s\S]*?\.midY\s*-\s*\w+\.midY\)/.test(beforeTaps);
+    const pollsSnapshotFrame = /\bwhile\s+Date\(\)\s*<\s*\w+\s*\{[\s\S]*?build\.snapshot\(\)[\s\S]*?\.frame[\s\S]*?\bif\s+!frame\.isEmpty\s*&&\s*abs\(\s*next\.midY\s*-\s*frame\.midY\s*\)\s*<=?\s*\d+(?:\.\d+)?\s*&&\s*abs\(\s*next\.midX\s*-\s*frame\.midX\s*\)\s*<=?\s*\d+(?:\.\d+)?\s*\{[\s\S]*?\bbreak\b/.test(beforeTaps);
     const guardsNonEmpty = /!next\.isEmpty/.test(beforeTaps) && /!frame\.isEmpty/.test(beforeTaps);
     return !hasBareFrameOnly && pollsSnapshotFrame && guardsNonEmpty;
   };
@@ -1175,6 +1175,21 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
   check(
     'falsifier: unlockAdvancedTools reading bare build.frame once fails the settled-frame contract (#395)',
     bareFrameUnlock.includes('let frame = build.frame') && !hasSettledUnlockFrame(bareFrameUnlock),
+  );
+  const invertedMidYUnlock = unlockBody.replace(
+    /abs\(\s*next\.midY\s*-\s*frame\.midY\s*\)\s*<=?\s*/,
+    'abs(next.midY - frame.midY) >= ',
+  );
+  const invertedMidXUnlock = unlockBody.replace(
+    /abs\(\s*next\.midX\s*-\s*frame\.midX\s*\)\s*<=?\s*/,
+    'abs(next.midX - frame.midX) >= ',
+  );
+  check(
+    'falsifier: inverting midY or midX settling comparison (>=) fails the settled-frame contract (#395)',
+    invertedMidYUnlock !== unlockBody
+      && invertedMidXUnlock !== unlockBody
+      && !hasSettledUnlockFrame(invertedMidYUnlock)
+      && !hasSettledUnlockFrame(invertedMidXUnlock),
   );
   // #362 (2026-11-16 owner ruling): keep UIDeviceFamily = [1] on the app target
   // and ensure XCUITest supports the 375 x 667 pt compatibility viewport.
