@@ -304,6 +304,7 @@ export default function ProfileScreen(): React.JSX.Element {
   const resetTrainingData = useStore((s) => s.resetTrainingData);
   const backupWorking = useBackupStore((s) => s.status === 'working');
   const backupHasPreview = useBackupStore((s) => (s.preview ?? null) !== null);
+  const restoreRevision = useBackupStore((s) => s.restoreRevision ?? 0);
   const backupActive = backupWorking || backupHasPreview;
   const backupActiveRef = useRef(backupActive);
   useEffect(() => {
@@ -467,13 +468,21 @@ export default function ProfileScreen(): React.JSX.Element {
     profile.mobility_limits.map((f) => `${f.region}: ${f.note}`).join('\n'),
   );
   const activeSlotId = profileSlots.find((p) => p.isActive)?.slotId ?? null;
+  const [settledSlotId, setSettledSlotId] = useState<number | null>(activeSlotId);
+  useEffect(() => {
+    if (databaseReady) setSettledSlotId(activeSlotId);
+  }, [databaseReady, activeSlotId]);
+  const effectiveSlotId = databaseReady ? activeSlotId : settledSlotId;
   const objectiveScope = `${activeAthleteId ?? ''}|${activeSlotId ?? ''}`;
   const bandGeneration = `${objectiveScope}|${athleteContextRevision}`;
+  const editorGeneration = `${activeAthleteId ?? ''}|${effectiveSlotId ?? ''}|${restoreRevision}`;
   useEffect(() => {
     bandDraftsRef.current.clear();
+  }, [databaseReady, bandGeneration]);
+  useEffect(() => {
     setPendingTrainingLeave(null);
     setConfirmingSwitchProfileId(null);
-  }, [databaseReady, bandGeneration]);
+  }, [editorGeneration]);
   const pendingObjective = pendingObjectiveChoice !== null && pendingObjectiveChoice.scope === objectiveScope
     ? pendingObjectiveChoice.objective
     : null;
@@ -922,10 +931,10 @@ export default function ProfileScreen(): React.JSX.Element {
         )}
         {/* Work order 2: the focus question and SMART goals, reviewable and
             editable here without rewriting any existing plan. */}
-        <FocusGoalsPanel key={`focus-${bandGeneration}`} onDirtyChange={setFocusGoalsDirty} />
+        <FocusGoalsPanel key={`focus-${editorGeneration}`} onDirtyChange={setFocusGoalsDirty} />
         {/* Work order 3: the sport answer and the weekly sport workload the next
             block will be planned with. */}
-        <SportPanel key={`sport-${bandGeneration}`} onDirtyChange={setSportDirty} />
+        <SportPanel key={`sport-${editorGeneration}`} onDirtyChange={setSportDirty} />
         <View style={styles.mgmtSection} testID="existing-activities-section">
           <Text style={styles.mgmtHeading}>EXISTING ACTIVITIES</Text>
           <Text style={styles.fieldHint}>

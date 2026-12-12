@@ -165,6 +165,7 @@ function makeBackupState(overrides = {}) {
     startupSafe: true,
     recoveryAvailable: false,
     lastSuccessfulBackupAt: null,
+    restoreRevision: 0,
     createBackup: jest.fn(),
     chooseRestore: jest.fn(),
     reviewRecovery: jest.fn(),
@@ -569,11 +570,13 @@ describe('Track 3: Profile compaction, energy-focus removal, and disclosure unmo
     fireEvent.press(screen.getByLabelText('Confirm switch to Travel'));
     expect(screen.getByTestId('profile-switch-discard-prompt')).toBeOnTheScreen();
 
-    // Simulate same-athlete database restore reusing athlete ID and active slot ID.
+    // Simulate committed same-athlete database restore reusing athlete ID and active slot ID.
     mockState = makeBaseState({
       status: 'booting',
       profileSlots: [],
+      athleteContextRevision: 2,
     });
+    mockBackupState = makeBackupState({ status: 'working', restoreRevision: 0 });
     view.rerender(<ProfileScreen />);
     mockState = makeBaseState({
       status: 'ready',
@@ -583,11 +586,58 @@ describe('Track 3: Profile compaction, energy-focus removal, and disclosure unmo
         { slotId: 2, name: 'Travel', isActive: false },
       ],
     });
+    mockBackupState = makeBackupState({ status: 'success', restoreRevision: 1 });
     view.rerender(<ProfileScreen />);
 
     // Stale discard-only switch prompt and dirty Sport editor must both be cleared.
     expect(screen.queryByTestId('profile-switch-discard-prompt')).toBeNull();
     expect(screen.queryByLabelText('Confirm switch to Travel')).toBeNull();
     expect(screen.queryByTestId('profile-sport-save')).toBeNull();
+  });
+
+  test('Snapshot-only backup or failed-before-swap restore preserves unsaved Focus Goal and Sport drafts', () => {
+    mockState = makeBaseState({
+      profileSlots: [
+        { slotId: 1, name: 'Main', isActive: true },
+      ],
+    });
+    const view = render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
+    fireEvent.press(screen.getByTestId('profile-goal-add'));
+    fireEvent.changeText(screen.getByLabelText('The specific outcome you want'), 'Pull-up 10 reps');
+    fireEvent.press(screen.getByTestId('profile-sport-edit'));
+    fireEvent.press(screen.getByLabelText(/Running/i));
+    fireEvent.press(screen.getByLabelText('History and data'));
+
+    // Simulate backup export (or restore failing before DB swap): database closes and
+    // athleteContextRevision advances, while restoreRevision stays at 0.
+    mockState = makeBaseState({
+      status: 'booting',
+      profileSlots: [],
+      focus: null,
+      goals: [],
+      sport: null,
+      athleteContextRevision: 2,
+    });
+    mockBackupState = makeBackupState({ status: 'working', restoreRevision: 0 });
+    view.rerender(<ProfileScreen />);
+
+    // Original database reopens without replacement.
+    mockState = makeBaseState({
+      status: 'ready',
+      athleteContextRevision: 2,
+      profileSlots: [
+        { slotId: 1, name: 'Main', isActive: true },
+      ],
+    });
+    mockBackupState = makeBackupState({ status: 'idle', restoreRevision: 0 });
+    view.rerender(<ProfileScreen />);
+
+    expect(screen.getByLabelText('The specific outcome you want').props.value).toBe('Pull-up 10 reps');
+    expect(screen.getByTestId('profile-sport-save')).toBeOnTheScreen();
+
+    // Closing Training still recognizes the preserved dirty drafts and asks before discarding.
+    fireEvent.press(screen.getByLabelText('Training'));
+    expect(screen.getByTestId('profile-training-discard-prompt')).toBeOnTheScreen();
   });
 });
