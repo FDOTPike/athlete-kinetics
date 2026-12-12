@@ -471,6 +471,8 @@ export default function ProfileScreen(): React.JSX.Element {
   const bandGeneration = `${objectiveScope}|${athleteContextRevision}`;
   useEffect(() => {
     bandDraftsRef.current.clear();
+    setPendingTrainingLeave(null);
+    setConfirmingSwitchProfileId(null);
   }, [databaseReady, bandGeneration]);
   const pendingObjective = pendingObjectiveChoice !== null && pendingObjectiveChoice.scope === objectiveScope
     ? pendingObjectiveChoice.objective
@@ -920,10 +922,10 @@ export default function ProfileScreen(): React.JSX.Element {
         )}
         {/* Work order 2: the focus question and SMART goals, reviewable and
             editable here without rewriting any existing plan. */}
-        <FocusGoalsPanel onDirtyChange={setFocusGoalsDirty} />
+        <FocusGoalsPanel key={`focus-${bandGeneration}`} onDirtyChange={setFocusGoalsDirty} />
         {/* Work order 3: the sport answer and the weekly sport workload the next
             block will be planned with. */}
-        <SportPanel onDirtyChange={setSportDirty} />
+        <SportPanel key={`sport-${bandGeneration}`} onDirtyChange={setSportDirty} />
         <View style={styles.mgmtSection} testID="existing-activities-section">
           <Text style={styles.mgmtHeading}>EXISTING ACTIVITIES</Text>
           <Text style={styles.fieldHint}>
