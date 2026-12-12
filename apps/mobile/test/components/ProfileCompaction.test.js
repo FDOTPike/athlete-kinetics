@@ -1,4 +1,5 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { BIG4_LIFTS, DEFAULT_PROFILE, STANDARD_EQUIPMENT_ITEMS } from '@ak/inference';
 
@@ -142,6 +143,12 @@ function makeBaseState(overrides = {}) {
     saveWarmupPreset: jest.fn(() => true),
     deleteWarmupPreset: jest.fn(() => true),
     setWarmupSessionTypeAssignment: jest.fn(),
+    activityLedger: { definitions: [], series: [], occurrences: [] },
+    saveWeeklyActivity: jest.fn(),
+    saveOneOffActivity: jest.fn(),
+    completeActivityOccurrence: jest.fn(),
+    setActivityOccurrenceState: jest.fn(),
+    endActivitySeries: jest.fn(),
     completeOnboarding: jest.fn(),
     beginOnboardingDraft: jest.fn(() => ({ athleteId: 'default', contextRevision: 1 })),
     loadDemoAthlete: jest.fn(),
@@ -361,5 +368,137 @@ describe('Track 3: Profile compaction, energy-focus removal, and disclosure unmo
     expect(screen.queryByText('SESSION MODE')).toBeNull();
     expect(screen.getByLabelText('Training').props.accessibilityState).toMatchObject({ expanded: false });
     expect(screen.getByLabelText('Display').props.accessibilityState).toMatchObject({ expanded: false });
+  });
+
+  test('WarmupPresetsPanel: untouched editor closes quietly, while pending item set/per-side edits mark Training dirty', () => {
+    render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
+    fireEvent.press(screen.getByTestId('warmup-presets-panel').findByProps({ accessibilityRole: 'button' }));
+    fireEvent.press(screen.getByTestId('warmup-preset-new'));
+
+    // Untouched editor closes Training without prompt.
+    fireEvent.press(screen.getByLabelText('Training'));
+    expect(screen.queryByTestId('profile-training-discard-prompt')).toBeNull();
+    expect(screen.getByLabelText('Training').props.accessibilityState).toMatchObject({ expanded: false });
+
+    // Changing pending item per-side before Add Item marks Training dirty.
+    fireEvent.press(screen.getByLabelText('Training'));
+    fireEvent.press(screen.getByTestId('warmup-presets-panel').findByProps({ accessibilityRole: 'button' }));
+    fireEvent.press(screen.getByTestId('warmup-preset-new'));
+    fireEvent.press(screen.getByTestId('warmup-item-perside'));
+    fireEvent.press(screen.getByLabelText('Training'));
+    expect(screen.getByTestId('profile-training-discard-prompt')).toBeOnTheScreen();
+
+    // Reverting per-side returns to clean; incrementing sets marks dirty again.
+    fireEvent.press(screen.getByTestId('profile-training-keep-editing'));
+    fireEvent.press(screen.getByTestId('warmup-item-perside'));
+    fireEvent.press(within(screen.getByTestId('warmup-item-sets')).getByLabelText(/^Increase /));
+    fireEvent.press(screen.getByLabelText('Training'));
+    expect(screen.getByTestId('profile-training-discard-prompt')).toBeOnTheScreen();
+  });
+
+  test('Opening Existing Activities prompts before discarding an unsaved Training draft', () => {
+    render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
+    fireEvent.press(screen.getByTestId('profile-goal-add'));
+    fireEvent.changeText(screen.getByLabelText('The specific outcome you want'), 'Bench 100 kg');
+
+    fireEvent.press(screen.getByLabelText('Open your existing activities'));
+    expect(screen.getByTestId('profile-activities-discard-prompt')).toBeOnTheScreen();
+    expect(screen.getByLabelText('The specific outcome you want').props.value).toBe('Bench 100 kg');
+
+    fireEvent.press(screen.getByTestId('profile-activities-keep-editing'));
+    expect(screen.queryByTestId('profile-activities-discard-prompt')).toBeNull();
+    expect(screen.getByLabelText('The specific outcome you want').props.value).toBe('Bench 100 kg');
+
+    fireEvent.press(screen.getByLabelText('Open your existing activities'));
+    fireEvent.press(screen.getByTestId('profile-activities-discard-continue'));
+    expect(screen.queryByTestId('focus-goals-panel')).toBeNull();
+  });
+
+  test('Saved-profile switch flushes pending band drafts and guards unsaved Training drafts', () => {
+    mockState = makeBaseState({
+      profileSlots: [
+        { slotId: 1, name: 'Main', isActive: true },
+        { slotId: 2, name: 'Travel', isActive: false },
+      ],
+    });
+    const view = render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
+    fireEvent.changeText(screen.getByLabelText('Band level 1 label'), 'Heavy blue');
+    fireEvent.press(screen.getByLabelText('History and data'));
+    fireEvent.press(screen.getByLabelText('Saved profile: Travel'));
+    fireEvent.press(screen.getByLabelText('Confirm switch to Travel'));
+
+    expect(mockState.saveBandLevel).toHaveBeenCalledWith(1, 'Heavy blue');
+    expect(mockState.switchProfile).toHaveBeenCalledWith(2);
+
+    // Now test dirty Training draft guard on saved-profile switch.
+    view.unmount();
+    mockState = makeBaseState({
+      profileSlots: [
+        { slotId: 1, name: 'Main', isActive: true },
+        { slotId: 2, name: 'Travel', isActive: false },
+      ],
+    });
+    render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
+    fireEvent.press(screen.getByTestId('profile-goal-add'));
+    fireEvent.changeText(screen.getByLabelText('The specific outcome you want'), 'Pull-up 10 reps');
+    fireEvent.press(screen.getByLabelText('History and data'));
+    fireEvent.press(screen.getByLabelText('Saved profile: Travel'));
+    fireEvent.press(screen.getByLabelText('Confirm switch to Travel'));
+
+    expect(mockState.switchProfile).not.toHaveBeenCalled();
+    expect(screen.getByTestId('profile-switch-discard-prompt')).toBeOnTheScreen();
+
+    fireEvent.press(screen.getByTestId('profile-switch-keep-editing'));
+    expect(mockState.switchProfile).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('The specific outcome you want').props.value).toBe('Pull-up 10 reps');
+
+    fireEvent.press(screen.getByLabelText('Saved profile: Travel'));
+    fireEvent.press(screen.getByLabelText('Confirm switch to Travel'));
+    fireEvent.press(screen.getByTestId('profile-switch-discard-confirm'));
+    expect(mockState.switchProfile).toHaveBeenCalledWith(2);
+  });
+
+  test('Coach Mode athlete switch prompts before discarding a dirty Training draft and preserves pending commits', async () => {
+    mockState = makeBaseState({ advancedToolsUnlocked: true });
+    render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
+    fireEvent.press(screen.getByTestId('profile-goal-add'));
+    fireEvent.changeText(screen.getByLabelText('The specific outcome you want'), 'Deadlift 180 kg');
+    fireEvent.press(screen.getByLabelText('One-rep maxes (optional)'));
+    fireEvent.changeText(screen.getByLabelText('SQUAT one rep max in kilograms, type to set'), '135');
+    fireEvent.changeText(screen.getByLabelText('Band level 1 label'), 'Purple band');
+    fireEvent.press(screen.getByLabelText('History and data'));
+    fireEvent.changeText(screen.getByLabelText('Bodyweight today in kilograms'), '82.5');
+    fireEvent.press(screen.getByLabelText(/^Coach mode, 2 athletes/));
+
+    fireEvent.press(screen.getByLabelText('Athlete Second Athlete, tap to switch'));
+    expect(mockState.switchAthlete).not.toHaveBeenCalled();
+    expect(screen.getByTestId('profile-athlete-switch-discard-prompt')).toBeOnTheScreen();
+
+    fireEvent.press(screen.getByTestId('profile-athlete-switch-keep-editing'));
+    expect(mockState.switchAthlete).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('The specific outcome you want').props.value).toBe('Deadlift 180 kg');
+
+    fireEvent.press(screen.getByLabelText('Athlete Second Athlete, tap to switch'));
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('profile-athlete-switch-discard-confirm'));
+    });
+    expect(mockState.saveOneRepMax).toHaveBeenCalledWith(1, 135);
+    expect(mockState.saveBandLevel).toHaveBeenCalledWith(1, 'Purple band');
+    expect(mockState.saveBodyweight).toHaveBeenCalledWith('2026-12-12', 82.5);
+    expect(mockState.switchAthlete).toHaveBeenCalledWith('ath-2');
+  });
+
+  test('Destructive action wrapper keeps functional grouping without added visual border or margin styling', () => {
+    render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('History and data'));
+    const wrapper = screen.getByTestId('profile-destructive-actions');
+    const flat = StyleSheet.flatten(wrapper.props.style) ?? {};
+    expect(flat.borderTopWidth).toBeUndefined();
+    expect(flat.marginTop).toBeUndefined();
   });
 });

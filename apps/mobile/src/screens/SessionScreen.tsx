@@ -25,6 +25,7 @@ import {
 } from '../components/ui';
 import { PreparationPanel } from '../components/PreparationPanel';
 import { MovementPreview } from '../components/movementPreview/MovementPreview';
+import { resolveSafeFallbackVideoUrl } from '../components/movementPreview/fallbackVideoUrl';
 import { formatAthleteDate } from '../state/athleteDate';
 import { SessionFeelPanel, describeSessionFeel } from '../components/SessionFeelPanel';
 import { HALT_NEXT_TEXT } from '../state/haltCopy';
@@ -1809,8 +1810,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
           >
             {sessionPlan.map((slot) => {
               const movement = byId.get(slot.movementId);
-              const trimmedFallbackUrl = movement?.media?.fallbackUrl?.trim() ?? '';
-              const fallbackVideoUrl = trimmedFallbackUrl.length > 0 ? trimmedFallbackUrl : null;
+              const fallbackVideoUrl = resolveSafeFallbackVideoUrl(movement?.media?.fallbackUrl);
               const logged = loggedCount(slot);
               const isReplaced = slot.replacedBySessionPlanSlotId != null;
               const replacedBySlot = isReplaced

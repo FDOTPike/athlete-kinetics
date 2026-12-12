@@ -738,6 +738,8 @@ final class AthleteKineticsUITests: XCTestCase {
       log("visited \(screen)")
       issues += audit(screen)
     }
+    openHistoryAndDataSection()
+    issues += audit("Profile, History and data")
     let openGlossary = element("Open terminology glossary")
     reveal(openGlossary, "Open terminology glossary")
     bringClear(openGlossary, "Open terminology glossary")

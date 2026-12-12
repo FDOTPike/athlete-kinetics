@@ -156,6 +156,10 @@ function WarmupPresetsPanelBody({
     includeRampSets,
     draftItems,
     customName,
+    itemSets,
+    itemDoseKind,
+    itemDoseAmount,
+    itemPerSide,
     itemCueNote,
   });
   const editorDirty = editorOpen && editorSnapshot !== null && currentEditorSnapshot !== editorSnapshot;
@@ -230,19 +234,45 @@ function WarmupPresetsPanelBody({
     setCustomName('');
   };
 
+  const drillDoseDefaults = (drillId: string): {
+    itemSets: number;
+    itemDoseKind: WarmupDoseKind;
+    itemDoseAmount: number;
+    itemPerSide: boolean;
+  } => {
+    const drill = PREPARATION_CATALOG_DRILLS.find((d) => d.itemId === drillId);
+    if (drill?.dose.kind === 'time') {
+      return {
+        itemSets: DEFAULT_PRESET_ITEM_SETS,
+        itemDoseKind: 'time',
+        itemDoseAmount: clampInt(drill.dose.seconds, PRESET_DOSE_SECONDS_MIN, PRESET_DOSE_SECONDS_MAX),
+        itemPerSide: drill.dose.perSide,
+      };
+    }
+    if (drill?.dose.kind === 'reps') {
+      return {
+        itemSets: DEFAULT_PRESET_ITEM_SETS,
+        itemDoseKind: 'reps',
+        itemDoseAmount: clampInt(drill.dose.reps, PRESET_DOSE_REPS_MIN, PRESET_DOSE_REPS_MAX),
+        itemPerSide: drill.dose.perSide,
+      };
+    }
+    return {
+      itemSets: DEFAULT_PRESET_ITEM_SETS,
+      itemDoseKind: 'reps',
+      itemDoseAmount: DEFAULT_PRESET_DOSE_REPS,
+      itemPerSide: false,
+    };
+  };
+
   const applyDrillDoseDefaults = (drillId: string): void => {
     const drill = PREPARATION_CATALOG_DRILLS.find((d) => d.itemId === drillId);
     if (drill === undefined) return;
-    setItemSets(DEFAULT_PRESET_ITEM_SETS);
-    if (drill.dose.kind === 'time') {
-      setItemDoseKind('time');
-      setItemDoseAmount(clampInt(drill.dose.seconds, PRESET_DOSE_SECONDS_MIN, PRESET_DOSE_SECONDS_MAX));
-      setItemPerSide(drill.dose.perSide);
-    } else if (drill.dose.kind === 'reps') {
-      setItemDoseKind('reps');
-      setItemDoseAmount(clampInt(drill.dose.reps, PRESET_DOSE_REPS_MIN, PRESET_DOSE_REPS_MAX));
-      setItemPerSide(drill.dose.perSide);
-    }
+    const defaults = drillDoseDefaults(drillId);
+    setItemSets(defaults.itemSets);
+    setItemDoseKind(defaults.itemDoseKind);
+    setItemDoseAmount(defaults.itemDoseAmount);
+    setItemPerSide(defaults.itemPerSide);
   };
 
   const openNewPreset = (): void => {
@@ -260,6 +290,7 @@ function WarmupPresetsPanelBody({
     setSelectedPattern(null);
     setSelectedMovementId(null);
     resetItemBuilder();
+    const initialDose = drillDoseDefaults(firstDrill.itemId);
     applyDrillDoseDefaults(firstDrill.itemId);
     setEditorSnapshot(JSON.stringify({
       presetName: '',
@@ -268,6 +299,7 @@ function WarmupPresetsPanelBody({
       includeRampSets: DEFAULT_INCLUDE_RAMP_SETS,
       draftItems: [],
       customName: '',
+      ...initialDose,
       itemCueNote: '',
     }));
     setEditorOpen(true);
@@ -289,6 +321,7 @@ function WarmupPresetsPanelBody({
     setSelectedPattern(null);
     setSelectedMovementId(null);
     resetItemBuilder();
+    const initialDose = drillDoseDefaults(firstDrill.itemId);
     applyDrillDoseDefaults(firstDrill.itemId);
     setEditorSnapshot(JSON.stringify({
       presetName: preset.name,
@@ -297,6 +330,7 @@ function WarmupPresetsPanelBody({
       includeRampSets: preset.includeRampSets,
       draftItems: initialItems,
       customName: '',
+      ...initialDose,
       itemCueNote: '',
     }));
     setEditorOpen(true);

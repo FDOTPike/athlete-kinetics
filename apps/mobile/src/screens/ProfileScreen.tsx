@@ -306,7 +306,9 @@ export default function ProfileScreen(): React.JSX.Element {
   const backupHasPreview = useBackupStore((s) => (s.preview ?? null) !== null);
   const backupActive = backupWorking || backupHasPreview;
   const backupActiveRef = useRef(backupActive);
-  backupActiveRef.current = backupActive;
+  useEffect(() => {
+    backupActiveRef.current = backupActive;
+  }, [backupActive]);
   const athletes = useStore((s) => s.athletes);
   const activeAthleteId = useStore((s) => s.activeAthleteId);
   const activeAthleteName = coachModeAthleteName(athletes, activeAthleteId);
@@ -363,12 +365,21 @@ export default function ProfileScreen(): React.JSX.Element {
   const [focusGoalsDirty, setFocusGoalsDirty] = useState(false);
   const [sportDirty, setSportDirty] = useState(false);
   const [warmupDirty, setWarmupDirty] = useState(false);
-  const [confirmCloseTraining, setConfirmCloseTraining] = useState(false);
+  const [pendingTrainingLeave, setPendingTrainingLeave] = useState<
+    | { kind: 'close' }
+    | { kind: 'open_activities' }
+    | { kind: 'open_glossary' }
+    | { kind: 'open_lab' }
+    | { kind: 'switch_profile'; slotId: number }
+    | { kind: 'switch_athlete'; athleteId: string }
+    | { kind: 'create_athlete' }
+    | null
+  >(null);
   const [historyCloseBlockedNotice, setHistoryCloseBlockedNotice] = useState(false);
   const bandDraftsRef = useRef<Map<number, string>>(new Map());
   const hasUnsavedTrainingDraft = focusGoalsDirty || sportDirty || warmupDirty;
   useEffect(() => {
-    if (!hasUnsavedTrainingDraft) setConfirmCloseTraining(false);
+    if (!hasUnsavedTrainingDraft) setPendingTrainingLeave(null);
   }, [hasUnsavedTrainingDraft]);
   useEffect(() => {
     if (backupActive) {
@@ -384,6 +395,7 @@ export default function ProfileScreen(): React.JSX.Element {
     setResetError(null);
     setConfirmingSwitchProfileId(null);
     setConfirmingDeleteBandLevel(null);
+    setPendingTrainingLeave(null);
     setCoachError(null);
     setCoachErrorAthleteId(null);
     setIntentError(null);
@@ -409,6 +421,7 @@ export default function ProfileScreen(): React.JSX.Element {
     glossaryOpen ||
     activitiesOpen ||
     labOpen ||
+    pendingTrainingLeave !== null ||
     confirmingDeleteAthleteId !== null ||
     confirmingWipeBlock ||
     confirmingSwitchProfileId !== null ||
@@ -417,6 +430,7 @@ export default function ProfileScreen(): React.JSX.Element {
     if (glossaryOpen) setGlossaryOpen(false);
     else if (activitiesOpen) setActivitiesOpen(false);
     else if (labOpen) setLabOpen(false);
+    else if (pendingTrainingLeave !== null) setPendingTrainingLeave(null);
     else if (confirmingDeleteAthleteId !== null) setConfirmingDeleteAthleteId(null);
     else if (confirmingWipeBlock) setConfirmingWipeBlock(false);
     else if (confirmingSwitchProfileId !== null) setConfirmingSwitchProfileId(null);
@@ -464,7 +478,7 @@ export default function ProfileScreen(): React.JSX.Element {
     setTrainingOpen(false);
     setDisplayOpen(false);
     setHistoryDataOpen(backupActiveRef.current);
-    setConfirmCloseTraining(false);
+    setPendingTrainingLeave(null);
     setHistoryCloseBlockedNotice(false);
     setFocusGoalsDirty(false);
     setSportDirty(false);
@@ -524,20 +538,33 @@ export default function ProfileScreen(): React.JSX.Element {
     bandDraftsRef.current.clear();
   }, [databaseReady, bandLadder, saveBandLevel]);
 
+  const flushCommittedInputs = useCallback(() => {
+    oneRmCommits.current.forEach((commit) => commit());
+    commitPendingBandDrafts();
+    commitBodyweight();
+  }, [commitPendingBandDrafts, commitBodyweight]);
+
+  const clearTrainingDraftFlags = useCallback(() => {
+    setPendingTrainingLeave(null);
+    setFocusGoalsDirty(false);
+    setSportDirty(false);
+    setWarmupDirty(false);
+  }, []);
+
   const handleTrainingOpenChange = useCallback((nextOpen: boolean) => {
     if (nextOpen) {
-      setConfirmCloseTraining(false);
+      setPendingTrainingLeave((prev) => (prev?.kind === 'close' ? null : prev));
       setTrainingOpen(true);
       return;
     }
     if (hasUnsavedTrainingDraft) {
-      setConfirmCloseTraining(true);
+      setPendingTrainingLeave({ kind: 'close' });
       return;
     }
     oneRmCommits.current.forEach((commit) => commit());
     commitPendingBandDrafts();
     setConfirmingDeleteBandLevel(null);
-    setConfirmCloseTraining(false);
+    setPendingTrainingLeave(null);
     setTrainingOpen(false);
   }, [hasUnsavedTrainingDraft, commitPendingBandDrafts]);
 
@@ -545,12 +572,60 @@ export default function ProfileScreen(): React.JSX.Element {
     oneRmCommits.current.forEach((commit) => commit());
     commitPendingBandDrafts();
     setConfirmingDeleteBandLevel(null);
-    setConfirmCloseTraining(false);
-    setFocusGoalsDirty(false);
-    setSportDirty(false);
-    setWarmupDirty(false);
+    clearTrainingDraftFlags();
     setTrainingOpen(false);
-  }, [commitPendingBandDrafts]);
+  }, [commitPendingBandDrafts, clearTrainingDraftFlags]);
+
+  const openSubView = useCallback((kind: 'open_activities' | 'open_glossary' | 'open_lab') => {
+    if (kind === 'open_activities') setActivitiesOpen(true);
+    else if (kind === 'open_glossary') setGlossaryOpen(true);
+    else setLabOpen(true);
+  }, []);
+
+  const requestOpenSubView = useCallback((kind: 'open_activities' | 'open_glossary' | 'open_lab') => {
+    if (hasUnsavedTrainingDraft) {
+      setPendingTrainingLeave({ kind });
+      return;
+    }
+    flushCommittedInputs();
+    setPendingTrainingLeave(null);
+    openSubView(kind);
+  }, [hasUnsavedTrainingDraft, flushCommittedInputs, openSubView]);
+
+  const discardAndOpenSubView = useCallback((kind: 'open_activities' | 'open_glossary' | 'open_lab') => {
+    flushCommittedInputs();
+    clearTrainingDraftFlags();
+    openSubView(kind);
+  }, [flushCommittedInputs, clearTrainingDraftFlags, openSubView]);
+
+  const executeSwitchAthlete = useCallback((athleteId: string) => {
+    setCoachError(null);
+    setCoachErrorAthleteId(null);
+    flushCommittedInputs();
+    void (async () => {
+      const ok = await switchAthlete(athleteId);
+      if (ok === false) {
+        setCoachErrorAthleteId(athleteId);
+        setCoachError(useStore.getState().error);
+      }
+    })();
+  }, [flushCommittedInputs, switchAthlete]);
+
+  const executeCreateAthlete = useCallback(() => {
+    setCoachError(null);
+    setCoachErrorAthleteId(null);
+    flushCommittedInputs();
+    const trimmed = newAthleteName.trim();
+    void (async () => {
+      const ok = await createAthlete(trimmed.length > 0 ? trimmed : 'New Athlete');
+      if (ok === false) {
+        setCoachErrorAthleteId(null);
+        setCoachError(useStore.getState().error);
+        return;
+      }
+      setNewAthleteName('');
+    })();
+  }, [flushCommittedInputs, newAthleteName, createAthlete]);
 
   const handleHistoryDataOpenChange = useCallback((nextOpen: boolean) => {
     if (nextOpen) {
@@ -819,7 +894,7 @@ export default function ProfileScreen(): React.JSX.Element {
         style={styles.expertSection}
         testID="profile-group-training"
       >
-        {confirmCloseTraining && (
+        {pendingTrainingLeave?.kind === 'close' && (
           <View style={styles.confirmBox} testID="profile-training-discard-prompt" accessibilityLiveRegion="polite">
             <Text style={styles.confirmText}>
               You have unsaved changes in Training. Keep editing or discard them to close.
@@ -827,7 +902,7 @@ export default function ProfileScreen(): React.JSX.Element {
             <SecondaryButton
               label="Keep editing"
               fullWidth
-              onPress={() => setConfirmCloseTraining(false)}
+              onPress={() => setPendingTrainingLeave(null)}
               testID="profile-training-keep-editing"
             />
             <PrimaryButton
@@ -851,10 +926,28 @@ export default function ProfileScreen(): React.JSX.Element {
           </Text>
           <QuietAction
             label="OPEN YOUR ACTIVITIES"
-            onPress={() => setActivitiesOpen(true)}
+            onPress={() => requestOpenSubView('open_activities')}
             disabled={!databaseReady}
             accessibilityLabel="Open your existing activities"
           />
+          {pendingTrainingLeave?.kind === 'open_activities' && (
+            <View style={styles.confirmBox} testID="profile-activities-discard-prompt" accessibilityLiveRegion="polite">
+              <Text style={styles.confirmText}>
+                You have unsaved changes in Training. Keep editing or discard them to continue.
+              </Text>
+              <SecondaryButton
+                label="Keep editing"
+                fullWidth
+                onPress={() => setPendingTrainingLeave(null)}
+                testID="profile-activities-keep-editing"
+              />
+              <PrimaryButton
+                label="Discard and continue"
+                onPress={() => discardAndOpenSubView('open_activities')}
+                testID="profile-activities-discard-continue"
+              />
+            </View>
+          )}
         </View>
         <WarmupPresetsPanel key={activeAthleteId ?? 'default'} onDirtyChange={setWarmupDirty} />
         <NumberRow
@@ -1342,29 +1435,67 @@ export default function ProfileScreen(): React.JSX.Element {
                     selected={slot.isActive}
                     onPress={() => {
                       if (!slot.isActive) {
+                        if (pendingTrainingLeave?.kind === 'switch_profile') {
+                          setPendingTrainingLeave(null);
+                        }
                         setConfirmingSwitchProfileId(isConfirming ? null : slot.slotId);
                       }
                     }}
                     accessibilityLabel={`Saved profile: ${slot.name}${slot.isActive ? ', active' : ''}`}
                   />
                   {isConfirming && (
-                    <View style={styles.confirmBox}>
-                      <Text style={styles.confirmText}>
-                        Switch to {slot.name}? Saves current profile, loads this one, and wipes active block.
-                      </Text>
-                      <QuietAction
-                        label={`Confirm switch to ${slot.name}`}
-                        onPress={() => {
-                          switchProfile(slot.slotId);
-                          setConfirmingSwitchProfileId(null);
-                        }}
-                        style={styles.confirmActionIsolated}
-                      />
-                      <QuietAction
-                        label="Cancel switch"
-                        onPress={() => setConfirmingSwitchProfileId(null)}
-                      />
-                    </View>
+                    pendingTrainingLeave?.kind === 'switch_profile' && pendingTrainingLeave.slotId === slot.slotId ? (
+                      <View style={styles.confirmBox} testID="profile-switch-discard-prompt" accessibilityLiveRegion="polite">
+                        <Text style={styles.confirmText}>
+                          You have unsaved changes in Training. Keep editing or discard them to switch profiles.
+                        </Text>
+                        <SecondaryButton
+                          label="Keep editing"
+                          fullWidth
+                          onPress={() => {
+                            setPendingTrainingLeave(null);
+                            setConfirmingSwitchProfileId(null);
+                          }}
+                          testID="profile-switch-keep-editing"
+                        />
+                        <PrimaryButton
+                          label="Discard and switch"
+                          onPress={() => {
+                            flushCommittedInputs();
+                            setPendingTrainingLeave(null);
+                            setConfirmingSwitchProfileId(null);
+                            switchProfile(slot.slotId);
+                          }}
+                          testID="profile-switch-discard-confirm"
+                        />
+                      </View>
+                    ) : (
+                      <View style={styles.confirmBox}>
+                        <Text style={styles.confirmText}>
+                          Switch to {slot.name}? Saves current profile, loads this one, and wipes active block.
+                        </Text>
+                        <QuietAction
+                          label={`Confirm switch to ${slot.name}`}
+                          onPress={() => {
+                            if (hasUnsavedTrainingDraft) {
+                              setPendingTrainingLeave({ kind: 'switch_profile', slotId: slot.slotId });
+                              return;
+                            }
+                            flushCommittedInputs();
+                            switchProfile(slot.slotId);
+                            setConfirmingSwitchProfileId(null);
+                          }}
+                          style={styles.confirmActionIsolated}
+                        />
+                        <QuietAction
+                          label="Cancel switch"
+                          onPress={() => {
+                            setPendingTrainingLeave((prev) => (prev?.kind === 'switch_profile' ? null : prev));
+                            setConfirmingSwitchProfileId(null);
+                          }}
+                        />
+                      </View>
+                    )
                   )}
                 </View>
               );
@@ -1373,7 +1504,7 @@ export default function ProfileScreen(): React.JSX.Element {
         </View>
 
         {/* ---- Isolated Destructive Actions ---- */}
-        <View style={styles.destructiveZone} testID="profile-destructive-actions">
+        <View testID="profile-destructive-actions">
           <View style={styles.mgmtSection} testID="reset-training-data-section">
             <Disclosure label="Reset training data">
               {resetAthleteId === null ? (
@@ -1497,9 +1628,27 @@ export default function ProfileScreen(): React.JSX.Element {
         </Text>
         <QuietAction
           label="OPEN TERMINOLOGY GLOSSARY"
-          onPress={() => setGlossaryOpen(true)}
+          onPress={() => requestOpenSubView('open_glossary')}
           accessibilityLabel="Open terminology glossary"
         />
+        {pendingTrainingLeave?.kind === 'open_glossary' && (
+          <View style={styles.confirmBox} testID="profile-glossary-discard-prompt" accessibilityLiveRegion="polite">
+            <Text style={styles.confirmText}>
+              You have unsaved changes in Training. Keep editing or discard them to continue.
+            </Text>
+            <SecondaryButton
+              label="Keep editing"
+              fullWidth
+              onPress={() => setPendingTrainingLeave(null)}
+              testID="profile-glossary-keep-editing"
+            />
+            <PrimaryButton
+              label="Discard and continue"
+              onPress={() => discardAndOpenSubView('open_glossary')}
+              testID="profile-glossary-discard-continue"
+            />
+          </View>
+        )}
       </View>
 
       {/* Advanced athlete-database management stays hidden until the local
@@ -1589,18 +1738,11 @@ export default function ProfileScreen(): React.JSX.Element {
                       style={styles.athleteMain}
                       disabled={isActive}
                       onPress={() => {
-                        setCoachError(null);
-                        setCoachErrorAthleteId(null);
-                        oneRmCommits.current.forEach((commit) => commit());
-                        commitPendingBandDrafts();
-                        commitBodyweight();
-                        void (async () => {
-                          const ok = await switchAthlete(a.id);
-                          if (ok === false) {
-                            setCoachErrorAthleteId(a.id);
-                            setCoachError(useStore.getState().error);
-                          }
-                        })();
+                        if (hasUnsavedTrainingDraft) {
+                          setPendingTrainingLeave({ kind: 'switch_athlete', athleteId: a.id });
+                          return;
+                        }
+                        executeSwitchAthlete(a.id);
                       }}
                       accessibilityRole="button"
                       accessibilityState={{ selected: isActive }}
@@ -1634,6 +1776,27 @@ export default function ProfileScreen(): React.JSX.Element {
                   </View>
                   {coachError !== null && coachErrorAthleteId === a.id && (
                     <Text style={styles.fieldHint} accessibilityRole="alert">{coachError}</Text>
+                  )}
+                  {pendingTrainingLeave?.kind === 'switch_athlete' && pendingTrainingLeave.athleteId === a.id && (
+                    <View style={styles.confirmBox} testID="profile-athlete-switch-discard-prompt" accessibilityLiveRegion="polite">
+                      <Text style={styles.confirmText}>
+                        You have unsaved changes in Training. Keep editing or discard them to switch athletes.
+                      </Text>
+                      <SecondaryButton
+                        label="Keep editing"
+                        fullWidth
+                        onPress={() => setPendingTrainingLeave(null)}
+                        testID="profile-athlete-switch-keep-editing"
+                      />
+                      <PrimaryButton
+                        label="Discard and switch"
+                        onPress={() => {
+                          setPendingTrainingLeave(null);
+                          executeSwitchAthlete(a.id);
+                        }}
+                        testID="profile-athlete-switch-discard-confirm"
+                      />
+                    </View>
                   )}
                   {isConfirmingDelete && (
                     <View style={styles.confirmBox}>
@@ -1691,22 +1854,36 @@ export default function ProfileScreen(): React.JSX.Element {
               <QuietAction
                 label="ADD ATHLETE"
                 onPress={() => {
-                  setCoachError(null);
-                  setCoachErrorAthleteId(null);
-                  const trimmed = newAthleteName.trim();
-                  void (async () => {
-                    const ok = await createAthlete(trimmed.length > 0 ? trimmed : 'New Athlete');
-                    if (ok === false) {
-                      setCoachErrorAthleteId(null);
-                      setCoachError(useStore.getState().error);
-                      return;
-                    }
-                    setNewAthleteName('');
-                  })();
+                  if (hasUnsavedTrainingDraft) {
+                    setPendingTrainingLeave({ kind: 'create_athlete' });
+                    return;
+                  }
+                  executeCreateAthlete();
                 }}
                 accessibilityLabel="Add a new athlete"
               />
             </View>
+            {pendingTrainingLeave?.kind === 'create_athlete' && (
+              <View style={styles.confirmBox} testID="profile-create-athlete-discard-prompt" accessibilityLiveRegion="polite">
+                <Text style={styles.confirmText}>
+                  You have unsaved changes in Training. Keep editing or discard them to switch athletes.
+                </Text>
+                <SecondaryButton
+                  label="Keep editing"
+                  fullWidth
+                  onPress={() => setPendingTrainingLeave(null)}
+                  testID="profile-create-athlete-keep-editing"
+                />
+                <PrimaryButton
+                  label="Discard and switch"
+                  onPress={() => {
+                    setPendingTrainingLeave(null);
+                    executeCreateAthlete();
+                  }}
+                  testID="profile-create-athlete-discard-confirm"
+                />
+              </View>
+            )}
           </View>
         )}
       </View>}
@@ -1719,10 +1896,28 @@ export default function ProfileScreen(): React.JSX.Element {
               <Text style={styles.fieldHint}>Coach verification is sandbox-only. Athlete training remains in the focused app screens.</Text>
               <QuietAction
                 label="OPEN COACH VERIFICATION LAB"
-                onPress={() => setLabOpen(true)}
+                onPress={() => requestOpenSubView('open_lab')}
                 disabled={!databaseReady}
                 accessibilityLabel="Open Coach Verification Lab"
               />
+              {pendingTrainingLeave?.kind === 'open_lab' && (
+                <View style={styles.confirmBox} testID="profile-lab-discard-prompt" accessibilityLiveRegion="polite">
+                  <Text style={styles.confirmText}>
+                    You have unsaved changes in Training. Keep editing or discard them to continue.
+                  </Text>
+                  <SecondaryButton
+                    label="Keep editing"
+                    fullWidth
+                    onPress={() => setPendingTrainingLeave(null)}
+                    testID="profile-lab-keep-editing"
+                  />
+                  <PrimaryButton
+                    label="Discard and continue"
+                    onPress={() => discardAndOpenSubView('open_lab')}
+                    testID="profile-lab-discard-continue"
+                  />
+                </View>
+              )}
             </>
           )}
           <QuietAction
@@ -1919,12 +2114,6 @@ const styles = StyleSheet.create({
   },
   wipeAction: {
     marginTop: theme.space[3],
-  },
-  destructiveZone: {
-    marginTop: theme.space[5],
-    paddingTop: theme.space[3],
-    borderTopWidth: 1,
-    borderTopColor: theme.color.line,
   },
   slotBlock: {
     marginBottom: theme.space[2],

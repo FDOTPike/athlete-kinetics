@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { CompactDescription, Chip, Disclosure, PrimaryButton, SecondaryButton } from '../components/ui';
 import { MovementPreview } from '../components/movementPreview/MovementPreview';
+import { resolveSafeFallbackVideoUrl } from '../components/movementPreview/fallbackVideoUrl';
 import { resolveMovementPreview } from '../components/movementPreview/manifest';
 import { useSubViewBack } from '../navigation/navigation';
 import {
@@ -246,8 +247,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
 
   if (selectedMovement !== null) {
     const availability = availabilityMap.get(selectedMovement.movement_id);
-    const trimmedFallbackUrl = selectedMovement.media?.fallbackUrl?.trim() ?? '';
-    const externalFallback = trimmedFallbackUrl.length > 0 ? trimmedFallbackUrl : null;
+    const externalFallback = resolveSafeFallbackVideoUrl(selectedMovement.media?.fallbackUrl);
     const hasResolvedPreview = resolveMovementPreview(selectedMovement) !== null;
     return (
       <View style={styles.container}>

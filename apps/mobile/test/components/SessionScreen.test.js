@@ -79,7 +79,7 @@ const movement = (id, name, overrides = {}) => ({
   loggingMode: 'reps', required: [], baseName: name, supportedPrefixes: ['Bodyweight'],
   difficulty: 'Beginner', preference: 0, sportTracking: false, scope: null,
   instructions: 'Plant your feet\nBrace your trunk', cues: 'Push the floor away\nKeep ribs down',
-  media: { assetKey: `movement/test-${id}/demo/v1`, status: 'external_fallback', revision: 1, fallbackUrl: 'https://www.youtube.com/watch?v=test' },
+  media: { assetKey: `movement/test-${id}/demo/v1`, status: 'external_fallback', revision: 1, fallbackUrl: 'https://www.youtube.com/watch?v=TESTVIDEO01' },
   targetMuscles: ['chest'], coachingIntent: 'Build a simple, repeatable pressing pattern.', timePolicy: null,
   ...overrides,
 });
@@ -3616,7 +3616,7 @@ test('UI-05 A*: How & why preserves curated fallback video links independently o
           assetKey: 'movement/test-1/demo/v1',
           status: 'ready',
           revision: 1,
-          fallbackUrl: 'https://www.youtube.com/watch?v=curated',
+          fallbackUrl: 'https://www.youtube.com/watch?v=CURATEDRDY1',
         },
       }),
       movement(2, 'Later movement', {
@@ -3651,4 +3651,33 @@ test('UI-05 A*: How & why hides Open form video when fallbackUrl is blank even i
   render(<SessionScreen />);
   fireEvent.press(screen.getByLabelText('How and why, collapsed'));
   expect(screen.queryByLabelText('Open video for First movement in your browser')).toBeNull();
+});
+
+test('UI-05 A*: How & why rejects unapproved fallback video URIs regardless of media status', () => {
+  const untrustedCases = [
+    { status: 'planned', fallbackUrl: 'javascript:alert(1)' },
+    { status: 'ready', fallbackUrl: 'tel:+15551234567' },
+    { status: 'external_fallback', fallbackUrl: 'http://www.youtube.com/watch?v=TESTVIDEO01' },
+    { status: 'ready', fallbackUrl: 'https://evil.example/watch?v=TESTVIDEO01' },
+    { status: 'planned', fallbackUrl: 'https://www.youtube.com/redirect?q=https://evil.example' },
+  ];
+  for (const tc of untrustedCases) {
+    mockState = state({
+      movements: [
+        movement(1, 'First movement', {
+          media: {
+            assetKey: 'movement/test-1/demo/v1',
+            status: tc.status,
+            revision: 1,
+            fallbackUrl: tc.fallbackUrl,
+          },
+        }),
+        movement(2, 'Later movement'),
+      ],
+    });
+    const view = render(<SessionScreen />);
+    fireEvent.press(screen.getByLabelText('How and why, collapsed'));
+    expect(screen.queryByLabelText('Open video for First movement in your browser')).toBeNull();
+    view.unmount();
+  }
 });

@@ -165,7 +165,7 @@ console.log('\n[2] Negative invariants & poisoning falsifiers');
   const wrongDuplicateLineRes = verifyBetaFilingCitations({
     repoRoot,
     readFile: (rel) => {
-      const real = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+      const real = readRepoFile(rel);
       return rel === 'docs/release/beta/HEALTH_APPS_DECLARATION.md'
         ? real.replace(`ProfileScreen.tsx:${healthProfileCitation.start}`, `ProfileScreen.tsx:${profileA11yLine}`)
         : real;
