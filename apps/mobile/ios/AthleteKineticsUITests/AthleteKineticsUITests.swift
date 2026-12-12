@@ -406,6 +406,16 @@ final class AthleteKineticsUITests: XCTestCase {
     wait(title, "the Apple Health section after opening its heading")
   }
 
+  /// UI-07 A*: Profile's backup and restore controls live inside the
+  /// "History and data" section, which starts collapsed. Opens it unless the
+  /// backup transfer section is already shown.
+  private func openHistoryAndDataSection() {
+    let section = element("backup-transfer-section")
+    if (try? section.snapshot()) != nil { return }
+    tap("History and data", "the History and data heading")
+    wait(section, "the backup section after opening History and data")
+  }
+
   private func unlockAdvancedTools() {
     if (try? element("advanced-athlete-manager").snapshot()) != nil { return }
     let build = element(labelBeginsWith: "Build ")
@@ -1070,6 +1080,7 @@ final class AthleteKineticsUITests: XCTestCase {
     launch()
     completeOnboarding("backup athlete")
     openProfile()
+    openHistoryAndDataSection()
     let password = "correct horse battery staple"
     enterText(into: "Backup password, at least 12 characters", password)
     enterText(into: "Confirm backup password", password)
@@ -1088,6 +1099,7 @@ final class AthleteKineticsUITests: XCTestCase {
     XCTAssertTrue(expandCoachMode().hasPrefix("Coach mode, 2 athletes"), "the post-backup athlete was not added")
 
     // Restore. First the person backs out of the Files sheet: nothing changes.
+    openHistoryAndDataSection()
     enterText(into: "Backup password, at least 12 characters", password)
     tap("choose-restore-button", "RESTORE ENCRYPTED BACKUP")
     let cancelled = cancelFilesSheet()
@@ -1121,6 +1133,7 @@ final class AthleteKineticsUITests: XCTestCase {
         element("Cancel").tap()
         restoreOfferHandled = true
         openProfile()
+        openHistoryAndDataSection()
         continue
       }
       let now = currentLabel(restoreStatus) ?? "<absent>"
@@ -1143,6 +1156,7 @@ final class AthleteKineticsUITests: XCTestCase {
         dismissSetUpOfferIfShown("after the restore")
         restoreOfferHandled = true
         openProfile()
+        openHistoryAndDataSection()
         continue
       }
       if restoreOfferHandled, let now = currentLabel(restoreStatus), now.hasPrefix("Restore complete.") { break }

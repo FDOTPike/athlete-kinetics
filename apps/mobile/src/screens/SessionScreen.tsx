@@ -1809,9 +1809,8 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
           >
             {sessionPlan.map((slot) => {
               const movement = byId.get(slot.movementId);
-              const fallbackVideoUrl = movement?.media?.status === 'external_fallback'
-                ? movement.media.fallbackUrl
-                : null;
+              const trimmedFallbackUrl = movement?.media?.fallbackUrl?.trim() ?? '';
+              const fallbackVideoUrl = trimmedFallbackUrl.length > 0 ? trimmedFallbackUrl : null;
               const logged = loggedCount(slot);
               const isReplaced = slot.replacedBySessionPlanSlotId != null;
               const replacedBySlot = isReplaced
@@ -2170,10 +2169,6 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                           </View>
                           )}
 
-                          <Text style={styles.effortCue} testID="effort-scale-explanation">
-                            How hard did that feel? The full effort scale runs from 1 (very easy) to 10 (your hardest effort). Direct working-set entry runs from 5 to 10.
-                          </Text>
-
                           {/* Primary Unanchored RIR Question for rep-based work */}
                           {target?.kind !== 'time' && (
                             <View style={styles.rirContainer} testID="rir-question-container">
@@ -2280,6 +2275,9 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                           </View>
 
                           <CompactDescription label="Effort guide">
+                            <Text style={styles.effortCue} testID="effort-scale-explanation">
+                              How hard did that feel? The full effort scale runs from 1 (very easy) to 10 (your hardest effort). Direct working-set entry runs from 5 to 10.
+                            </Text>
                             <Text style={styles.effortCue} testID="rpe-cue">
                               {safeRpe !== null
                                 ? (effortCue(safeRpe) ?? 'Effort is optional evidence — leave it untouched to skip.')

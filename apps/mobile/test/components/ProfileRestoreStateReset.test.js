@@ -81,6 +81,7 @@ describe('closeStoreDatabaseForRestore and restartStoreAfterRestore reset per-at
 
     const tree = render(<ProfileScreen />);
     await flush();
+    fireEvent.press(tree.getByLabelText('History and data'));
 
     expect(tree.getByLabelText('Historical injuries, one per line').props.value).toBe(
       'shoulder: impingement',
@@ -176,6 +177,7 @@ describe('closeStoreDatabaseForRestore and restartStoreAfterRestore reset per-at
 
     const tree = render(<ProfileScreen />);
     await flush();
+    fireEvent.press(tree.getByLabelText('History and data'));
 
     const injuries = () => tree.getByLabelText('Historical injuries, one per line');
     act(() => { fireEvent.changeText(injuries(), 'knee'); });

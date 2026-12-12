@@ -481,23 +481,24 @@ function AvailableReadinessScreen({
         <Text style={styles.displaySub}>{block != null ? "That's the work." : 'Build a plan and today gets a workout with it.'}</Text>
 
         <View style={styles.section}>
+          <Text style={styles.sectionTitle}>DETAILS</Text>
           <Disclosure label="Why this recommendation" hint="The short explanation first">
             <Text style={styles.body}>{explanation}</Text>
-            <View style={{ marginTop: theme.space[4] }}>
+            <View style={{ marginTop: theme.space[3] }}>
+              {uiPreferences.readinessDetail === 'full' ? (
+                <Disclosure label="Full readiness metrics" hint="Numbers and recent history">
+                  {renderRawMetricsList()}
+                </Disclosure>
+              ) : (
+                <Text style={styles.caption}>
+                  Full metrics are hidden for this profile. You can change that in Profile.
+                </Text>
+              )}
+            </View>
+            <View style={{ marginTop: theme.space[3] }}>
               <SecondaryButton label="Refresh readiness" onPress={refreshVector} />
             </View>
           </Disclosure>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>READINESS METRICS</Text>
-          {uiPreferences.readinessDetail === 'full' ? (
-            renderRawMetricsList()
-          ) : (
-            <Text style={styles.caption}>
-              Full metrics are hidden for this profile. You can change that in Athlete.
-            </Text>
-          )}
         </View>
 
         <Text style={styles.date}>Readiness for {today}</Text>
@@ -573,7 +574,7 @@ function AvailableReadinessScreen({
               </Disclosure>
             ) : (
               <Text style={styles.caption}>
-                Full metrics are hidden for this profile. You can change that in Athlete.
+                Full metrics are hidden for this profile. You can change that in Profile.
               </Text>
             )}
           </View>

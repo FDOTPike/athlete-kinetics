@@ -3607,3 +3607,48 @@ test('an unplanned free-form session in self-directed mode still renders SELF-DI
   render(<SessionScreen />);
   expect(screen.getByText('SELF-DIRECTED SESSION')).toBeOnTheScreen();
 });
+
+test('UI-05 A*: How & why preserves curated fallback video links independently of movement media status', () => {
+  mockState = state({
+    movements: [
+      movement(1, 'First movement', {
+        media: {
+          assetKey: 'movement/test-1/demo/v1',
+          status: 'ready',
+          revision: 1,
+          fallbackUrl: 'https://www.youtube.com/watch?v=curated',
+        },
+      }),
+      movement(2, 'Later movement', {
+        media: {
+          assetKey: 'movement/test-2/demo/v1',
+          status: 'external_fallback',
+          revision: 1,
+          fallbackUrl: '   ',
+        },
+      }),
+    ],
+  });
+  render(<SessionScreen />);
+  fireEvent.press(screen.getByLabelText('How and why, collapsed'));
+  expect(screen.getByLabelText('Open video for First movement in your browser')).toBeOnTheScreen();
+});
+
+test('UI-05 A*: How & why hides Open form video when fallbackUrl is blank even if media status is external_fallback', () => {
+  mockState = state({
+    movements: [
+      movement(1, 'First movement', {
+        media: {
+          assetKey: 'movement/test-1/demo/v1',
+          status: 'external_fallback',
+          revision: 1,
+          fallbackUrl: '   ',
+        },
+      }),
+      movement(2, 'Later movement'),
+    ],
+  });
+  render(<SessionScreen />);
+  fireEvent.press(screen.getByLabelText('How and why, collapsed'));
+  expect(screen.queryByLabelText('Open video for First movement in your browser')).toBeNull();
+});

@@ -100,6 +100,7 @@ beforeEach(() => { mockState = baseState({ program }); });
 
 test.each(['injury', 'illness', 'life'])('the %s pause asks first and pauses only on confirm', (reason) => {
   render(<BlockScreen />);
+  fireEvent.press(screen.getByLabelText('Pause program'));
   fireEvent.press(screen.getByTestId(`suspension-begin-${reason}`));
   expect(mockState.beginSuspension).not.toHaveBeenCalled();
   const label = { injury: 'an injury', illness: 'illness', life: 'life events' }[reason];
@@ -111,6 +112,7 @@ test.each(['injury', 'illness', 'life'])('the %s pause asks first and pauses onl
 
 test('cancelling the question pauses nothing and brings the choices back', () => {
   render(<BlockScreen />);
+  fireEvent.press(screen.getByLabelText('Pause program'));
   fireEvent.press(screen.getByTestId('suspension-begin-illness'));
   fireEvent.press(screen.getByTestId('suspension-cancel'));
   expect(mockState.beginSuspension).not.toHaveBeenCalled();

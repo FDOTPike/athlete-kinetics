@@ -50,7 +50,9 @@ export function OneRmRow({ label, valueKg, onChange, onTextChange, athleteId, re
   const [text, setText] = useState(valueKg !== undefined ? formatMaxKg(valueKg) : '');
   const [clampNote, setClampNote] = useState<string | null>(null);
   const clampedSaveRef = useRef<{ valueKg: number; athleteId: string | undefined } | null>(null);
+  const textAthleteIdRef = useRef(athleteId);
   useEffect(() => {
+    textAthleteIdRef.current = athleteId;
     setText(valueKg !== undefined ? formatMaxKg(valueKg) : '');
     const saved = clampedSaveRef.current;
     clampedSaveRef.current = null;
@@ -93,8 +95,9 @@ export function OneRmRow({ label, valueKg, onChange, onTextChange, athleteId, re
   const commitText = (): void => {
     const shown = valueKg !== undefined ? formatMaxKg(valueKg) : '';
     if (text === shown || savedThisRender.current) return;
-    // During or after a Coach Mode switch the store belongs to another athlete.
-    if (athleteId !== undefined && useStore.getState().activeAthleteId !== athleteId) return;
+    // During or after a Coach Mode switch the store belongs to another athlete,
+    // or the row is unmounting before its local text re-synced to the new athlete.
+    if (athleteId !== undefined && (textAthleteIdRef.current !== athleteId || useStore.getState().activeAthleteId !== athleteId)) return;
     savedThisRender.current = true;
     saveText();
   };

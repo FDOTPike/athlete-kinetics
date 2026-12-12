@@ -78,7 +78,8 @@ const renderProfile = () => {
       <ProfileScreen />
     </NavigationProvider>,
   );
-  // #210: the one-rep maxes sit behind a collapsed heading.
+  // UI-07 A*: one-rep maxes sit inside the collapsed Training group.
+  fireEvent.press(screen.getByLabelText('Training'));
   fireEvent.press(screen.getByLabelText('One-rep maxes (optional)'));
   return view;
 };

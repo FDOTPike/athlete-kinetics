@@ -63,8 +63,10 @@ describe('ProfileScreen OneRmRow and Bodyweight inputs preserve saved values and
       </NavigationProvider>,
     );
 
-    // #210: the one-rep maxes sit behind a collapsed heading.
+    // UI-07 A*: one-rep maxes sit inside Training; bodyweight sits inside History and data.
+    fireEvent.press(screen.getByLabelText('Training'));
     fireEvent.press(screen.getByLabelText('One-rep maxes (optional)'));
+    fireEvent.press(screen.getByLabelText('History and data'));
     const squatInput = screen.getAllByLabelText(/one rep max in kilograms, type to set/i)[0];
     expect(squatInput.props.value).toBe('100.0');
 
@@ -99,6 +101,7 @@ describe('ProfileScreen OneRmRow and Bodyweight inputs preserve saved values and
       </NavigationProvider>,
     );
 
+    fireEvent.press(screen.getByLabelText('History and data'));
     const bwInput = screen.getByLabelText('Bodyweight today in kilograms');
     expect(bwInput.props.value).toBe('82.5');
 
@@ -124,7 +127,8 @@ describe('ProfileScreen one-rep-max clamp notice', () => {
         <ProfileScreen />
       </NavigationProvider>,
     );
-    // #210: the one-rep maxes sit behind a collapsed heading.
+    // UI-07 A*: one-rep maxes sit inside the collapsed Training group.
+    fireEvent.press(screen.getByLabelText('Training'));
     fireEvent.press(screen.getByLabelText('One-rep maxes (optional)'));
   };
   const squat = () => screen.getAllByLabelText(/one rep max in kilograms, type to set/i)[0];
@@ -177,6 +181,8 @@ describe('ProfileScreen one-rep-max clamp notice', () => {
     clampTo500();
     useStore.setState({ activeAthleteId: 'athlete-2' });
     await settle();
+    fireEvent.press(screen.getByLabelText('Training'));
+    fireEvent.press(screen.getByLabelText('One-rep maxes (optional)'));
     expect(screen.queryByText(/^Saved as 500\.0 kg/)).toBeNull();
   });
 });

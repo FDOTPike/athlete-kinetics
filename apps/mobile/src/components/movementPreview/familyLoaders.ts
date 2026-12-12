@@ -54,6 +54,7 @@ export const FAMILY_LOADERS: Readonly<Record<string, () => PreviewFamilyFile>> =
   'lateral-raise__seated': () => require('./families/lateral-raise__seated.json') as PreviewFamilyFile,
   'lateral-raise__standing': () => require('./families/lateral-raise__standing.json') as PreviewFamilyFile,
   'locomotion__standing': () => require('./families/locomotion__standing.json') as PreviewFamilyFile,
+  'locomotion__traveling': () => require('./families/locomotion__traveling.json') as PreviewFamilyFile,
   'lunge__reverse': () => require('./families/lunge__reverse.json') as PreviewFamilyFile,
   'lunge__split-stance': () => require('./families/lunge__split-stance.json') as PreviewFamilyFile,
   'lunge__standing': () => require('./families/lunge__standing.json') as PreviewFamilyFile,

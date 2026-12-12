@@ -307,4 +307,19 @@ describe('approval-path metadata (B)', () => {
       .toEqual([...CANONICAL_AUTHORED, ...DERIVED_DRAFTS].sort((a, b) => a - b));   // 29 is in CANONICAL_AUTHORED since family 34
     expect(RAW_MANIFEST.techniqueReview.status).toBe('pending');
   });
+
+  test('movement 291 (Trail Running/Walking) is accounted for as intentionally_unsuitable and never resolves', () => {
+    expect(RAW_MANIFEST.entries).toHaveLength(300);
+    const trail = rawEntryFor(291);
+    expect(trail).toBeDefined();
+    expect(trail.assetKey).toBe('movement/trail-running-walking/demo/v1');
+    expect(trail.status).toBe('intentionally_unsuitable');
+    expect(typeof trail.reason).toBe('string');
+    expect(trail.reason.length).toBeGreaterThan(20);
+    expect(resolveMovementPreview({
+      movement_id: 291,
+      name: trail.name,
+      media: { assetKey: trail.assetKey, status: 'ready', revision: 1, fallbackUrl: null },
+    }, APPROVED_REVIEW)).toBeNull();
+  });
 });

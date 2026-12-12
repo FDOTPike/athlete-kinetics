@@ -53,7 +53,11 @@ export const removeSportText = (sport: SportProfile, workload: SportWorkload): s
   return `Remove ${sportDisplayName(sport)}? Your next block will be planned without your sport${counted}.${date} Your current plan is unchanged.`;
 };
 
-export function SportPanel(): React.JSX.Element | null {
+export interface SportPanelProps {
+  readonly onDirtyChange?: (dirty: boolean) => void;
+}
+
+export function SportPanel({ onDirtyChange }: SportPanelProps = {}): React.JSX.Element | null {
   const ready = useStore((s) => s.status === 'ready');
   const sport = useStore((s) => s.sport) ?? null;
   const workload = useStore((s) => s.sportWorkload);
@@ -75,6 +79,8 @@ export function SportPanel(): React.JSX.Element | null {
   // #148: Android back closes the sport editor first. Unsaved changes are
   // confirmed before they are thrown away, as the routine builder does.
   const editorChanged = fields !== null && JSON.stringify(fields) !== openedWith.current;
+  useEffect(() => { onDirtyChange?.(editorChanged); }, [editorChanged, onDirtyChange]);
+  useEffect(() => () => { onDirtyChange?.(false); }, [onDirtyChange]);
   const discardEditor = (): void => {
     setFields(null);
     setShowErrors(false);

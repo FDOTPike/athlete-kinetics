@@ -120,6 +120,7 @@ describe('ProfileScreen objective chip labels and saved profile slot labels (#15
 
   test('profile slot chip text names a saved profile rather than reading as the athlete training level', () => {
     render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('History and data'));
 
     expect(screen.getByText('Saved profile: Intermediate ✓')).toBeOnTheScreen();
     expect(screen.getByText('Saved profile: Competition Prep')).toBeOnTheScreen();

@@ -234,6 +234,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
     const openReset = async () => {
       await renderAsync(<ProfileScreen />);
+      fireEvent.press(screen.getByLabelText('History and data'));
       fireEvent.press(screen.getByRole('button', { name: 'Reset training data' }));
     };
 
@@ -429,6 +430,8 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
       expect(resetSection().getByRole('alert')).toHaveTextContent('COMMIT failed');
       mockState.activeAthleteId = 'ath-2';
       await screen.rerenderAsync(<ProfileScreen />);
+      fireEvent.press(screen.getByLabelText('History and data'));
+      fireEvent.press(screen.getByRole('button', { name: 'Reset training data' }));
 
       expect(screen.getByTestId('reset-continue-button')).toBeOnTheScreen();
       expect(resetSection().queryByRole('alert')).toBeNull();
@@ -442,6 +445,8 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
       mockState.activeAthleteId = 'ath-2';
       await screen.rerenderAsync(<ProfileScreen />);
+      fireEvent.press(screen.getByLabelText('History and data'));
+      fireEvent.press(screen.getByRole('button', { name: 'Reset training data' }));
 
       expect(screen.queryByTestId('reset-confirm-button')).toBeNull();
       expect(screen.getByTestId('reset-continue-button')).toBeOnTheScreen();
@@ -616,6 +621,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
     fireEvent.press(manager.getByLabelText('Athlete Test Athlete, tap to switch'));
     expect(mockState.switchAthlete).toHaveBeenCalledWith('ath-2');
 
+    fireEvent.press(screen.getByLabelText('History and data'));
     const backup = within(screen.getByTestId('backup-transfer-section'));
     const password = 'twelve-chars+';
     fireEvent.changeText(backup.getByLabelText('Backup password, at least 12 characters'), password);
@@ -668,6 +674,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('b) Block wipe requires two presses before store action fires', () => {
     render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('History and data'));
 
     fireEvent.press(screen.getByLabelText("Delete the current block and today's state"));
     expect(wipeBlockStateMock).not.toHaveBeenCalled();
@@ -680,6 +687,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('c) training-decisions disclosure renders the 4 outcome labels from mocked outcome rows', () => {
     render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('History and data'));
 
     // Open Training-decisions disclosure
     fireEvent.press(screen.getByText('TRAINING-DECISIONS DISCLOSURE'));
@@ -692,6 +700,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('d) history import disclosure renders selectable example and AI prompt blocks without repo path hint', () => {
     render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('History and data'));
 
     // Open Import Training History disclosure
     fireEvent.press(screen.getByText('IMPORT TRAINING HISTORY'));
@@ -712,6 +721,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('ships the offline movement catalogue data-source acknowledgement', () => {
     render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('History and data'));
 
     expect(screen.getByTestId('data-sources-acknowledgement')).toBeOnTheScreen();
     expect(screen.getByText('DATA SOURCES')).toBeOnTheScreen();
@@ -884,6 +894,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('Profile load selection is editable for non-beginners when no session is active', () => {
     render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
 
     expect(screen.getByTestId('profile-load-selection-row')).toBeOnTheScreen();
     expect(screen.getByTestId('profile-load-pref-auto').props.accessibilityState.selected).toBe(true);
@@ -897,6 +908,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
     render(<ProfileScreen />);
 
     expect(screen.getByTestId('keyboard-aware-scroll-view')).toBeOnTheScreen();
+    fireEvent.press(screen.getByLabelText('History and data'));
     const injury = screen.getByLabelText('Historical injuries, one per line');
     fireEvent.changeText(injury, 'knee: old ACL\nshoulder: old dislocation');
     expect(screen.getByLabelText('Historical injuries, one per line').props.value)
@@ -908,6 +920,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
       ],
     });
 
+    fireEvent.press(screen.getByLabelText('Training'));
     fireEvent.press(screen.getByLabelText('One-rep maxes (optional)'));
     const squat = screen.getByLabelText('SQUAT one rep max in kilograms, type to set');
     expect(squat.props.keyboardType).toBe('numeric');
@@ -925,6 +938,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
   test('Profile load selection is disabled during an active session', () => {
     mockState.session = { sessionId: 10, sets: [] };
     render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
 
     expect(screen.getByTestId('profile-load-pref-auto').props.accessibilityState.disabled).toBe(true);
     expect(screen.getByTestId('profile-load-pref-manual').props.accessibilityState.disabled).toBe(true);
@@ -936,6 +950,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
   test('Profile omits the load-selection choice for beginners', () => {
     mockState.profile = { ...baseProfile, training_age: 'beginner' };
     render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
     expect(screen.queryByTestId('profile-load-selection-row')).toBeNull();
   });
 
@@ -1030,6 +1045,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
       saveLoadPreference: jest.fn(),
     };
     render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
     expect(screen.getByTestId('profile-load-pref-auto').props.accessibilityState.disabled).toBe(true);
     expect(screen.getByTestId('profile-load-pref-manual').props.accessibilityState.disabled).toBe(true);
     expect(screen.getByText('Finish the active session before changing load selection.')).toBeOnTheScreen();
@@ -1328,6 +1344,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
         <ProfileScreen />
       </NavigationProvider>,
     );
+    fireEvent.press(screen.getByLabelText('Training'));
     fireEvent.press(screen.getByRole('button', { name: 'Open your existing activities' }));
     expect(screen.getByTestId('activities-screen')).toBeOnTheScreen();
     expect(screen.getByRole('header', { name: 'YOUR ACTIVITIES' })).toBeOnTheScreen();
@@ -1350,6 +1367,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
         </NavigationProvider>
       );
       const view = render(tree());
+      fireEvent.press(screen.getByLabelText('Training'));
       fireEvent.press(screen.getByRole('button', { name: 'Open your existing activities' }));
       fireEvent.press(screen.getByRole('button', { name: 'Add an existing or one-off activity' }));
       fireEvent.changeText(screen.getByLabelText('Activity name shown in the app'), 'Rock climbing');
@@ -1394,26 +1412,27 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
     }
   }, 30000);
 
-  describe('#210: expert sections start collapsed for every athlete', () => {
+  describe('#210 / UI-07 A*: secondary groups and expert sections start collapsed for every athlete', () => {
     test.each(['beginner', 'intermediate', 'advanced', 'elite'])('for a %s athlete', (trainingAge) => {
       mockState.profile = { ...mockState.profile, training_age: trainingAge };
       render(<ProfileScreen />);
-      for (const heading of ['Energy system focus (optional)', 'Heart rate and sleep data (optional)', 'One-rep maxes (optional)']) {
+      for (const heading of ['Training', 'Display', 'History and data', 'Heart rate and sleep data (optional)']) {
         expect(screen.getByLabelText(heading).props.accessibilityState).toMatchObject({ expanded: false });
       }
+      expect(screen.queryByLabelText('Energy system focus (optional)')).toBeNull();
       expect(screen.queryByText('7 · TARGET ENERGY SYSTEM')).toBeNull();
       expect(screen.queryByText(/HEALTH CONNECT|APPLE HEALTH/)).toBeNull();
       expect(screen.queryByText('ONE-REP MAXES (KG)')).toBeNull();
-      // Every other numbered field is still in view.
-      expect(screen.getByText('6 · EFFORT CEILING')).toBeOnTheScreen();
+      // Effective effort ceiling summary stays visible while Training is collapsed.
+      expect(screen.getByTestId('profile-effective-effort-ceiling')).toBeOnTheScreen();
     }, 30000);
 
     test('each heading opens its section', () => {
       render(<ProfileScreen />);
-      fireEvent.press(screen.getByLabelText('Energy system focus (optional)'));
-      expect(screen.getByText('7 · TARGET ENERGY SYSTEM')).toBeOnTheScreen();
       fireEvent.press(screen.getByLabelText('Heart rate and sleep data (optional)'));
       expect(screen.getByText(/HEALTH CONNECT|APPLE HEALTH/)).toBeOnTheScreen();
+      fireEvent.press(screen.getByLabelText('Training'));
+      expect(screen.getByText('6 · EFFORT CEILING')).toBeOnTheScreen();
       fireEvent.press(screen.getByLabelText('One-rep maxes (optional)'));
       expect(screen.getByText('ONE-REP MAXES (KG)')).toBeOnTheScreen();
     }, 30000);
@@ -1543,6 +1562,7 @@ describe('OW-001 load-intent declaration surface', () => {
       ]),
     };
     render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
   };
 
   const offered = (m) => ['Bodyweight', 'DB', 'BB', 'KB', 'Banded', 'Cable']

@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { CompactDescription, Chip, Disclosure, PrimaryButton, SecondaryButton } from '../components/ui';
 import { MovementPreview } from '../components/movementPreview/MovementPreview';
+import { resolveMovementPreview } from '../components/movementPreview/manifest';
 import { useSubViewBack } from '../navigation/navigation';
 import {
   formatTeachingOnlyReason,
@@ -245,9 +246,9 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
 
   if (selectedMovement !== null) {
     const availability = availabilityMap.get(selectedMovement.movement_id);
-    const externalFallback = selectedMovement.media?.status === 'external_fallback'
-      ? selectedMovement.media.fallbackUrl
-      : null;
+    const trimmedFallbackUrl = selectedMovement.media?.fallbackUrl?.trim() ?? '';
+    const externalFallback = trimmedFallbackUrl.length > 0 ? trimmedFallbackUrl : null;
+    const hasResolvedPreview = resolveMovementPreview(selectedMovement) !== null;
     return (
       <View style={styles.container}>
         <ScrollView contentContainerStyle={styles.scrollContent} testID="library-detail-scroll">
@@ -277,17 +278,17 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
             )}
             <View style={styles.chipRow}>
               <View style={styles.detailTag} accessibilityRole="text">
-                <Text style={styles.detailTagLabel} numberOfLines={1}>
+                <Text style={styles.detailTagLabel}>
                   {selectedMovement.is_compound ? 'COMPOUND' : 'ISOLATION'}
                 </Text>
               </View>
               <View style={styles.detailTag} accessibilityRole="text">
-                <Text style={styles.detailTagLabel} numberOfLines={1}>
+                <Text style={styles.detailTagLabel}>
                   {`${selectedMovement.difficulty.toUpperCase()}${selectedMovement.beginnerOk && selectedMovement.difficulty !== 'Beginner' ? ' · BEGINNER OK' : ''}`}
                 </Text>
               </View>
               <View style={styles.detailTag} accessibilityRole="text">
-                <Text style={styles.detailTagLabel} numberOfLines={1}>
+                <Text style={styles.detailTagLabel}>
                   {selectedMovement.loggingMode.toUpperCase()}
                 </Text>
               </View>
@@ -298,7 +299,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
                   accessibilityRole="text"
                   accessibilityLabel={`${selectedMovement.name} is a full body movement`}
                 >
-                  <Text style={styles.detailTagLabel} numberOfLines={1}>
+                  <Text style={styles.detailTagLabel}>
                     {FULL_BODY_LABEL.toUpperCase()}
                   </Text>
                 </View>
@@ -309,7 +310,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
                   style={styles.detailTag}
                   accessibilityRole="text"
                 >
-                  <Text style={styles.detailTagLabel} numberOfLines={1}>
+                  <Text style={styles.detailTagLabel}>
                     {equipmentLabel(requirement).toUpperCase()}
                   </Text>
                 </View>
@@ -320,6 +321,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
                 {`Targets: ${selectedMovement.targetMuscles.map((muscle) => muscle.replace(/_/g, ' ')).join(', ')}`}
               </Text>
             )}
+            <MovementPreview movement={selectedMovement} />
             <View style={styles.sectionBlock}>
               <Text style={styles.sectionTitle}>Coaching Cues</Text>
               <View style={styles.cueBox}>
@@ -338,14 +340,13 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
                   : 'Curated execution instructions are not yet recorded.'}
               </Text>
             </View>
-            <MovementPreview movement={selectedMovement} />
             {externalFallback !== null ? (
               <SecondaryButton
                 label="Watch movement demonstration ↗"
                 onPress={() => { void Linking.openURL(externalFallback).catch(() => {}); }}
                 accessibilityLabel="Watch movement demonstration video"
               />
-            ) : selectedMovement.media?.status === 'planned' ? (
+            ) : !hasResolvedPreview && selectedMovement.media?.status === 'planned' ? (
               <Text style={styles.mediaStatus} accessibilityLabel="Movement demonstration planned">
                 Demonstration planned
               </Text>
@@ -621,19 +622,21 @@ const styles = StyleSheet.create({
   teachingOnlyBannerText: { ...theme.font.body, color: theme.color.textMid },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space[2] },
   detailTag: {
-    minHeight: theme.touch.min,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: theme.space[4],
+    paddingVertical: theme.space[1],
+    paddingHorizontal: theme.space[3],
     borderRadius: theme.radius.chip,
     borderWidth: 1,
     borderColor: theme.color.line,
     backgroundColor: 'transparent',
+    flexShrink: 1,
   },
   detailTagLabel: {
     ...theme.font.label,
     fontFamily: theme.font.family,
     color: theme.color.textMid,
+    flexShrink: 1,
   },
   targetMuscles: { ...theme.font.label, color: theme.color.textMid },
   sectionBlock: { gap: theme.space[2] },
