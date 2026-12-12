@@ -311,6 +311,7 @@ export default function ProfileScreen(): React.JSX.Element {
   }, [backupActive]);
   const athletes = useStore((s) => s.athletes);
   const activeAthleteId = useStore((s) => s.activeAthleteId);
+  const athleteContextRevision = useStore((s) => s.athleteContextRevision) ?? 0;
   const activeAthleteName = coachModeAthleteName(athletes, activeAthleteId);
   const switchAthlete = useStore((s) => s.switchAthlete);
   // #224: a one-rep max typed with the keyboard still open is saved for the
@@ -376,7 +377,7 @@ export default function ProfileScreen(): React.JSX.Element {
     | null
   >(null);
   const [historyCloseBlockedNotice, setHistoryCloseBlockedNotice] = useState(false);
-  const bandDraftsRef = useRef<Map<number, string>>(new Map());
+  const bandDraftsRef = useRef<Map<number, { generation: string; label: string }>>(new Map());
   const hasUnsavedTrainingDraft = focusGoalsDirty || sportDirty || warmupDirty;
   useEffect(() => {
     if (!hasUnsavedTrainingDraft) setPendingTrainingLeave(null);
@@ -467,6 +468,10 @@ export default function ProfileScreen(): React.JSX.Element {
   );
   const activeSlotId = profileSlots.find((p) => p.isActive)?.slotId ?? null;
   const objectiveScope = `${activeAthleteId ?? ''}|${activeSlotId ?? ''}`;
+  const bandGeneration = `${objectiveScope}|${athleteContextRevision}`;
+  useEffect(() => {
+    bandDraftsRef.current.clear();
+  }, [databaseReady, bandGeneration]);
   const pendingObjective = pendingObjectiveChoice !== null && pendingObjectiveChoice.scope === objectiveScope
     ? pendingObjectiveChoice.objective
     : null;
@@ -529,14 +534,15 @@ export default function ProfileScreen(): React.JSX.Element {
 
   const commitPendingBandDrafts = useCallback(() => {
     if (!databaseReady) return;
-    bandDraftsRef.current.forEach((draftLabel, level) => {
+    bandDraftsRef.current.forEach((draft, level) => {
+      if (draft.generation !== bandGeneration) return;
       const current = bandLadder.find((b) => b.level === level);
-      if (current !== undefined && draftLabel !== current.label) {
-        saveBandLevel(level, draftLabel);
+      if (current !== undefined && draft.label !== current.label) {
+        saveBandLevel(level, draft.label);
       }
     });
     bandDraftsRef.current.clear();
-  }, [databaseReady, bandLadder, saveBandLevel]);
+  }, [databaseReady, bandGeneration, bandLadder, saveBandLevel]);
 
   const flushCommittedInputs = useCallback(() => {
     oneRmCommits.current.forEach((commit) => commit());
@@ -1095,9 +1101,10 @@ export default function ProfileScreen(): React.JSX.Element {
             <View key={band.level} style={styles.bandRow}>
               <Text style={styles.bandLevel}>LEVEL {band.level}</Text>
               <TextInput
+                key={`${bandGeneration}-${band.level}`}
                 disableFullscreenUI
                 defaultValue={band.label}
-                onChangeText={(text) => { bandDraftsRef.current.set(band.level, text); }}
+                onChangeText={(text) => { bandDraftsRef.current.set(band.level, { generation: bandGeneration, label: text }); }}
                 onEndEditing={(event) => {
                   bandDraftsRef.current.delete(band.level);
                   saveBandLevel(band.level, event.nativeEvent.text);

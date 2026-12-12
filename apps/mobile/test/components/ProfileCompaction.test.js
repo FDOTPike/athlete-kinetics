@@ -532,4 +532,24 @@ describe('Track 3: Profile compaction, energy-focus removal, and disclosure unmo
     expect(screen.getByText('Example — knee: old MCL strain 2024. Saved as you type.')).toBeOnTheScreen();
     expect(screen.getByText('Example — ankle: limited dorsiflexion. Saved as you type.')).toBeOnTheScreen();
   });
+
+  test('Same-athlete database restore invalidates buffered band-label drafts instead of overwriting restored rows', () => {
+    const view = render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
+    fireEvent.changeText(screen.getByLabelText('Band level 1 label'), 'Pre-restore draft');
+
+    // Simulate backup restore closing the database and reopening with the same athlete/slot IDs.
+    mockState = makeBaseState({ status: 'booting', bandLadder: [] });
+    view.rerender(<ProfileScreen />);
+    mockState = makeBaseState({
+      status: 'ready',
+      athleteContextRevision: 2,
+      bandLadder: [{ level: 1, label: 'Restored band' }],
+    });
+    view.rerender(<ProfileScreen />);
+
+    // Closing Training must NOT flush the stale pre-restore draft over the restored row.
+    fireEvent.press(screen.getByLabelText('Training'));
+    expect(mockState.saveBandLevel).not.toHaveBeenCalled();
+  });
 });
