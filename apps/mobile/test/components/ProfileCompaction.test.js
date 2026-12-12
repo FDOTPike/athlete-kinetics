@@ -501,4 +501,35 @@ describe('Track 3: Profile compaction, energy-focus removal, and disclosure unmo
     expect(flat.borderTopWidth).toBeUndefined();
     expect(flat.marginTop).toBeUndefined();
   });
+
+  test('WarmupPresetsPanel: selecting a pending Library movement marks Training dirty even when dose fields match baseline', () => {
+    render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Training'));
+    fireEvent.press(screen.getByTestId('warmup-presets-panel').findByProps({ accessibilityRole: 'button' }));
+    fireEvent.press(screen.getByTestId('warmup-preset-new'));
+    fireEvent.press(screen.getByTestId('warmup-tab-library'));
+    fireEvent.press(screen.getByTestId('warmup-source-movement-1'));
+    // Match the initial raise.easy_movement baseline dose (1 set, time, 240s, perSide=false)
+    // so only the selected source/movement differs from baseline.
+    fireEvent.press(screen.getByTestId('warmup-dose-seconds'));
+    const incAmount = within(screen.getByTestId('warmup-item-amount')).getByLabelText(/^Increase /);
+    for (let i = 0; i < 22; i += 1) {
+      fireEvent.press(incAmount);
+    }
+    expect(within(screen.getByTestId('warmup-item-amount')).getByText('240')).toBeOnTheScreen();
+
+    fireEvent.press(screen.getByLabelText('Training'));
+    expect(screen.getByTestId('profile-training-discard-prompt')).toBeOnTheScreen();
+  });
+
+  test('History and data multiline notes inputs rely on accessible hint text without redundant placeholder subviews', () => {
+    render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('History and data'));
+    const injuries = screen.getByLabelText('Historical injuries, one per line');
+    const mobility = screen.getByLabelText('Mobility limitations, one per line');
+    expect(injuries.props.placeholder).toBeUndefined();
+    expect(mobility.props.placeholder).toBeUndefined();
+    expect(screen.getByText('Example — knee: old MCL strain 2024. Saved as you type.')).toBeOnTheScreen();
+    expect(screen.getByText('Example — ankle: limited dorsiflexion. Saved as you type.')).toBeOnTheScreen();
+  });
 });

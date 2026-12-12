@@ -739,6 +739,7 @@ final class AthleteKineticsUITests: XCTestCase {
       issues += audit(screen)
     }
     openHistoryAndDataSection()
+    reveal(element("Backup password, at least 12 characters"), "Backup password")
     issues += audit("Profile, History and data")
     let openGlossary = element("Open terminology glossary")
     reveal(openGlossary, "Open terminology glossary")

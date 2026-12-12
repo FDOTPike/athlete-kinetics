@@ -1246,8 +1246,6 @@ export default function ProfileScreen(): React.JSX.Element {
               setInjuryText(t);
               saveProfile({ injury_flags: parseNotes(t) });
             }}
-            placeholder="knee: old MCL strain 2024"
-            placeholderTextColor={theme.color.textLow}
             multiline
             accessibilityLabel="Historical injuries, one per line"
           />
@@ -1265,8 +1263,6 @@ export default function ProfileScreen(): React.JSX.Element {
               setMobilityText(t);
               saveProfile({ mobility_limits: parseNotes(t) });
             }}
-            placeholder="ankle: limited dorsiflexion"
-            placeholderTextColor={theme.color.textLow}
             multiline
             accessibilityLabel="Mobility limitations, one per line"
           />
