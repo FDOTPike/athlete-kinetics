@@ -622,7 +622,17 @@ describe('Track 3: Profile compaction, energy-focus removal, and disclosure unmo
     mockBackupState = makeBackupState({ status: 'working', restoreRevision: 0 });
     view.rerender(<ProfileScreen />);
 
-    // Original database reopens without replacement.
+    // Simulate intermediate rehydration commit where boot() publishes status: 'ready'
+    // before refreshProfileSlots() repopulates profileSlots (useStore.ts:4518 vs 4541).
+    mockState = makeBaseState({
+      status: 'ready',
+      profileSlots: [],
+      athleteContextRevision: 2,
+    });
+    mockBackupState = makeBackupState({ status: 'idle', restoreRevision: 0 });
+    view.rerender(<ProfileScreen />);
+
+    // Original database finishes refreshProfileSlots() without replacement.
     mockState = makeBaseState({
       status: 'ready',
       athleteContextRevision: 2,

@@ -470,9 +470,9 @@ export default function ProfileScreen(): React.JSX.Element {
   const activeSlotId = profileSlots.find((p) => p.isActive)?.slotId ?? null;
   const [settledSlotId, setSettledSlotId] = useState<number | null>(activeSlotId);
   useEffect(() => {
-    if (databaseReady) setSettledSlotId(activeSlotId);
+    if (databaseReady && activeSlotId !== null) setSettledSlotId(activeSlotId);
   }, [databaseReady, activeSlotId]);
-  const effectiveSlotId = databaseReady ? activeSlotId : settledSlotId;
+  const effectiveSlotId = databaseReady && activeSlotId !== null ? activeSlotId : settledSlotId;
   const objectiveScope = `${activeAthleteId ?? ''}|${activeSlotId ?? ''}`;
   const bandGeneration = `${objectiveScope}|${athleteContextRevision}`;
   const editorGeneration = `${activeAthleteId ?? ''}|${effectiveSlotId ?? ''}|${restoreRevision}`;
@@ -502,22 +502,22 @@ export default function ProfileScreen(): React.JSX.Element {
     bandDraftsRef.current.clear();
   }, []);
   const prevAthleteIdRef = useRef(activeAthleteId);
-  const prevReadyScopeRef = useRef<string | null>(databaseReady ? objectiveScope : null);
+  const prevReadyScopeRef = useRef<string | null>(databaseReady && activeSlotId !== null ? objectiveScope : null);
   useEffect(() => {
     setPendingObjectiveChoice(null);
     if (prevAthleteIdRef.current !== activeAthleteId) {
       prevAthleteIdRef.current = activeAthleteId;
-      prevReadyScopeRef.current = databaseReady ? objectiveScope : null;
+      prevReadyScopeRef.current = databaseReady && activeSlotId !== null ? objectiveScope : null;
       resetDisclosureState();
       return;
     }
-    if (!databaseReady) return;
+    if (!databaseReady || activeSlotId === null) return;
     const prev = prevReadyScopeRef.current;
     prevReadyScopeRef.current = objectiveScope;
     if (prev !== null && prev !== objectiveScope) {
       resetDisclosureState();
     }
-  }, [activeAthleteId, databaseReady, objectiveScope, resetDisclosureState]);
+  }, [activeAthleteId, activeSlotId, databaseReady, objectiveScope, resetDisclosureState]);
 
   const commitBodyweight = useCallback(() => {
     // A focused input can still end editing after the database closed.
