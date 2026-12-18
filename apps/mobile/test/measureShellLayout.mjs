@@ -13,8 +13,11 @@ const pascal = (value) => value.replace(/(^|-)([a-z])/g, (_, prefix, letter) => 
 
 // Project the shell's host styles into layout nodes. Bounds come from Yoga's
 // layout pass across the header, flex body and tab bar.
-function build({ style = {}, children }) {
+function build({ style = {}, textSize, children }) {
   const node = Yoga.Node.create();
+  // Jest has no font engine. Supply a single-line size from the Android
+  // fixture and let Yoga constrain it within the actual host hierarchy.
+  if (textSize) node.setMeasureFunc(() => textSize);
   for (const key of lengths) {
     if (style[key] != null) node['set' + pascal(key)](style[key]);
   }
@@ -35,10 +38,19 @@ function build({ style = {}, children }) {
 }
 
 const bounds = {};
-function readBounds({ testID, children }, node, parentTop = 0) {
+function readBounds({ testID, children }, node, parentTop = 0, parentLeft = 0) {
   const top = parentTop + node.getComputedTop();
-  if (testID) bounds[testID] = { top, height: node.getComputedHeight() };
-  children.forEach((child, index) => readBounds(child, node.getChild(index), top));
+  const left = parentLeft + node.getComputedLeft();
+  if (testID) {
+    const width = node.getComputedWidth();
+    const inset = edge => node.getComputedPadding(edge) + node.getComputedBorder(edge);
+    bounds[testID] = {
+      top, left, height: node.getComputedHeight(), width,
+      contentLeft: left + inset(Edge.Left),
+      contentWidth: width - inset(Edge.Left) - inset(Edge.Right),
+    };
+  }
+  children.forEach((child, index) => readBounds(child, node.getChild(index), top, left));
 }
 
 const tree = build(root);

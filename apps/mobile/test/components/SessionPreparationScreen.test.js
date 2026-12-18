@@ -116,6 +116,8 @@ test('working through preparation and finishing hands over to the first working 
   startFromScreen();
   press('preparation-begin');
   expect(state().preparation.status).toBe('in_progress');
+  expect(screen.getByText('Prepare for this session')).toBeTruthy();
+  expect(screen.queryByText('Before your first set')).toBeNull();
   const itemCount = state().preparation.items.length;
   for (let index = 0; index < itemCount; index += 1) press(`preparation-item-${index}-done`);
   expect(state().preparation.items.every((item) => item.status === 'done')).toBe(true);
