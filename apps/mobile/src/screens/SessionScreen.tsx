@@ -267,6 +267,13 @@ const targetFor = (slot: PlanSlot): SlotTarget => {
 
 const targetText = (slot: PlanSlot): string => {
   const target = targetFor(slot);
+  if (target.kind === 'reps' && slot.backOff && slot.backOff.sets > 0) {
+    const backOffSets = Math.min(slot.backOff.sets, slot.plannedSets - 1);
+    const extra = slot.plannedSets - 1 - backOffSets;
+    if (backOffSets > 0) {
+      return `1×${target.reps} + ${backOffSets}×${slot.backOff.reps}${extra > 0 ? ` + ${extra}×${target.reps}` : ''}`;
+    }
+  }
   return target.kind === 'time' ? `${slot.plannedSets} × ${secondsText(target.seconds)}` : `${slot.plannedSets} × ${target.reps}`;
 };
 
@@ -276,8 +283,7 @@ const targetText = (slot: PlanSlot): string => {
  *  half-point target falls between two answers and is shown as a range.
  *  Timed work asks for RPE directly and keeps the RPE target only. Display
  *  only: the target itself is unchanged. */
-const targetEffortText = (slot: PlanSlot): string => {
-  const rpe = slot.targetRpe;
+const targetEffortText = (slot: PlanSlot, rpe = slot.targetRpe): string => {
   if (rpe === null || !Number.isFinite(rpe)) return '';
   if (targetFor(slot).kind === 'time') return ` · RPE ${rpe.toFixed(1)}`;
   const left = 10 - rpe;
@@ -877,6 +883,14 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     && latestSlotSet.load_kg >= 0
     ? latestSlotSet.load_kg
     : null;
+  // Only the first back-off is scaled. Later sets carry the athlete's
+  // actual last load for this slot, including corrections and explicit zero.
+  // A general movement advisory can refer to a different session or dose.
+  const reducedLoad = inBackOffPhase && currentLogged === 1 && firstSlotSet !== null
+    && Number.isFinite(firstSlotSet.load_kg) && firstSlotSet.load_kg > 0
+    ? computeBackOffLoadKg(firstSlotSet.load_kg, currentSlot.backOff!.loadMultiplier)
+    : null;
+  const backOffLoad = inBackOffPhase ? reducedLoad ?? previousSlotLoadKg : null;
   // Android walk (#232): a movement whose only implement is a band (Band Row,
   // Band Pull-Apart) has no kilograms to enter. The set records reps, effort
   // and, when bands are named, the band; its load is 0. Movements that take
@@ -884,6 +898,10 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
   const bandOnly = currentMovement?.supportedPrefixes?.length === 1 && primaryImplement === 'Banded';
   const loadEvidence = bandOnly
     ? (bandLadder.length > 0 ? BAND_ONLY_CHOOSE_TEXT : BAND_ONLY_NO_LADDER_TEXT)
+    : backOffLoad !== null
+      ? reducedLoad !== null
+        ? `Coach suggests ${formatLoadKg(backOffLoad)} kg from this session — your entry stands.`
+        : `Last logged ${formatLoadKg(backOffLoad)} kg${bodyweightMode ? ' added load' : ''}`
     : loadSelection === null ? ''
     : loadCopyFor(
         loadSelection,
@@ -941,6 +959,32 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     }
   }, [activeSetKey]);
 
+  const seedLoadDraft = (carriedLoad: number | null): number | null => {
+    if (currentSlot === null) return null;
+    const seed = state.resolveSlotLoad({
+      movementId: currentSlot.movementId,
+      bodyweightMode,
+      targetReps: activeTargetReps,
+      targetRpe: activeTargetRpe,
+      overrideLoadKg: currentSlot.overrideLoadKg,
+      sessionPlanSlotId: currentSlot.sessionPlanSlotId,
+    });
+    const initial = backOffLoad ?? carriedLoad ?? seed.initialLoadKg;
+    const backOffAdvice = seed.source === 'manual' ? reducedLoad : null;
+    // Record the displayed precision. A carried actual has no advisory.
+    loadShownRef.current = {
+      slotId: currentSlot.sessionPlanSlotId,
+      logged: currentLogged,
+      seed: {
+        source: seed.source,
+        shownLoadKg: initial === null ? null : Number(formatLoadKg(initial)),
+        advisoryKg: backOffLoad === null ? seed.advisoryKg : backOffAdvice,
+        advisoryKind: backOffLoad === null ? seed.advisoryKind : backOffAdvice === null ? null : 'history',
+      },
+    };
+    return initial;
+  };
+
   useEffect(() => {
     if (currentSlot === null || target === null) return;
     setDetailsOpen(false); setSafetyOpen(false); setNiggleRegion(null); setNiggleSeverity(null); setNiggleSavedNotice(false); setBandLevel(null);
@@ -951,32 +995,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     // resolver's output is intentionally NOT a dependency: rerenders,
     // preference hydration, and evidence refreshes must never overwrite a
     // draft the athlete has already entered.
-    const seed = state.resolveSlotLoad({
-      movementId: currentSlot.movementId,
-      bodyweightMode,
-      targetReps: activeTargetReps,
-      targetRpe: activeTargetRpe,
-      overrideLoadKg: currentSlot.overrideLoadKg,
-      sessionPlanSlotId: currentSlot.sessionPlanSlotId,
-    });
-    const backOffInitial = inBackOffPhase && currentLogged === 1
-      && firstSlotSet !== null && Number.isFinite(firstSlotSet.load_kg) && firstSlotSet.load_kg > 0
-      ? computeBackOffLoadKg(firstSlotSet.load_kg, currentSlot.backOff!.loadMultiplier)
-      : null;
-    const initial = backOffInitial ?? (previousSlotLoadKg ?? seed.initialLoadKg);
-    // The record holds the number the field showed (one decimal, two for a
-    // quarter kilogram), not the
-    // resolver's unrounded value; null stays null (a blank field).
-    loadShownRef.current = {
-      slotId: currentSlot.sessionPlanSlotId,
-      logged: currentLogged,
-      seed: {
-        source: seed.source,
-        shownLoadKg: initial === null ? null : Number(formatLoadKg(initial)),
-        advisoryKg: seed.advisoryKg,
-        advisoryKind: seed.advisoryKind,
-      },
-    };
+    const initial = seedLoadDraft(previousSlotLoadKg);
     pruneLoadDrafts(state.activeAthleteId, session?.sessionId, session?.startedAtMs, currentSlot.sessionPlanSlotId, currentLogged);
     const draft = unloggedLoadDrafts.get(loadDraftKey(state.activeAthleteId, session?.sessionId, session?.startedAtMs, currentSlot.sessionPlanSlotId, currentLogged, currentMovement?.movement_id));
     setLoadText(draft ?? (initial === null ? '' : formatLoadKg(initial)));
@@ -1014,29 +1033,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     if (currentSlot === null || target === null || bandOnly) return;
     const typed = unloggedLoadDrafts.get(loadDraftKey(state.activeAthleteId, session?.sessionId, session?.startedAtMs, currentSlot.sessionPlanSlotId, currentLogged, currentMovement?.movement_id));
     if (typed !== undefined) return;
-    const seed = state.resolveSlotLoad({
-      movementId: currentSlot.movementId,
-      bodyweightMode,
-      targetReps: activeTargetReps,
-      targetRpe: activeTargetRpe,
-      overrideLoadKg: currentSlot.overrideLoadKg,
-      sessionPlanSlotId: currentSlot.sessionPlanSlotId,
-    });
-    const backOffInitial = inBackOffPhase && currentLogged === 1
-      && firstSlotSet !== null && Number.isFinite(firstSlotSet.load_kg) && firstSlotSet.load_kg > 0
-      ? computeBackOffLoadKg(firstSlotSet.load_kg, currentSlot.backOff!.loadMultiplier)
-      : null;
-    const initial = backOffInitial ?? seed.initialLoadKg;
-    loadShownRef.current = {
-      slotId: currentSlot.sessionPlanSlotId,
-      logged: currentLogged,
-      seed: {
-        source: seed.source,
-        shownLoadKg: initial === null ? null : Number(formatLoadKg(initial)),
-        advisoryKg: seed.advisoryKg,
-        advisoryKind: seed.advisoryKind,
-      },
-    };
+    const initial = seedLoadDraft(null);
     setLoadText(initial === null ? '' : formatLoadKg(initial));
     setLoadInvalid(false);
   }, [correctableSet?.set_id, correctableSet?.load_kg]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2048,10 +2045,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                         <Text style={styles.currentLabel}>CURRENT · SET {Math.min(slot.plannedSets, currentLogged + 1)} OF {slot.plannedSets}</Text>
                         <Text style={styles.movementName}>{movement?.name ?? 'Movement'}</Text>
                         <Text style={styles.targetLine} testID="session-target-line">
-                          Target {targetText(slot)}{targetEffortText(slot)}
-                          {slot.backOff !== undefined && slot.backOff.sets > 0
-                            ? ` + ${slot.backOff.sets}×${slot.backOff.reps} (-${Math.round((1 - slot.backOff.loadMultiplier) * 100)}% @ RPE ${slot.backOff.targetRpe.toFixed(1)})`
-                            : ''}
+                          Target {targetText(slot)}{targetEffortText(slot, inBackOffPhase ? activeTargetRpe : slot.targetRpe)}
                         </Text>
                         {/* #182: no "pick a weight" on a slot a report holds back. */}
                         {!heldByReport(slot.sessionPlanSlotId) && (
@@ -2104,6 +2098,26 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                           {!bandOnly && !heldByReport(slot.sessionPlanSlotId) && (
                           <View style={styles.loadField}>
                             <Text style={styles.loadFieldLabel} testID="session-load-label">{loadLabel.toUpperCase()}</Text>
+                            <TextInput
+                              disableFullscreenUI
+                              testID="session-load-input"
+                              style={styles.loadInput}
+                              value={loadText}
+                              onChangeText={(t) => {
+                                editLoadText(t);
+                                const parsed = parseLoadDraft(t);
+                                setLoadInvalid(t.trim() !== '' && (parsed === null || !isOnLoadGrid(parsed)));
+                              }}
+                              keyboardType="numeric"
+                              placeholder="—"
+                              placeholderTextColor={theme.color.textLow}
+                              maxLength={6}
+                              accessibilityLabel={
+                                loadSelection === null
+                                  ? `${loadLabel} entry`
+                                  : `${bodyweightMode ? 'Added load in kilograms, zero means bodyweight only' : dumbbellMode ? 'Load in kilograms per dumbbell' : 'Load in kilograms'}. ${loadEvidence}`
+                              }
+                            />
                             <View style={styles.loadFieldRow}>
                               <Pressable
                                 testID="session-load-decrease"
@@ -2125,26 +2139,6 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                               >
                                 <Text style={styles.loadAdjustText}>−</Text>
                               </Pressable>
-                              <TextInput
-                                disableFullscreenUI
-                                testID="session-load-input"
-                                style={styles.loadInput}
-                                value={loadText}
-                                onChangeText={(t) => {
-                                  editLoadText(t);
-                                  const parsed = parseLoadDraft(t);
-                                  setLoadInvalid(t.trim() !== '' && (parsed === null || !isOnLoadGrid(parsed)));
-                                }}
-                                keyboardType="numeric"
-                                placeholder="—"
-                                placeholderTextColor={theme.color.textLow}
-                                maxLength={6}
-                                accessibilityLabel={
-                                  loadSelection === null
-                                    ? `${loadLabel} entry`
-                                    : `${bodyweightMode ? 'Added load in kilograms, zero means bodyweight only' : dumbbellMode ? 'Load in kilograms per dumbbell' : 'Load in kilograms'}. ${loadEvidence}`
-                                }
-                              />
                               <Pressable
                                 testID="session-load-increase"
                                 onPress={() => {
@@ -2947,13 +2941,13 @@ const styles = StyleSheet.create({
   },
   loadFieldRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    width: '100%',
+    justifyContent: 'center',
+    gap: theme.space[2],
+    marginTop: theme.space[2],
   },
   loadAdjust: {
-    // 88pt hit zone, matching the Stepper primitive's ± pads
     width: 88,
-    height: 88,
+    minHeight: theme.touch.min,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
@@ -2976,7 +2970,7 @@ const styles = StyleSheet.create({
     fontWeight: '300',
   },
   loadInput: {
-    flex: 1,
+    width: '100%',
     minWidth: 56,
     textAlign: 'center',
     ...theme.font.title,
@@ -2988,7 +2982,6 @@ const styles = StyleSheet.create({
     borderColor: theme.color.line,
     borderRadius: theme.radius.control,
     minHeight: theme.touch.min,
-    marginHorizontal: theme.space[2],
   },
   rpeConfirmation: {
     alignItems: 'center',

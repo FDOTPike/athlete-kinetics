@@ -30,6 +30,7 @@ jest.mock('@ak/inference', () => {
       return next === undefined ? null : { slot: next, setIndex: 1 };
     }),
     targetLoadKg: actual.targetLoadKg,
+    computeBackOffLoadKg: actual.computeBackOffLoadKg,
     resolveLoadSelection: actual.resolveLoadSelection,
     isDifficultyAllowed: actualTierPolicy.isDifficultyAllowed,
     // W5 effort cues: the screen imports them through the alias; the REAL
@@ -214,11 +215,13 @@ test('keeps all current-set values visible in a phone-width vertical stack', () 
   // and the whole composition fits the phone-width stack.
   expect(screen.getByTestId('session-load-label').props.children).toBe('ADDED KG (0 = BODYWEIGHT)');
   const inputStyle = StyleSheet.flatten(screen.getByTestId('session-load-input').props.style);
+  expect(inputStyle.width).toBe('100%');
   const decStyle = StyleSheet.flatten(screen.getByLabelText('Decrease load by 2.5 kilograms').props.style);
   const incStyle = StyleSheet.flatten(screen.getByLabelText('Increase load by 2.5 kilograms').props.style);
   expect(decStyle).toMatchObject({ width: 88, flexShrink: 0 });
   expect(incStyle).toMatchObject({ width: 88, flexShrink: 0 });
   expect(decStyle.width + inputStyle.minWidth + incStyle.width).toBeLessThanOrEqual(usablePhoneWidth);
+  expect(screen.getByTestId('session-load-input').parent).not.toBe(screen.getByTestId('session-load-increase').parent);
 });
 test('bodyweight load is added weight and never a normal 1RM suggestion', () => {
   mockState = state({ oneRepMaxes: { 1: 100 } });
@@ -470,6 +473,81 @@ test('athlete-entered load survives a rerender and refreshed history evidence', 
 // --- 071: the seed of the load draft reaches logSet, exactly ------------------
 const seedOfFirstLog = () => mockState.logSet.mock.calls[0][9];
 const barbell = () => [movement(1, 'First movement', { supportedPrefixes: ['Barbell'] }), movement(2, 'Later movement')];
+
+describe('back-off set presentation', () => {
+  const prepare = (loads, preference = 'manual') => {
+    mockState = state({
+      movements: barbell(),
+      profile: { training_age: 'advanced', equipment_inventory: [], session_duration_cap_min: 75 },
+      loadPreference: preference,
+      sessionPlan: [slot(1, 1, 8, {
+        targetRpe: 7,
+        backOff: { sets: 2, reps: 5, targetRpe: 6.5, loadMultiplier: 0.925 },
+      }), slot(2, 2, 8)],
+      runner: runner({ slotSetCounts: [loads.length, 0], setIndex: loads.length + 1 }),
+    });
+    mockState.session.sets = loads.map((kg, i) => ({
+      set_id: i + 1, set_index: i + 1, session_plan_slot_id: 1, movement_id: 1,
+      load_kg: kg, reps: i === 0 ? 8 : 5, rpe: 7,
+    }));
+    return render(<SessionScreen />);
+  };
+
+  test('the top set is counted once and a manual first exposure stays blank', () => {
+    prepare([]);
+    expect(screen.getByTestId('session-target-line')).toHaveTextContent('Target 1×8 + 2×5 · about 3 reps left (RPE 7.0)');
+    expect(screen.getByTestId('session-load-input').props.value).toBe('');
+  });
+
+  test.each(['manual', 'auto'])('%s shows the reduced load, active effort and true logged value', (preference) => {
+    prepare([100], preference);
+    const input = screen.getByTestId('session-load-input');
+    expect(input.props.value).toBe('92.5');
+    expect(input.props.accessibilityLabel).toContain('92.5 kg from this session');
+    expect(screen.getByTestId('session-load-source-line')).toHaveTextContent('Coach suggests 92.5 kg from this session — your entry stands.');
+    expect(screen.getByTestId('session-target-line')).toHaveTextContent('Target 1×8 + 2×5 · about 3–4 reps left (RPE 6.5)');
+    expect(screen.getByLabelText('Actual reps 5')).toBeOnTheScreen();
+    fireEvent.press(screen.getByLabelText('Log set 2 for First movement'));
+    expect(mockState.logSet.mock.calls[0].slice(0, 3)).toEqual([1, 5, 92.5]);
+    expect(seedOfFirstLog().shownLoadKg).toBe(92.5);
+    expect(seedOfFirstLog().advisoryKg).toBe(preference === 'manual' ? 92.5 : null);
+  });
+
+  test('resuming the next back-off uses this slot, not an eased advisory from another session', () => {
+    const view = prepare([100, 92.5]);
+    mockState.resolveSlotLoad = () => ({ source: 'manual', initialLoadKg: 92.5, advisoryKg: 82.5, advisoryKind: 'history' });
+    mockState.slotLoadCopyFacts = () => ({ advisoryFromThisSession: false, unadjustedHistoryKg: 92.5 });
+    view.unmount();
+    render(<SessionScreen />);
+    const input = screen.getByTestId('session-load-input');
+    expect(input.props.value).toBe('92.5');
+    expect(input.props.accessibilityLabel).toContain('Last logged 92.5 kg');
+    fireEvent.changeText(input, '90.25');
+    fireEvent.press(screen.getByLabelText('Log set 3 for First movement'));
+    expect(mockState.logSet.mock.calls[0][2]).toBe(90.25);
+    expect(seedOfFirstLog()).toEqual({ source: 'manual', shownLoadKg: 92.5, advisoryKg: null, advisoryKind: null });
+  });
+
+  test('correcting the top set updates the suggestion without replacing an explicit draft', () => {
+    const view = prepare([100]);
+    fireEvent.changeText(screen.getByTestId('session-load-input'), '87.75');
+    mockState.session.sets[0].load_kg = 120;
+    view.rerender(<SessionScreen />);
+    expect(screen.getByTestId('session-load-input').props.value).toBe('87.75');
+    expect(screen.getByTestId('session-load-source-line')).toHaveTextContent('Coach suggests 110.0 kg from this session — your entry stands.');
+  });
+
+  test('an extended slot returns to the original reps and effort after its prescribed back-offs', () => {
+    const view = prepare([100, 92.5]);
+    mockState.sessionPlan[0].plannedSets = 4;
+    mockState.runner.slots[0].sets = 4;
+    mockState.runner.slotSetCounts[0] = 3;
+    mockState.runner.setIndex = 4;
+    view.rerender(<SessionScreen />);
+    expect(screen.getByTestId('session-target-line')).toHaveTextContent('Target 1×8 + 2×5 + 1×8 · about 3 reps left (RPE 7.0)');
+    expect(screen.getByLabelText('Actual reps 8')).toBeOnTheScreen();
+  });
+});
 
 test('071 history seed: the prefilled load and its source are passed with the set, whatever load is then logged', () => {
   mockState = state({
