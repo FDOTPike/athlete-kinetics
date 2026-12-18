@@ -153,18 +153,26 @@ console.log('\n[2] Negative invariants & poisoning falsifiers');
     wrongPathRes.errors[0] ?? 'accepted wrong path',
   );
 
-  // WO04-SOL-01b: substituting ProfileScreen visible text (518) with accessibilityLabel line (512) fails closed via prevAnchor
+  // WO04-SOL-01b: substituting ProfileScreen visible text with its accessibilityLabel line fails closed via prevAnchor
+  const healthProfileCitation = citationAt('docs/release/beta/HEALTH_APPS_DECLARATION.md', 2);
+  const profileSourceLines = readRepoFile(healthProfileCitation.target).split(/\r?\n/);
+  const profileA11yLine = profileSourceLines.findIndex(
+    (line) => line.includes('accessibilityLabel=') && line.includes(healthProfileCitation.spec.startAnchor),
+  ) + 1;
+  if (profileA11yLine <= 0 || profileA11yLine === healthProfileCitation.start) {
+    throw new Error(`Expected distinct ProfileScreen accessibilityLabel line for WO04-SOL-01b, got ${profileA11yLine}`);
+  }
   const wrongDuplicateLineRes = verifyBetaFilingCitations({
     repoRoot,
     readFile: (rel) => {
-      const real = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+      const real = readRepoFile(rel);
       return rel === 'docs/release/beta/HEALTH_APPS_DECLARATION.md'
-        ? real.replace('ProfileScreen.tsx:518', 'ProfileScreen.tsx:512')
+        ? real.replace(`ProfileScreen.tsx:${healthProfileCitation.start}`, `ProfileScreen.tsx:${profileA11yLine}`)
         : real;
     },
   });
   check(
-    'WO04-SOL-01b: substituting ProfileScreen visible notice (518) with accessibilityLabel line (512) fails closed via prevAnchor',
+    `WO04-SOL-01b: substituting ProfileScreen visible notice (${healthProfileCitation.start}) with accessibilityLabel line (${profileA11yLine}) fails closed via prevAnchor`,
     !wrongDuplicateLineRes.ok && wrongDuplicateLineRes.errors.some((e) => e.includes('disambiguating context')),
     wrongDuplicateLineRes.errors[0] ?? 'accepted duplicate substring on wrong line',
   );

@@ -32,7 +32,7 @@ import { useStore, type BlockSessionSummary, type RecentSessionOutcome } from '.
 import { athleteDataBootAllowed } from '../state/dataMaintenanceLock';
 import { theme } from '../theme/theme';
 import { formatAthleteDate } from '../state/athleteDate';
-import { CompactDescription, ListRow } from '../components/ui';
+import { CompactDescription, Disclosure, ListRow } from '../components/ui';
 import { measuredDayDetail } from './measuredDayDetail';
 import { buildSessionSummary, markPerDumbbell, sessionFocusName } from '../state/sessionSummary';
 
@@ -391,6 +391,68 @@ export default function ProgressScreen(): React.JSX.Element {
     }
   }
 
+  const visibleOutcomes = recentOutcomes === null ? [] : recentOutcomes.slice(0, 5);
+  const earlierOutcomes = recentOutcomes === null ? [] : recentOutcomes.slice(5);
+  const renderOutcomeRow = (row: RecentSessionOutcome, i: number): React.JSX.Element => {
+    const label = OUTCOME_LABELS[row.outcomeKind] ?? 'Outcome unavailable';
+    const when = `${formatFinalizedDate(row.finalizedAtMs)}${formatFinalizedTime(row.finalizedAtMs)}`;
+    const detail = `${sessionDescriptor(row)} · ${when}`;
+    const open = openSessionId === row.sessionId;
+    return (
+      <View key={`${row.sessionId}-${row.finalizedAtMs}-${i}`}>
+        <ListRow
+          label={label}
+          detail={detail}
+          testID={`progress-session-${row.sessionId}`}
+          accessibilityLabel={`${label}, ${detail}. ${open ? 'Hide' : 'Show'} what was logged.`}
+          onPress={() => setOpenSessionId(open ? null : row.sessionId)}
+        />
+        {open && <PastSessionSummary sessionId={row.sessionId} load={loadSessionSummaryFacts} />}
+      </View>
+    );
+  };
+  const renderFocusBlock = (): React.JSX.Element => (
+    <View style={styles.section} testID="progress-focus-section">
+      <Text style={styles.sectionTitle}>TRAINING FOCUS</Text>
+      <Text style={styles.caption} testID="progress-focus-summary">
+        {focus === null ? 'Not answered yet. Balanced whole body is used until you choose.' : describeFocus(focus)}
+      </Text>
+      {weeklyTotalsAvailable && focusMuscles.map((muscle) => {
+        const counts = weeklyMuscleCounts.get(muscle) ?? { plannedSets: 0, completedSets: 0 };
+        return (
+          <Text key={muscle} style={styles.caption} testID={`progress-focus-muscle-${muscle}`}>
+            {`${MUSCLE_GROUP_INFO[muscle].label} · ${counts.completedSets} of ${counts.plannedSets} planned sets completed this week`}
+          </Text>
+        );
+      })}
+    </View>
+  );
+  const renderGoalsBlock = (): React.JSX.Element => (
+    <View style={styles.section} testID="progress-goals-section">
+      <Text style={styles.sectionTitle}>GOALS</Text>
+      {goals.length === 0 ? (
+        <Text style={styles.caption} testID="progress-goals-none">
+          No goals set. That is fine — you can train with the focus alone.
+        </Text>
+      ) : (
+        goals.map((stored) => {
+          const progress = goalProgress(stored.goal, stored.observations);
+          const deadline = stored.goal.requestedDeadline === null ? 'no deadline' : `by ${stored.goal.requestedDeadline}`;
+          const detail = `Target ${stored.goal.targetValue} ${stored.goal.unit}, ${deadline}${stored.status === 'active' ? '' : ` · ${stored.status}`} · ${progress.summary}`;
+          return (
+            <ListRow
+              key={stored.goalId}
+              label={stored.goal.specificOutcome}
+              detail={detail}
+              testID={`progress-goal-${stored.goalId}`}
+            />
+          );
+        })
+      )}
+    </View>
+  );
+  const measuredRows = recentMeasures.slice(0, 14);
+
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} testID="progress-screen">
       <CompactDescription label="Progress" heading={<Text style={styles.heading}>PROGRESS</Text>}>
@@ -399,44 +461,6 @@ export default function ProgressScreen(): React.JSX.Element {
         </Text>
       </CompactDescription>
 
-      <View style={styles.section} testID="progress-focus-section">
-        <Text style={styles.sectionTitle}>TRAINING FOCUS</Text>
-        <Text style={styles.caption} testID="progress-focus-summary">
-          {focus === null ? 'Not answered yet. Balanced whole body is used until you choose.' : describeFocus(focus)}
-        </Text>
-        {weeklyTotalsAvailable && focusMuscles.map((muscle) => {
-          const counts = weeklyMuscleCounts.get(muscle) ?? { plannedSets: 0, completedSets: 0 };
-          return (
-            <Text key={muscle} style={styles.caption} testID={`progress-focus-muscle-${muscle}`}>
-              {`${MUSCLE_GROUP_INFO[muscle].label} · ${counts.completedSets} of ${counts.plannedSets} planned sets completed this week`}
-            </Text>
-          );
-        })}
-      </View>
-
-      <View style={styles.section} testID="progress-goals-section">
-        <Text style={styles.sectionTitle}>GOALS</Text>
-        {goals.length === 0 ? (
-          <Text style={styles.caption} testID="progress-goals-none">
-            No goals set. That is fine — you can train with the focus alone.
-          </Text>
-        ) : (
-          goals.map((stored) => {
-            const progress = goalProgress(stored.goal, stored.observations);
-            const deadline = stored.goal.requestedDeadline === null ? 'no deadline' : `by ${stored.goal.requestedDeadline}`;
-            const detail = `Target ${stored.goal.targetValue} ${stored.goal.unit}, ${deadline}${stored.status === 'active' ? '' : ` · ${stored.status}`} · ${progress.summary}`;
-            return (
-              <ListRow
-                key={stored.goalId}
-                label={stored.goal.specificOutcome}
-                detail={detail}
-                testID={`progress-goal-${stored.goalId}`}
-              />
-            );
-          })
-        )}
-      </View>
-
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>RECENT SESSIONS</Text>
         {recentOutcomes === null || recentOutcomes.length === 0 ? (
@@ -444,42 +468,57 @@ export default function ProgressScreen(): React.JSX.Element {
             No finalized session outcomes recorded yet.
           </Text>
         ) : (
-          recentOutcomes.map((row, i) => {
-            const label = OUTCOME_LABELS[row.outcomeKind] ?? 'Outcome unavailable';
-            const when = `${formatFinalizedDate(row.finalizedAtMs)}${formatFinalizedTime(row.finalizedAtMs)}`;
-            const detail = `${sessionDescriptor(row)} · ${when}`;
-            const open = openSessionId === row.sessionId;
-            return (
-              <View key={`${row.sessionId}-${row.finalizedAtMs}-${i}`}>
-                <ListRow
-                  label={label}
-                  detail={detail}
-                  testID={`progress-session-${row.sessionId}`}
-                  accessibilityLabel={`${label}, ${detail}. ${open ? 'Hide' : 'Show'} what was logged.`}
-                  onPress={() => setOpenSessionId(open ? null : row.sessionId)}
-                />
-                {open && <PastSessionSummary sessionId={row.sessionId} load={loadSessionSummaryFacts} />}
-              </View>
-            );
-          })
+          <>
+            {visibleOutcomes.map((row, i) => renderOutcomeRow(row, i))}
+            {earlierOutcomes.length > 0 && (
+              <Disclosure
+                label={`Earlier sessions (${earlierOutcomes.length})`}
+                testID="progress-earlier-sessions"
+              >
+                {earlierOutcomes.map((row, i) => renderOutcomeRow(row, i + 5))}
+              </Disclosure>
+            )}
+          </>
         )}
       </View>
 
+      {focus === null && goals.length === 0 ? (
+        <View style={styles.section}>
+          <Disclosure
+            label="Focus and goals"
+            hint="Balanced whole body · no goals set"
+            testID="progress-focus-goals-disclosure"
+          >
+            {renderFocusBlock()}
+            {renderGoalsBlock()}
+          </Disclosure>
+        </View>
+      ) : (
+        <>
+          {renderFocusBlock()}
+          {renderGoalsBlock()}
+        </>
+      )}
+
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>MEASURED DAYS</Text>
-        {recentMeasures.length === 0 ? (
-          <Text style={styles.caption} testID="progress-measures-none">
-            No measured days yet. Logged sessions and synced telemetry appear here.
-          </Text>
-        ) : (
-          recentMeasures.slice(0, 14).map((row) => (
-            <ListRow
-              key={row.date}
-              label={row.date}
-              detail={measuredDayDetail(row)}
-            />
-          ))
-        )}
+        <Disclosure
+          label={measuredRows.length > 0 ? `Measured days (${measuredRows.length})` : 'Measured days'}
+          testID="progress-measured-days-disclosure"
+        >
+          {measuredRows.length === 0 ? (
+            <Text style={styles.caption} testID="progress-measures-none">
+              No measured days yet. Logged sessions and synced telemetry appear here.
+            </Text>
+          ) : (
+            measuredRows.map((row) => (
+              <ListRow
+                key={row.date}
+                label={row.date}
+                detail={measuredDayDetail(row)}
+              />
+            ))
+          )}
+        </Disclosure>
       </View>
     </ScrollView>
   );

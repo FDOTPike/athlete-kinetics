@@ -9,7 +9,7 @@
  *   - progress is shown only from measurements they recorded;
  *   - nothing here promises an outcome.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   MAX_ACTIVE_GOALS,
@@ -42,7 +42,11 @@ const draftFromFocus = (focus: StoredFocus | null): FocusDraft => focus === null
   ? BALANCED_FOCUS_DRAFT
   : { bundleId: focus.bundleId as FocusBundleId | null, muscles: focus.muscles as readonly MuscleGroupId[] };
 
-export function FocusGoalsPanel(): React.JSX.Element | null {
+export interface FocusGoalsPanelProps {
+  readonly onDirtyChange?: (dirty: boolean) => void;
+}
+
+export function FocusGoalsPanel({ onDirtyChange }: FocusGoalsPanelProps = {}): React.JSX.Element | null {
   const ready = useStore((s) => s.status === 'ready');
   const focus = useStore((s) => s.focus) ?? null;
   const goals = useStore((s) => s.goals) ?? [];
@@ -72,6 +76,12 @@ export function FocusGoalsPanel(): React.JSX.Element | null {
 
   const goalFormOpen = editingGoalId !== null;
   const goalFormChanged = goalFormOpen && goalSnapshot !== JSON.stringify({ goalFields, goalExerciseId });
+  const focusDraftChanged = focusDraft !== null
+    && JSON.stringify(focusDraft) !== JSON.stringify(draftFromFocus(focus));
+  const measureDraftDirty = measuringGoalId !== null && measureValue.trim().length > 0;
+  const panelDirty = focusDraftChanged || goalFormChanged || measureDraftDirty;
+  useEffect(() => { onDirtyChange?.(panelDirty); }, [panelDirty, onDirtyChange]);
+  useEffect(() => () => { onDirtyChange?.(false); }, [onDirtyChange]);
   useSubViewBack(goalFormOpen, () => {
     if (!goalFormChanged) {
       setEditingGoalId(null);

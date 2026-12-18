@@ -171,7 +171,9 @@ describe('Round 2 R6: the review screen discloses progression methodology', () =
       return '';
     };
     const block = screen.getByTestId('onboarding-coach-defaults');
-    expect(joinTexts(block)).toContain('Energy focus:');
+    expect(joinTexts(block)).toContain('Effort ceiling');
+    // UI-06 A: target_energy_system is unused by the engine, so it is no longer promised on review.
+    expect(joinTexts(block)).not.toContain('Energy focus:');
     // OW-008: no planner reads progression_methodology yet, so it is not shown.
     expect(joinTexts(block)).not.toContain('Progression method');
   });

@@ -936,7 +936,7 @@ interface BackupState {
   readonly message: string | null;
   readonly lastSuccessfulBackupAt: string | null;
   readonly recoveryAvailable: boolean;
-  readonly preview: RestorePreview | null;
+  readonly preview: RestorePreview | null; readonly restoreRevision: number;
   initialize(): Promise<boolean>;
   createBackup(password: string): Promise<void>;
   chooseRestore(password: string): Promise<void>;
@@ -1001,7 +1001,7 @@ async function actionCanProceed(
 }
 
 export const useBackupStore = create<BackupState>((set, get) => ({
-  status: 'idle', startupSafe: null, message: null, lastSuccessfulBackupAt: null, recoveryAvailable: false, preview: null,
+  status: 'idle', startupSafe: null, message: null, lastSuccessfulBackupAt: null, recoveryAvailable: false, preview: null, restoreRevision: 0,
   initialize: async () => {
     let releaseRecovery: (() => void) | null = null;
     try {
@@ -1021,7 +1021,7 @@ export const useBackupStore = create<BackupState>((set, get) => ({
         startupSafe: true,
         lastSuccessfulBackupAt: await readLastSuccess(),
         recoveryAvailable: (await retainedRecoveryCandidates()).length > 0,
-        status: rolledBack ? 'success' : 'idle',
+        status: rolledBack ? 'success' : 'idle', restoreRevision: rolledBack ? get().restoreRevision + 1 : get().restoreRevision,
         message: rolledBack ? 'An interrupted restore was rolled back. Your earlier data is available.' : null,
       });
       return true;
@@ -1206,7 +1206,7 @@ export const useBackupStore = create<BackupState>((set, get) => ({
       // never rewritten or superseded, and no replacement undo point is created.
       await replaceAllData(pending.archive);
       pendingRestore = null;
-      set({ status: 'success', message: 'Restore complete. All athlete data was replaced from the backup.', preview: null });
+      set({ status: 'success', message: 'Restore complete. All athlete data was replaced from the backup.', preview: null, restoreRevision: get().restoreRevision + 1 });
     } catch (error) {
       pendingRestore = null;
       safeToRestart = !(error instanceof RestoreRecoveryRequiredError || error instanceof RecoveryPublicationUnresolvedError);

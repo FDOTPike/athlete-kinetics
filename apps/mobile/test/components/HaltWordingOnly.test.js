@@ -139,6 +139,7 @@ test('PLAN halt card without readiness shows the halt sentences and never the ad
 
 test('PLAN pause card does not say "you can still train" while a halt is active', () => {
   render(<BlockScreen />);
+  fireEvent.press(screen.getByLabelText('Pause program'));
   expect(screen.queryByText(/still train/i)).toBeNull();
   expect(screen.getByText(/stopped training for today/)).toBeOnTheScreen();
 });
@@ -146,7 +147,7 @@ test('PLAN pause card does not say "you can still train" while a halt is active'
 test('PLAN pause card keeps "you can still train" when there is no halt', () => {
   mockState = baseState({ lastTriage: null });
   render(<BlockScreen />);
-  fireEvent.press(screen.getByLabelText('Show details for Pause'));
+  fireEvent.press(screen.getByLabelText('Pause program'));
   expect(screen.getByText(/still train while paused/)).toBeOnTheScreen();
 });
 

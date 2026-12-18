@@ -113,6 +113,7 @@ const draft = (overrides = {}) => ({
 describe('WarmupPresetsPanel UI CRUD & validation', () => {
   test('is collapsed by default in ProfileScreen, expands to empty copy, and supports GPP, Prehab, and Rehab/Physio CRUD', () => {
     render(<ProfileScreen />);
+    act(() => { fireEvent.press(screen.getByLabelText('Training')); });
     const panel = screen.getByTestId('warmup-presets-panel');
     expect(panel).toBeOnTheScreen();
     expect(screen.getByText(WARMUP_COPY['WP-01'])).toBeOnTheScreen();
@@ -465,6 +466,9 @@ describe('UI Laws: zero hex literals, >=56pt touch targets, Dynamic Type fontSca
 
 describe('PR #394 regressions (safety, isolation, reactivity, WP-19b, compact Disclosure)', () => {
   const expandPanel = () => {
+    if (screen.queryByTestId('warmup-presets-panel') === null) {
+      act(() => { fireEvent.press(screen.getByLabelText('Training')); });
+    }
     const panel = screen.getByTestId('warmup-presets-panel');
     const toggle = within(panel).getByRole('button', { name: WARMUP_COPY['WP-03'].manage });
     act(() => { fireEvent.press(toggle); });
@@ -472,6 +476,7 @@ describe('PR #394 regressions (safety, isolation, reactivity, WP-19b, compact Di
 
   test('collapsed panel uses a single compact Disclosure row (WP-02 hidden until expanded)', () => {
     render(<ProfileScreen />);
+    act(() => { fireEvent.press(screen.getByLabelText('Training')); });
     const panel = screen.getByTestId('warmup-presets-panel');
     const toggle = within(panel).getByRole('button', { name: WARMUP_COPY['WP-03'].manage });
     expect(toggle.props.accessibilityState?.expanded).toBe(false);

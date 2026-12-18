@@ -255,6 +255,7 @@ describe('049 specialist equipment is explicit opt-in only', () => {
 
   test('ProfileScreen renders Boards in its own specialist group, unselected by default', () => {
     render(<ProfileScreen />);
+    fireEvent.press(screen.getByLabelText('Customize equipment'));
     expect(screen.getByText(/Specialist equipment — off unless you turn it on/)).toBeOnTheScreen();
     const toggle = screen.getByLabelText('Specialist equipment boards, not owned');
     expect(toggle).toBeOnTheScreen();
@@ -267,6 +268,8 @@ describe('049 specialist equipment is explicit opt-in only', () => {
   test('ProfileScreen reflects an explicit Boards selection as owned', () => {
     mockState.profile = { ...baseProfile, equipment_inventory: ['barbell', 'boards'] };
     render(<ProfileScreen />);
+    expect(screen.getByTestId('profile-equipment-summary')).toHaveTextContent(/Specialist equipment on: boards/i);
+    fireEvent.press(screen.getByLabelText('Customize equipment'));
     expect(screen.getByLabelText('Specialist equipment boards, owned')).toBeOnTheScreen();
   });
 

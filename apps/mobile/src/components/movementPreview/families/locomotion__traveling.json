@@ -1,0 +1,1 @@
+{"family":"locomotion@traveling","entries":[{"movementId":291,"assetKey":"movement/trail-running-walking/demo/v1","name":"Trail Running/Walking","pattern":"locomotion","status":"intentionally_unsuitable","reason":"Cyclic locomotion over changing ground: there is no fixed stance or body position to draw."}]}

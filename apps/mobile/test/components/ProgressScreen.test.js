@@ -577,6 +577,7 @@ test('WO03-SOL-R2b: twenty-five newer extra sessions do not hide a finalized pla
     );
     expect(mockState.loadSessionSummaryFacts).toHaveBeenCalledWith(50);
     expect(mockState.loadSessionSummaryFacts).not.toHaveBeenCalledWith(49);
+    fireEvent.press(screen.getByLabelText('Earlier sessions (15)'));
     expect(screen.getByTestId('progress-session-181')).toBeOnTheScreen();
     expect(screen.queryByTestId('progress-session-180')).toBeNull();
     expect(screen.queryByTestId('progress-session-50')).toBeNull();

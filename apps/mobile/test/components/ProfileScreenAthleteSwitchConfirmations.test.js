@@ -62,7 +62,8 @@ describe('ProfileScreen disarms destructive confirmations across Coach Mode athl
       </NavigationProvider>,
     );
 
-    // On Athlete A (Alice), arm "Delete the current block and today's state"
+    // On Athlete A (Alice), open History and data and arm "Delete the current block and today's state"
+    fireEvent.press(screen.getByLabelText('History and data'));
     fireEvent.press(screen.getByLabelText("Delete the current block and today's state"));
     expect(screen.getByLabelText('Confirm delete current block & state')).toBeOnTheScreen();
 
@@ -77,7 +78,8 @@ describe('ProfileScreen disarms destructive confirmations across Coach Mode athl
     });
     expect(useStore.getState().activeAthleteId).toBe('athlete-b');
 
-    // Athlete B's profile is now rendered, and must NOT have destructive confirmations pre-armed from Athlete A
+    // Open History and data on Athlete B to confirm neither destructive confirmation is pre-armed
+    fireEvent.press(screen.getByLabelText('History and data'));
     expect({
       confirmWipeArmedOnBob: screen.queryByLabelText('Confirm delete current block & state') !== null,
       confirmSwitchSlotArmedOnBob: screen.queryByLabelText('Confirm switch to Advanced') !== null,

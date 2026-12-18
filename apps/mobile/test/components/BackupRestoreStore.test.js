@@ -267,7 +267,7 @@ beforeEach(async () => {
   writeFileSync(mockSelectedBackupPath, await sealBackup(archive, 'restore-password', mockCryptoProvider));
   mockSelectedSize = statSync(mockSelectedBackupPath).size;
   useBackupStore.getState().cancelRestore();
-  useBackupStore.setState({ status: 'idle', startupSafe: true, message: null, preview: null, lastSuccessfulBackupAt: null });
+  useBackupStore.setState({ status: 'idle', startupSafe: true, message: null, preview: null, lastSuccessfulBackupAt: null, restoreRevision: 0 });
 });
 
 afterEach(() => rmSync(mockRoot, { recursive: true, force: true }));
@@ -532,4 +532,24 @@ test('a stale legacy marker cannot poison a newer preparation journal', async ()
   expect(existsSync(join(mockDocumentDir, '.ak_restore_journal.json'))).toBe(false);
   expect(existsSync(join(mockDocumentDir, '.ak_restore_applying'))).toBe(false);
   expect(mockHashFile(join(mockDocumentDir, 'coach_athletes.json'))).toBe(registryHashBefore);
+});
+
+test('restoreRevision advances only when replaceAllData commits, not on backup export or pre-swap restore failure', async () => {
+  expect(useBackupStore.getState().restoreRevision).toBe(0);
+
+  await useBackupStore.getState().createBackup('restore-password');
+  expect(useBackupStore.getState().status).toBe('success');
+  expect(useBackupStore.getState().restoreRevision).toBe(0);
+
+  mockRegistryStageMode = 'sanitize';
+  await useBackupStore.getState().chooseRestore('restore-password');
+  await useBackupStore.getState().confirmRestore('restore-password');
+  expect(useBackupStore.getState().status).toBe('error');
+  expect(useBackupStore.getState().restoreRevision).toBe(0);
+
+  mockRegistryStageMode = 'none';
+  await useBackupStore.getState().chooseRestore('restore-password');
+  await useBackupStore.getState().confirmRestore('restore-password');
+  expect(useBackupStore.getState().status).toBe('success');
+  expect(useBackupStore.getState().restoreRevision).toBe(1);
 });

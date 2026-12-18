@@ -378,7 +378,7 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
   const [attributionSlotId, setAttributionSlotId] = useState<number | null>(null);
   const [macroBudgetOpen, setMacroBudgetOpen] = useState(false);
   const [trajectoryOverflows, setTrajectoryOverflows] = useState(false);
-  const [manageOpen, setManageOpen] = useState(block === null);
+  const [manageOpen, setManageOpen] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const manageSectionOffsetY = useRef(0);
   const [reportOpen, setReportOpen] = useState(false);
@@ -919,69 +919,71 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
         )}
       </View>
     ) : block !== null || program != null ? (
-      /* Walk W3-7: with no block and no program there is nothing to hold,
-         so the pause buttons are not offered. An open pause still shows. */
-      <View style={styles.card}>
-        <Text style={styles.eyebrow}>PAUSE</Text>
-        {halted ? (
-          <>
-            <Text style={styles.cardTitle}>Injured, ill, or life got in the way?</Text>
-            <Text style={styles.bodyText}>{HALT_PAUSE_CARD_TEXT}</Text>
-          </>
-        ) : (
-          <CompactDescription label="Pause" heading={
-            <Text style={styles.cardTitle}>Injured, ill, or life got in the way?</Text>
-          }>
-            <Text style={styles.bodyText}>
-              Pausing holds your place in the program so a gap does not cost you a block. You can still train while paused.
-            </Text>
-          </CompactDescription>
-        )}
-        {/* #188: every pause asks first; the pause itself is unchanged. */}
-        {confirmPauseReason === null ? SUSPENSION_REASONS.map((reason) => (
-          <PrimaryButton
-            key={reason}
-            label={`Pause — ${SUSPENSION_REASON_LABEL[reason]}`}
-            onPress={() => {
-              setSuspendError(null);
-              setConfirmPauseReason(reason);
-            }}
-            accessibilityLabel={`Pause my program for ${SUSPENSION_REASON_LABEL[reason]}`}
-            testID={`suspension-begin-${reason}`}
-          />
-        )) : (
-          <>
-            <Text style={styles.bodyText}>
-              {`Pause your program (${SUSPENSION_REASON_LABEL[confirmPauseReason]})?`}
-            </Text>
-            <PrimaryButton
-              label="Pause my program"
-              onPress={() => {
-                const reason = confirmPauseReason;
-                setConfirmPauseReason(null);
-                try {
+      /* Walk W3-7 / UI-10 A*: with no block and no program there is nothing to
+         hold, so the pause buttons are not offered. Idle pause starts collapsed
+         with SecondaryButton choices; an active pause stays prominent above. */
+      <View style={styles.section}>
+        <Disclosure
+          label="Pause program"
+          hint="Injured, ill, or life got in the way?"
+          testID="plan-pause-disclosure"
+        >
+          <View style={styles.disclosureContent}>
+            {halted ? (
+              <Text style={styles.bodyText}>{HALT_PAUSE_CARD_TEXT}</Text>
+            ) : (
+              <Text style={styles.bodyText}>
+                Pausing holds your place in the program so a gap does not cost you a block. You can still train while paused.
+              </Text>
+            )}
+            {/* #188: every pause asks first; the pause itself is unchanged. */}
+            {confirmPauseReason === null ? SUSPENSION_REASONS.map((reason) => (
+              <SecondaryButton
+                key={reason}
+                fullWidth
+                label={`Pause — ${SUSPENSION_REASON_LABEL[reason]}`}
+                onPress={() => {
                   setSuspendError(null);
-                  beginSuspension(reason, Date.now());
-                } catch (e) {
-                  setSuspendError(e instanceof Error ? e.message : String(e));
-                }
-              }}
-              accessibilityLabel={`Confirm: pause my program for ${SUSPENSION_REASON_LABEL[confirmPauseReason]}`}
-              testID="suspension-confirm"
-            />
-            <SecondaryButton
-              label="Cancel"
-              onPress={() => setConfirmPauseReason(null)}
-              accessibilityLabel="Cancel and keep the program running"
-              testID="suspension-cancel"
-            />
-          </>
-        )}
-        {/* Action-scoped, not the global error channel: an unrelated store
-            error must never read as a refusal of this control. */}
-        {suspendError !== null && (
-          <Text style={styles.adjustedText} testID="suspension-error">{suspendError}</Text>
-        )}
+                  setConfirmPauseReason(reason);
+                }}
+                accessibilityLabel={`Pause my program for ${SUSPENSION_REASON_LABEL[reason]}`}
+                testID={`suspension-begin-${reason}`}
+              />
+            )) : (
+              <>
+                <Text style={styles.bodyText}>
+                  {`Pause your program (${SUSPENSION_REASON_LABEL[confirmPauseReason]})?`}
+                </Text>
+                <PrimaryButton
+                  label="Pause my program"
+                  onPress={() => {
+                    const reason = confirmPauseReason;
+                    setConfirmPauseReason(null);
+                    try {
+                      setSuspendError(null);
+                      beginSuspension(reason, Date.now());
+                    } catch (e) {
+                      setSuspendError(e instanceof Error ? e.message : String(e));
+                    }
+                  }}
+                  accessibilityLabel={`Confirm: pause my program for ${SUSPENSION_REASON_LABEL[confirmPauseReason]}`}
+                  testID="suspension-confirm"
+                />
+                <SecondaryButton
+                  label="Cancel"
+                  onPress={() => setConfirmPauseReason(null)}
+                  accessibilityLabel="Cancel and keep the program running"
+                  testID="suspension-cancel"
+                />
+              </>
+            )}
+            {/* Action-scoped, not the global error channel: an unrelated store
+                error must never read as a refusal of this control. */}
+            {suspendError !== null && (
+              <Text style={styles.adjustedText} testID="suspension-error">{suspendError}</Text>
+            )}
+          </View>
+        </Disclosure>
       </View>
     ) : null
   );
@@ -1157,6 +1159,7 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
             )}
           </View>
         )}
+        {suspension != null && renderPauseCard()}
         {/* #221: the ended block's review does not need today's readiness.
             Same priority as the full screen's action row: a safety halt or
             an open session comes first, so neither rule changes here. */}
@@ -1243,7 +1246,7 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
           )}
         </View>
         {block !== null && program === null && renderManageBlockSection()}
-        {renderPauseCard()}
+        {suspension == null && renderPauseCard()}
       </ScrollView>
     );
   }
@@ -1306,15 +1309,15 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
   } else if (session !== null) {
     todayTitle = 'Session in progress';
     todayMessage = 'Your active workout is ready to resume.';
+  } else if (block === null) {
+    todayTitle = hasArchivedBlock ? 'Your previous block had ended.' : 'Build your first block';
+    todayMessage = 'A short four-week block gives Coach a clear trajectory to follow.';
   } else if (todaySessionDone && todayPlan !== null) {
     todayTitle = `Today: ${focusName(todayPlan.focus)} — done`;
     todayMessage = 'Today\'s session is recorded. Recover well.';
   } else if (todayPlan !== null) {
     todayTitle = `Today: ${focusName(todayPlan.focus)}`;
     todayMessage = `${todayPlan.slots.length} ${todayPlan.slots.length === 1 ? 'movement is' : 'movements are'} planned. Start when you are ready.`;
-  } else if (block === null) {
-    todayTitle = hasArchivedBlock ? 'Your previous block had ended.' : 'Build your first block';
-    todayMessage = 'A short four-week block gives Coach a clear trajectory to follow.';
   }
 
   return (
@@ -1323,47 +1326,6 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
       <View style={styles.header}>
         <Text style={styles.wordmark}>pikeMethods</Text>
       </View>
-
-      {renderExistingActivitiesDisclosure()}
-
-      {renderEmphasisDisclosure()}
-
-      {block === null && hasArchivedBlock && (
-        <View style={styles.card}>
-          <Text style={styles.eyebrow}>PERIODIZATION</Text>
-          <Text style={styles.cardTitle}>Your previous block had ended.</Text>
-          <Text style={styles.bodyText}>
-            A short four-week block gives Coach a clear trajectory to follow.
-          </Text>
-          <PrimaryButton
-            label="Start a new block"
-            onPress={() => setShowChooser(true)}
-            accessibilityLabel="Start a new block"
-          />
-        </View>
-      )}
-
-      {block === null && !hasArchivedBlock && (
-        <View style={styles.card}>
-          <Text style={styles.eyebrow}>PERIODIZATION</Text>
-          <Text style={styles.cardTitle}>Build your first block</Text>
-          <Text style={styles.bodyText}>
-            A short four-week block gives Coach a clear trajectory to follow.
-          </Text>
-          <PrimaryButton
-            label="Start a new block"
-            onPress={() => setShowChooser(true)}
-            accessibilityLabel="Start a new block"
-          />
-        </View>
-      )}
-
-      {blockArchivedNotice !== null && (
-        <View style={styles.card}>
-          <Text style={styles.eyebrow}>PERIODIZATION</Text>
-          <Text style={styles.cardTitle}>{blockArchivedNotice}</Text>
-        </View>
-      )}
 
       {/* Safety Halt Card if halted */}
       {halted && lastTriage !== null && lastTriage.kind === 'matched' && (
@@ -1376,6 +1338,17 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
           {lastTriage.directive.followUp !== null && (
             <Text style={styles.followUpText}>{lastTriage.directive.followUp}</Text>
           )}
+        </View>
+      )}
+
+      {/* UI-10 A*: an active pause leads above the trajectory so the athlete
+          immediately sees their place is held and how to resume or report. */}
+      {suspension != null && renderPauseCard(openReportForm)}
+
+      {blockArchivedNotice !== null && (
+        <View style={styles.card}>
+          <Text style={styles.eyebrow}>PERIODIZATION</Text>
+          <Text style={styles.cardTitle}>{blockArchivedNotice}</Text>
         </View>
       )}
 
@@ -1434,14 +1407,29 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
               onPress={reviewContinuation}
               accessibilityLabel="Review program continuation"
             />
+          ) : block === null ? (
+            program == null ? (
+              <PrimaryButton
+                label="Start a new block"
+                onPress={() => setShowChooser(true)}
+                accessibilityLabel="Start a new block"
+              />
+            ) : (
+              <>
+                <PrimaryButton
+                  label="Set up a four-week block"
+                  onPress={openProgramPlanning}
+                  accessibilityLabel="Set up a four-week block"
+                />
+                <SecondaryButton
+                  label="Start a new block"
+                  onPress={() => setShowChooser(true)}
+                  accessibilityLabel="Start a new block"
+                />
+              </>
+            )
           ) : todayPlan !== null && !todaySessionDone ? (
             <PrimaryButton label="Start session" onPress={startAndOpenSession} accessibilityLabel="Start session" />
-          ) : block === null ? (
-            <PrimaryButton
-              label="Set up a four-week block"
-              onPress={program == null ? openManageBlock : openProgramPlanning}
-              accessibilityLabel="Set up a four-week block"
-            />
           ) : (
             <PrimaryButton
               label={nextPlanned === undefined ? 'Plan the next block' : 'Preview next session'}
@@ -1450,22 +1438,28 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
             />
           )}
           {block !== null && (
-            <>
+            program?.status === 'active' ? (
+              /* #172 / UI-10 A*: with an active program, deduplicate the two
+                 identical future-preferences buttons into one clear route. */
               <SecondaryButton
-                label={program == null ? 'Manage block' : 'Manage program'}
-                onPress={program == null ? openManageBlock : openProgramPlanning}
-                accessibilityLabel={program == null ? 'Manage current block' : 'Manage future program preferences'}
+                label="Change future blocks"
+                onPress={openProgramPlanning}
+                accessibilityLabel="Manage future program preferences"
               />
-              {/* #172: with an active program this changes future blocks only;
-                  the current block stays. Without an active program (none, or
-                  one whose review is due) it plans a new block: the program
-                  editor only saves for an active program. */}
-              <SecondaryButton
-                label={program?.status !== 'active' ? 'Plan a new block' : 'Change future blocks'}
-                onPress={program?.status !== 'active' ? () => setShowChooser(true) : openProgramPlanning}
-                accessibilityLabel={program?.status !== 'active' ? 'Plan a new block' : 'Change future blocks'}
-              />
-            </>
+            ) : (
+              <>
+                <SecondaryButton
+                  label={program == null ? 'Manage block' : 'Manage program'}
+                  onPress={program == null ? openManageBlock : openProgramPlanning}
+                  accessibilityLabel={program == null ? 'Manage current block' : 'Manage future program preferences'}
+                />
+                <SecondaryButton
+                  label="Plan a new block"
+                  onPress={() => setShowChooser(true)}
+                  accessibilityLabel="Plan a new block"
+                />
+              </>
+            )
           )}
         </View>
         {sessionStartError !== null && (
@@ -1488,15 +1482,9 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
       {/* Four-week trajectory Section */}
       {renderTrajectorySection()}
 
-      {/* #210: the Pause card comes after the block and today's session, for
-          every athlete; a healthy athlete sees the plan first.
-          RR-02 suspension. Athlete-owned in BOTH directions: the app never
-          infers an episode and never ends one. Suspension freezes the macro
-          position and pauses automatic load increases from easy sessions
-          (positive RPE grants); training, substitution, the RPE ceiling and halt
-          supremacy still apply, which is why this card offers no "stop training"
-          affordance. */}
-      {renderPauseCard(openReportForm)}
+      {/* Idle pause stays collapsed below the trajectory so healthy lifters see
+          the current action and calendar first (UI-10 A*). */}
+      {suspension == null && renderPauseCard(openReportForm)}
 
       {/* Changed in this block: the autopilot changes stored when the active
           block was built. Hidden when there is nothing to show, because an
@@ -1530,6 +1518,8 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
         }}
       >
         <Text style={styles.sectionTitle}>Optional details</Text>
+        {renderExistingActivitiesDisclosure()}
+        {renderEmphasisDisclosure()}
         <Disclosure label="Why today changed" hint="Adjustment source and limits">
           {current === null ? (
             <Text style={styles.captionText}>No extra adjustment is active for today.</Text>

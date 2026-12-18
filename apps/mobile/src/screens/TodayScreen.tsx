@@ -136,6 +136,7 @@ function AvailableTodayScreen({
   const prescription = useStore((s) => s.prescription);
   const vector = useStore((s) => s.vector);
   const profile = useStore((s) => s.profile);
+  const uiPreferences = useStore((s) => s.uiPreferences);
   const program = useStore((s) => s.program) ?? null;
   const focus = useStore((s) => s.focus) ?? null;
   const sport = useStore((s) => s.sport) ?? null;
@@ -569,29 +570,6 @@ function AvailableTodayScreen({
               <Text style={styles.caption} testID="today-program-identity">{identityLine}</Text>
             )}
             <Text style={styles.caption} testID="today-duration">{durationCopy(estimate)}</Text>
-            <View style={styles.preview}>
-              {preview.map((slot) => {
-                const effective = applyPrescriptionToSlot(slot, todaysVector);
-                const provenance = slotProvenanceLabel(slot);
-                return (
-                  <View key={slot.plannedSlotId}>
-                    <Text style={styles.previewRow}>
-                      {slot.movementName} · {effective.backOff !== undefined && effective.backOff.sets > 0 && slot.target.kind === 'reps'
-                        ? `1×${slot.target.reps} + ${effective.backOff.sets}×${effective.backOff.reps}`
-                        : `${effective.sets}×${slot.target.kind === 'time' ? `${slot.target.seconds}s` : slot.target.reps}`}
-                    </Text>
-                    {provenance !== null && (
-                      <Text style={styles.caption} testID={`today-slot-provenance-${slot.plannedSlotId}`}>
-                        {provenance}
-                      </Text>
-                    )}
-                  </View>
-                );
-              })}
-              {remaining > 0 && (
-                <Text style={styles.caption}>+{remaining} more</Text>
-              )}
-            </View>
             {equipmentConflict && (
               <View style={styles.preview} testID="today-equipment-conflict">
                 <Text style={styles.body} testID="today-equipment-conflict-text">
@@ -641,11 +619,6 @@ function AvailableTodayScreen({
                 )}
               </View>
             )}
-            {todayPlan !== null && renderWarmupSwitcher({
-              sessionType: isWarmupSessionType(state.focus) ? state.focus : 'default',
-              override: plannedSessionWarmupOverrides[todayPlan.plannedSessionId] ?? null,
-              onSelect: (next) => { setPlannedSessionWarmupOverride?.(todayPlan.plannedSessionId, next); },
-            })}
             <PrimaryButton
               label="Start workout"
               onPress={startAndOpen}
@@ -659,6 +632,34 @@ function AvailableTodayScreen({
                 comes first; your plan is unchanged.
               </Text>
             )}
+            <View style={styles.preview}>
+              {preview.map((slot) => {
+                const effective = applyPrescriptionToSlot(slot, todaysVector);
+                const provenance = slotProvenanceLabel(slot);
+                return (
+                  <View key={slot.plannedSlotId}>
+                    <Text style={styles.previewRow}>
+                      {slot.movementName} · {effective.backOff !== undefined && effective.backOff.sets > 0 && slot.target.kind === 'reps'
+                        ? `1×${slot.target.reps} + ${effective.backOff.sets}×${effective.backOff.reps}`
+                        : `${effective.sets}×${slot.target.kind === 'time' ? `${slot.target.seconds}s` : slot.target.reps}`}
+                    </Text>
+                    {provenance !== null && (
+                      <Text style={styles.caption} testID={`today-slot-provenance-${slot.plannedSlotId}`}>
+                        {provenance}
+                      </Text>
+                    )}
+                  </View>
+                );
+              })}
+              {remaining > 0 && (
+                <Text style={styles.caption}>+{remaining} more</Text>
+              )}
+            </View>
+            {todayPlan !== null && renderWarmupSwitcher({
+              sessionType: isWarmupSessionType(state.focus) ? state.focus : 'default',
+              override: plannedSessionWarmupOverrides[todayPlan.plannedSessionId] ?? null,
+              onSelect: (next) => { setPlannedSessionWarmupOverride?.(todayPlan.plannedSessionId, next); },
+            })}
           </View>
         );
       }
@@ -888,13 +889,18 @@ function AvailableTodayScreen({
           when nothing moved; an unrecognised reason renders no caption. */}
       {adjustments.length > 0 && (
         <View style={styles.section} testID="today-adjustments">
-          <Text style={styles.sectionTitle}>WHAT CHANGED TODAY</Text>
-          {adjustments.map((a) => (
-            <View key={a.key} testID={a.key}>
-              <Text style={styles.body}>{a.line}</Text>
-              {a.why !== null && <Text style={styles.caption}>{a.why}</Text>}
-            </View>
-          ))}
+          <Disclosure
+            label="WHAT CHANGED TODAY"
+            hint={`${adjustments.length} ${adjustments.length === 1 ? 'adjustment' : 'adjustments'}`}
+            testID="today-adjustments-disclosure"
+          >
+            {adjustments.map((a) => (
+              <View key={a.key} testID={a.key}>
+                <Text style={styles.body}>{a.line}</Text>
+                {a.why !== null && <Text style={styles.caption}>{a.why}</Text>}
+              </View>
+            ))}
+          </Disclosure>
         </View>
       )}
 
@@ -912,7 +918,9 @@ function AvailableTodayScreen({
               detail={`${Math.round(vector.readiness_score)} / 100`}
             />
             <Text style={styles.caption}>
-              Full metrics and recent history stay on Progress.
+              {uiPreferences?.readinessDetail === 'full'
+                ? 'Full readiness details are on Ready; recent sessions and measured days are on Progress.'
+                : 'Readiness summary is on Ready; recent sessions and measured days are on Progress.'}
             </Text>
           </Disclosure>
         )}

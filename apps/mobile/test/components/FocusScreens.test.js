@@ -231,7 +231,7 @@ test('COACH keeps the trajectory compact and expands a session only when its day
 test('Manage block shows no loading-structure chips when there is no block (#171)', () => {
   mockState = baseState({ block: null, blockMeta: null, blockSessions: [], program: null });
   render(<BlockScreen />);
-  // Manage block starts open when there is no block.
+  fireEvent.press(screen.getByLabelText('Manage block'));
   expect(screen.getByText('Coach will build from your objective, equipment, and weekly frequency.')).toBeOnTheScreen();
   expect(screen.queryByText('Choose a loading structure')).toBeNull();
   expect(screen.queryByText('Choose a structure for your first block')).toBeNull();
@@ -362,7 +362,8 @@ test('R10: COACH opens the active Manage program editor directly and saves futur
   });
 
   render(<BlockScreen />);
-  expect(screen.getByText('Manage program')).toBeOnTheScreen();
+  expect(screen.getByText('Change future blocks')).toBeOnTheScreen();
+  expect(screen.queryByText('Manage program')).toBeNull();
   fireEvent.press(screen.getByLabelText('Manage future program preferences'));
   expect(screen.queryByText('Auto')).toBeNull();
   expect(screen.getByText('MANAGE PROGRAM')).toBeOnTheScreen();
@@ -614,7 +615,9 @@ test('READY renders rest-day statement and metrics list when no session is sched
   // Display type title check
   expect(screen.getByText('Rest day.')).toBeOnTheScreen();
   expect(screen.getByText("That's the work.")).toBeOnTheScreen();
-  // Metrics check (rendered directly as quiet list, not hidden under Full readiness metrics disclosure)
+  // Metrics check (aligned with Training Day: collapsed under Why this recommendation -> Full readiness metrics)
+  fireEvent.press(screen.getByLabelText('Why this recommendation'));
+  fireEvent.press(screen.getByLabelText('Full readiness metrics'));
   expect(screen.getByText('Readiness estimate')).toBeOnTheScreen();
   expect(screen.getByText('82 / 100')).toBeOnTheScreen();
 });
@@ -856,7 +859,10 @@ describe('BlockScreen - Chooser Entry (Work Order E)', () => {
       mockState = baseState({ program: { ...planningProgram, status: 'active' }, ...overrides });
 
       render(<BlockScreen />);
-      fireEvent.press(screen.getByText(action));
+      const activeAction = action === 'Manage program' && overrides.vector !== null
+        ? 'Change future blocks'
+        : action;
+      fireEvent.press(screen.getByText(activeAction));
 
       expect(screen.getByText('MANAGE PROGRAM')).toBeOnTheScreen();
       expect(screen.getByText('Save future preferences')).toBeOnTheScreen();
@@ -966,6 +972,7 @@ test('#302: when readiness vector is absent, Plan still renders the pause/resume
     program: { status: 'active', currentSequenceIndex: 1, plannedBlockCount: 3, plannedEndDate: '2026-09-30' },
   });
   render(<BlockScreen />);
+  fireEvent.press(screen.getByLabelText('Pause program'));
   expect(screen.getByTestId('suspension-begin-life')).toBeOnTheScreen();
 });
 
@@ -1031,12 +1038,12 @@ describe('#210: the Pause card comes after the plan, for everyone', () => {
   );
 
   test.each(['beginner', 'intermediate', 'advanced', 'elite'])(
-    'while paused, a %s athlete sees GOAL PROGRAM, TODAY and the trajectory before PROGRAM PAUSED',
+    'while paused, a %s athlete sees PROGRAM PAUSED before GOAL PROGRAM, TODAY and the trajectory (UI-10 A*)',
     (trainingAge) => {
       mockState = withProgram(trainingAge, { suspension: OPEN_EPISODE, endSuspension: jest.fn() });
       render(<BlockScreen />);
       const json = order();
-      expectInOrder(json, ['"GOAL PROGRAM"', '"TODAY"', 'Four-week trajectory', '"PROGRAM PAUSED"']);
+      expectInOrder(json, ['"PROGRAM PAUSED"', '"GOAL PROGRAM"', '"TODAY"', 'Four-week trajectory']);
       expect(json.indexOf('Injured, ill, or life got in the way?')).toBe(-1);
     },
   );

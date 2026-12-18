@@ -33,7 +33,6 @@ import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from
 import {
   BIG4_LIFTS,
   DEFAULT_PROFILE,
-  ENERGY_SYSTEMS,
   EQUIPMENT_ITEMS,
   EQUIPMENT_PRESETS,
   STANDARD_EQUIPMENT_ITEMS,
@@ -44,7 +43,6 @@ import {
   transitionLoadPreference,
   effortCue,
   effectiveRpeCeiling,
-  type EnergySystem,
   type EquipmentItem,
   type LoadPreference,
   type Objective,
@@ -126,13 +124,6 @@ export const WEEK_DEFAULT_BY_AGE: Record<TrainingAge, { readonly days: number; r
   intermediate: { days: 4, minutes: 60 },
   advanced: { days: 5, minutes: 75 },
   elite: { days: 6, minutes: 75 },
-};
-
-const ENERGY_COPY: Record<EnergySystem, { label: string; blurb: string }> = {
-  aerobic: { label: 'AEROBIC', blurb: 'Long, steady work — the endurance engine' },
-  anaerobic: { label: 'ANAEROBIC', blurb: 'Hard rounds and repeats — grappling pace' },
-  atp_pc: { label: 'PURE POWER', blurb: 'Short maximal efforts, full rest' },
-  hybrid: { label: 'MIXED', blurb: 'A blend — the default for most athletes' },
 };
 
 const LOAD_PREFERENCE_COPY: Record<LoadPreference, { label: string; blurb: string }> = {
@@ -1048,7 +1039,6 @@ export default function OnboardingScreen(): React.JSX.Element {
                     Effort ceiling {effectiveRpeCeiling(draft).toFixed(1)} — {effortBlurb(effectiveRpeCeiling(draft))}
                     {'\n'}How hard did that feel? 1 is very easy. 10 is your hardest effort.
                     {'\n'}Up to {draft.max_sessions_per_day} session{draft.max_sessions_per_day === 1 ? '' : 's'} a day
-                    {'\n'}Energy focus: {ENERGY_COPY[draft.target_energy_system].label}
                   </Text>
                 </View>
 

@@ -520,6 +520,7 @@ describe('Today never manufactures a coaching message', () => {
     });
     render(<TodayScreen />);
     expect(screen.getByTestId('today-adjustments')).toBeOnTheScreen();
+    fireEvent.press(screen.getByLabelText('WHAT CHANGED TODAY'));
     expect(screen.getByTestId('adjust-10')).toBeOnTheScreen();
     expect(screen.getByText('Back Squat — 1 set fewer, effort target eased by 0.5'))
       .toBeOnTheScreen();
@@ -539,6 +540,7 @@ describe('Today never manufactures a coaching message', () => {
       },
     });
     render(<TodayScreen />);
+    fireEvent.press(screen.getByLabelText('WHAT CHANGED TODAY'));
     expect(screen.getByText('Back Squat — effort target raised by 0.5')).toBeOnTheScreen();
     expect(screen.queryByText(/mystery_reason/)).toBeNull();
     expect(screen.queryByText(/Eased|Nudged/)).toBeNull();

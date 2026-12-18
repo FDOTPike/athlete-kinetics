@@ -104,6 +104,7 @@ describe('resetTrainingData store-level session and maintenance-lock guards and 
     const tree = render(<ProfileScreen />);
     await flush();
 
+    fireEvent.press(tree.getByLabelText('History and data'));
     fireEvent.press(tree.getByText('Reset training data'));
     fireEvent.press(tree.getByTestId('reset-continue-button'));
     expect(tree.getByTestId('reset-confirm-button')).toBeTruthy();
