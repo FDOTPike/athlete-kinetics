@@ -433,6 +433,10 @@ describe('Readiness, Session, Library and Profile remain reachable', () => {
     render(<AppShellTestHarness />);
     expect(screen.getByLabelText('Open the workout — workout in progress')).toBeOnTheScreen();
     expect(screen.getByTestId('header-session-live-dot', { includeHiddenElements: true })).toBeOnTheScreen();
+    const dot = StyleSheet.flatten(screen.getByTestId('header-session-live-dot', { includeHiddenElements: true }).props.style);
+    expect(dot.position).toBe('absolute');
+    expect(StyleSheet.flatten(screen.getByTestId('header-session').props.style).paddingVertical)
+      .toBeGreaterThanOrEqual(dot.bottom + dot.height);
     expect(StyleSheet.flatten(screen.getByTestId('header-session').props.style)).toMatchObject({
       flexDirection: 'row',
       alignItems: 'center',

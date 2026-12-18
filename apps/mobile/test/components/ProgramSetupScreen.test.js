@@ -91,6 +91,8 @@ test('Create program and Cancel stay on screen below the plan, never at the end 
   // Both actions live in the fixed bar, outside the scrolling plan.
   expect(within(actions).getByText('Create program')).toBeOnTheScreen();
   expect(within(actions).getByText('Cancel')).toBeOnTheScreen();
+  expect(within(actions).getByRole('button', { name: 'Cancel' })).toHaveStyle({ alignSelf: 'stretch' });
+  expect(within(actions).getByText('Cancel')).toHaveStyle({ alignSelf: 'stretch', textAlign: 'center' });
   expect(within(scroll).queryByText('Create program')).toBeNull();
   expect(within(scroll).queryByText('Cancel')).toBeNull();
   // The plan itself still scrolls above them.

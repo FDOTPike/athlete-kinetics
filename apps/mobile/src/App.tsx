@@ -278,10 +278,8 @@ export function AppShell(): React.JSX.Element {
                 testID={`header-${t.key}`}
                 style={({ pressed }) => [styles.headerBtn, pressed && styles.tabBtnPressed]}
               >
-                {/* R1: the active dot is a separate badge beside the label, not
-                    part of the accessible text. It is decorative, so it is
-                    hidden from accessibility and consumes no label width the
-                    screen reader would announce. */}
+                {/* Keep the decorative dot below the label so WORKOUT gets
+                    the same width whether or not a session is live. */}
                 {sessionLive && (
                   <View
                     testID="header-session-live-dot"
@@ -398,11 +396,12 @@ const styles = StyleSheet.create({
     backgroundColor: palette.bg,
   },
   liveDot: {
+    position: 'absolute',
+    bottom: 4,
     width: 6,
     height: 6,
     borderRadius: 3,
     backgroundColor: palette.text,
-    marginRight: 4,
   },
   headerBtn: {
     flex: 1,
@@ -411,6 +410,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
+    paddingVertical: 10,
   },
   // No letter spacing on header and tab labels: at system font size 2.0 the
   // tracking made "WORKOUT" wrap to "WORKOU / T" (Android walk 2026-11-03).

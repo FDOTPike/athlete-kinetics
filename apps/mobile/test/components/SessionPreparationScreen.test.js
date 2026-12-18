@@ -70,6 +70,7 @@ test('after Start the screen shows preparation and offers no way to log a set', 
   startFromScreen();
   expect(screen.getByTestId('preparation-panel')).toBeTruthy();
   expect(screen.getByText('Before your first set')).toBeTruthy();
+  expect(screen.queryByText('Prepare for this session')).toBeNull();
   expect(screen.getByText(/exercises? planned after preparation./)).toBeTruthy();
   expect(logSetButton()).toBeNull();
   expect(screen.queryByTestId('session-load-input')).toBeNull();
