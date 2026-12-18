@@ -730,10 +730,13 @@ final class AthleteKineticsUITests: XCTestCase {
       wait(element(marker), "the \(screen) screen marker (\(marker))")
       // Today and Plan share a screen marker, so the marker alone does not
       // prove the switch has rendered; the selected state must follow.
-      // One lookup on the 300-movement Library took 9.5 s on a loaded runner
-      // (CI evidence 31e8bc4), so a 10 s bound allowed a single reading.
+      // XCTest exposes the tabs and header buttons as direct shell children.
+      // In run 50238936081, the app-wide query spent almost 30 s walking the
+      // Progress screen even though the tab was selected in the snapshot.
+      let control = element("shell-root").children(matching: .any)
+        .matching(NSPredicate(format: "identifier == %@", key)).firstMatch
       let selected = XCTWaiter.wait(for: [XCTNSPredicateExpectation(
-        predicate: NSPredicate(format: "isSelected == true"), object: element(key))], timeout: 30)
+        predicate: NSPredicate(format: "isSelected == true"), object: control)], timeout: 30)
       XCTAssertEqual(selected, .completed, "\(screen) control is not marked selected within 30 s of tapping it")
       log("visited \(screen)")
       issues += audit(screen)
