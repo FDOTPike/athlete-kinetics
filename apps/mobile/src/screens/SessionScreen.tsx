@@ -1682,9 +1682,8 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
         <KeyboardAwareScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} accessibilityLabel="Session preparation">
           <View style={styles.header}>
             <Text style={styles.kicker}>{sessionKicker}</Text>
-            {preparation.status === 'pending' && preparation.protocol !== null && (
-              <Text style={styles.headerTitle} accessibilityRole="header">Before your first set</Text>
-            )}
+            {preparation.status === 'pending' && preparation.protocol !== null &&
+              <Text style={styles.headerTitle} accessibilityRole="header">Before your first set</Text>}
             <Text style={styles.headerMeta}>
               {sessionPlan.length === 0
                 ? 'No movements are planned yet.'
