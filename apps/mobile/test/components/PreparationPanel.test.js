@@ -103,6 +103,20 @@ describe('#213: ramp sets in kilograms when the working load is known', () => {
   });
 });
 
+test('pending preparation puts the estimate and alerts before Start, then the full rationale before drills', () => {
+  const protocol = protocolFor({ readinessReduced: true, timeConflictNote: 'Time conflict' });
+  show(preparationOf(protocol, { status: 'pending' }));
+  const text = screen.getAllByText(/.+/).map(node => node.props.children);
+  const start = text.indexOf('Start preparation');
+  expect(start).toBeGreaterThan(0);
+  expect(text.slice(0, start)).toEqual(expect.arrayContaining([
+    expect.stringMatching(/^About /), 'Not started', ...protocol.notes,
+  ]));
+  const firstDrill = text.indexOf(protocol.items[0].title);
+  expect(firstDrill).toBeGreaterThan(start);
+  expect(text.slice(start + 1, firstDrill)).toEqual(expect.arrayContaining(protocol.basis));
+});
+
 test('before starting, one tap begins preparation and carries the rendered revision', () => {
   const props = show(preparationOf(protocolFor(), { status: 'pending', revision: 1 }));
   expect(screen.getByTestId('preparation-status').props.children).toBe('Not started');

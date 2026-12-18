@@ -116,16 +116,15 @@ export function PreparationPanel({
         <Text style={styles.eyebrow}>PREPARATION</Text>
         <InfoTip term="PREPARATION" />
       </View>
-      <Text style={styles.title} accessibilityRole="header">Prepare for this session</Text>
+      {status !== 'pending' && (
+        <Text style={styles.title} accessibilityRole="header">Prepare for this session</Text>
+      )}
       <Text style={styles.meta} testID="preparation-estimate">
         {`About ${estimate} minute${estimate === 1 ? '' : 's'} · ${protocol.variant === 'standard' ? 'full protocol' : 'short protocol'}`}
       </Text>
       <Text style={styles.status} testID="preparation-status" accessibilityLiveRegion="polite">
         {PREPARATION_STATUS_LABEL[status]}
       </Text>
-      {protocol.basis.map((line) => (
-        <Text key={line} style={styles.body}>{line}</Text>
-      ))}
       {protocol.notes.map((line) => (
         <Text key={line} style={styles.note} accessibilityRole="alert" testID="preparation-note">{line}</Text>
       ))}
@@ -137,6 +136,9 @@ export function PreparationPanel({
         </View>
       )}
 
+      {protocol.basis.map((line) => (
+        <Text key={line} style={styles.body}>{line}</Text>
+      ))}
       <View style={styles.list} accessibilityLabel="Preparation items">
         {protocol.items.map((item, index) => {
           const record = items.find((candidate) => candidate.index === index);
