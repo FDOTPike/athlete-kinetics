@@ -725,16 +725,20 @@ final class AthleteKineticsUITests: XCTestCase {
       ("header-session", "Workout", "session-screen-shown"), ("header-library", "Library", "library-list"),
       ("header-athlete", "Profile", "athlete-screen-shown"),
     ]
+    // XCTest exposes the fixed controls as direct children of shell-root.
+    // In both attempts of 50281024379 the app-wide lookup after an audit
+    // took over 30 s and the previous screen stayed selected after the tap.
+    // Use the same scoped control for the gesture and the selection check.
+    let controls = element("shell-root").children(matching: .any)
     for (key, screen, marker) in destinations {
-      tap(key, screen)
+      let control = controls
+        .matching(NSPredicate(format: "identifier == %@", key)).firstMatch
+      wait(control, "\(screen) navigation control")
+      XCTAssertTrue(control.isHittable, "\(screen) navigation control is not hittable")
+      control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
       wait(element(marker), "the \(screen) screen marker (\(marker))")
       // Today and Plan share a screen marker, so the marker alone does not
       // prove the switch has rendered; the selected state must follow.
-      // XCTest exposes the tabs and header buttons as direct shell children.
-      // In run 50238936081, the app-wide query spent almost 30 s walking the
-      // Progress screen even though the tab was selected in the snapshot.
-      let control = element("shell-root").children(matching: .any)
-        .matching(NSPredicate(format: "identifier == %@", key)).firstMatch
       let selected = XCTWaiter.wait(for: [XCTNSPredicateExpectation(
         predicate: NSPredicate(format: "isSelected == true"), object: control)], timeout: 30)
       XCTAssertEqual(selected, .completed, "\(screen) control is not marked selected within 30 s of tapping it")
