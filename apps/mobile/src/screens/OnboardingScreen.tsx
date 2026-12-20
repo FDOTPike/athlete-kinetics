@@ -1,32 +1,15 @@
 /**
- * OnboardingScreen.tsx — first-run questionnaire, program-quality edition.
+ * OnboardingScreen.tsx — first-run questionnaire, 3-stage setup.
  *
- * The interview a real coach gives a new athlete. EIGHT screens for everyone:
- * welcome, goal, focus ("Is there an area that you want to work on?"),
- * experience, weekly logistics (days AND session length together), equipment
- * (presets first, customization collapsed until asked), limitations (one
- * explicit no/yes), review. The focus screen was added deliberately by the
- * owner (coaching work order 2, 2026-10-02) to the earlier seven-screen flow.
- *
- * One further screen appears ONLY when it is relevant: the detailed-target
- * screen, shown when the athlete says they have a specific target. An athlete
- * who skips it trains with the focus alone.
- *
- * The programming-science decisions that used to be screens (effort ceiling,
- * energy focus, load preference) ride the REVIEW screen as disclosed coach
- * defaults with an optional fine-tuning area: they are shown honestly, stay
- * editable later in the ATHLETE tab, and no longer tax every first run. A
- * beginner never sees the load choice at all — coach auto, with the
- * first-use explanation — per WO_FOUR_MODE_LOAD.
+ * Three short stages:
+ *   1. Goal & experience (name, objective, experience, optional focus/sport/target & 1RMs)
+ *   2. Your week, equipment & explicit Yes/No training notes gate
+ *   3. Editable review + first-week preview ending in one "Create program" action
+ *      (with a quiet "Skip for now" option and clearly isolated demo loader).
  *
  * Answers are held in a local draft and committed in a SINGLE
  * completeOnboarding() call — no partial profiles can ever be persisted by an
  * abandoned wizard, and Android back navigation only walks the draft back.
- *
- * Law 1: Zero hex literals in screen files — use theme tokens.
- * Law 2: Selected cards/chips = inverted white fill (textHi fill, ink0 text). NOT chalk.
- * Law 3: Zero red/amber/green anywhere.
- * Law 4: Touch targets >= 56pt.
  */
 import React, { useMemo, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
@@ -38,14 +21,19 @@ import {
   STANDARD_EQUIPMENT_ITEMS,
   SPECIALIST_EQUIPMENT_ITEMS,
   OBJECTIVES,
+  SELECTABLE_SCHEMA_TYPES,
   TRAINING_AGES,
   defaultLoadPreference,
+  defaultProgramDayIndices,
+  programFocuses,
   transitionLoadPreference,
   effortCue,
   effectiveRpeCeiling,
+  type BlockFocus,
   type EquipmentItem,
   type LoadPreference,
   type Objective,
+  type SchemaType,
   type TrainingAge,
   type UserProfile,
   validateSmartGoal,
@@ -54,10 +42,12 @@ import {
 import { theme } from '../theme/theme';
 import KeyboardAwareScrollView, { DEFAULT_KEYBOARD_EXTRA_SCROLL_HEIGHT } from '../components/KeyboardAwareScrollView';
 import InfoTip from '../components/InfoTip';
-import { useStore } from '../state/useStore';
+import { useStore, type TrainingProgramInput } from '../state/useStore';
 import { anchorDisplayName } from '../state/priorExperience';
+import { programChoiceDisclosure, recommendedProgramDefaults } from '../state/programDefaults';
+import { sessionFocusName } from '../state/sessionSummary';
 import { useSubViewBack } from '../navigation/navigation';
-import { CompactDescription, Chip, Stepper, QuietAction, PrimaryButton } from '../components/ui';
+import { CompactDescription, Chip, Disclosure, Stepper, QuietAction, PrimaryButton } from '../components/ui';
 import { OneRmRow, oneRmKeptKg, parseOneRmText } from '../components/OneRmRow';
 import {
   BALANCED_FOCUS_DRAFT,
@@ -166,8 +156,18 @@ const effortBlurb = (rpe: number): string => {
   return 'True max efforts allowed. Earn this one.';
 };
 
-type StepKey =
-  | 'welcome' | 'goal' | 'focus' | 'sport' | 'target' | 'experience' | 'maxes' | 'logistics' | 'equipment' | 'limits' | 'review';
+type StepKey = 'goal_experience' | 'week_equipment' | 'review';
+
+const SCHEMA_LABEL: Record<SchemaType, string> = {
+  LINEAR: 'Linear', WAVE: 'Undulating', STEP: 'Step loading', APRE: 'Autoregulated',
+};
+
+const ISO_WEEKDAY_SHORT = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+
+export interface OnboardingScreenProps {
+  /** Called when the athlete finishes onboarding via "Skip for now" instead of creating a program immediately. */
+  onSkipProgram?: () => void;
+}
 
 interface ChoiceRowProps {
   readonly label: string;
@@ -266,10 +266,12 @@ export const limitationNotesLine = (count: number): string =>
 export const ONBOARDING_FOOTER_MIN_HEIGHT =
   1 + theme.space[3] + theme.touch.min + (Platform.OS === 'ios' ? theme.space[4] : theme.space[3]);
 
-export default function OnboardingScreen(): React.JSX.Element {
+export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProps = {}): React.JSX.Element {
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= 1.3;
   const completeOnboarding = useStore((s) => s.completeOnboarding);
+  const previewTrainingProgram = useStore((s) => s.previewTrainingProgram);
+  const createTrainingProgram = useStore((s) => s.createTrainingProgram);
   const beginOnboardingDraft = useStore((s) => s.beginOnboardingDraft);
   const loadDemoAthlete = useStore((s) => s.loadDemoAthlete);
   // A refused save must never be silent: the store explains why, and the
@@ -403,24 +405,27 @@ export default function OnboardingScreen(): React.JSX.Element {
     setLoadPreferenceExplicit(true);
   };
 
-  // Eight screens for every athlete; the sport screen and the detailed-target
-  // screen each join only when the athlete asked for them, and the optional
-  // maxes screen joins from SOME MILEAGE up (issue #218).
-  const steps: StepKey[] = useMemo(
-    () => ['welcome', 'goal', 'focus', ...(wantsSport ? ['sport' as const] : []),
-      ...(wantsTarget ? ['target' as const] : []),
-      'experience', ...(asksMaxes ? ['maxes' as const] : []), 'logistics', 'equipment', 'limits', 'review'],
-    [wantsSport, wantsTarget, asksMaxes],
-  );
+  // Three short stages: (1) goal & experience, (2) week, equipment & explicit
+  // notes decision, (3) editable first-week review ending in "Create program".
+  const steps: StepKey[] = useMemo(() => ['goal_experience', 'week_equipment', 'review'], []);
   const step = steps[Math.min(stepIdx, steps.length - 1)];
   const isLast = step === 'review';
+  const [optionalFocusOpen, setOptionalFocusOpen] = useState(false);
+  const [optionalMaxesOpen, setOptionalMaxesOpen] = useState(false);
+  const [fineTuneOpen, setFineTuneOpen] = useState(false);
+  const recommended = useMemo(() => recommendedProgramDefaults(draft), [draft]);
+  const [programSchemaOverride, setProgramSchemaOverride] = useState<SchemaType | null>(null);
+  const [programBlockCountOverride, setProgramBlockCountOverride] = useState<number | null>(null);
+  const activeSchemaType: SchemaType = programSchemaOverride ?? recommended.schemaType;
+  const activeBlockCount: number = programBlockCountOverride ?? recommended.blockCount;
+
   const goTo = (key: StepKey): void => setStepIdx(Math.max(0, steps.indexOf(key)));
-  // EDIT on the review opens one screen; NEXT then returns to the review
-  // instead of walking every later screen again (Android walk 2026-11-03,
-  // ux-5). An edit that adds the sport or target screen walks into it first.
   const [editingFromReview, setEditingFromReview] = useState(false);
-  const editFromReview = (key: StepKey): void => {
+  const editFromReview = (key: StepKey, reveal?: 'focus' | 'maxes' | 'equipment'): void => {
     setEditingFromReview(true);
+    if (reveal === 'focus') setOptionalFocusOpen(true);
+    if (reveal === 'maxes') setOptionalMaxesOpen(true);
+    if (reveal === 'equipment') setShowCustomEquipment(true);
     goTo(key);
   };
   const goalValidation = useMemo(
@@ -429,71 +434,51 @@ export default function OnboardingScreen(): React.JSX.Element {
   );
   // A started target must be finished or explicitly skipped: a half-written
   // goal is never carried forward silently.
-  const targetGateOpen = step === 'target' && !goalValidation.ok;
+  const targetGateOpen = step === 'goal_experience' && wantsTarget && !goalValidation.ok;
   const skipTarget = (): void => {
-    // Removing the screen leaves the index pointing at the next one, which is
-    // right mid-interview. From an EDIT started on the review the index must be
-    // recomputed against the array WITHOUT this screen, or it lands one past
-    // the review (a "Step 10 of 9" counter and a dead first Back).
     setWantsTarget(false);
     setGoalFields(EMPTY_GOAL_FIELDS);
     setGoalExerciseId(null);
-    returnAfterReviewEditSkip('target');
+    if (editingFromReview && !(wantsSport && !sportValidation.ok)) {
+      setEditingFromReview(false);
+      goTo('review');
+    }
   };
   const sportValidation = useMemo(
     () => validateSportProfile(sportDraftFromFields(sportFields), today),
     [sportFields, today],
   );
   // Like the target: a started sport answer is finished or explicitly skipped.
-  const sportGateOpen = step === 'sport' && !sportValidation.ok;
+  const sportGateOpen = step === 'goal_experience' && wantsSport && !sportValidation.ok;
   const skipSport = (): void => {
     setWantsSport(false);
     setSportFields(EMPTY_SPORT_FIELDS);
-    returnAfterReviewEditSkip('sport');
+    if (editingFromReview && !(wantsTarget && !goalValidation.ok)) {
+      setEditingFromReview(false);
+      goTo('review');
+    }
   };
   // R5 (Round 2, ledger 0060): the limitations decision is REQUIRED. The
-  // athlete cannot leave this screen — NEXT stays disabled — until they have
+  // athlete cannot leave Stage 2 — NEXT stays disabled — until they have
   // explicitly chosen Yes or No. Silence is never an answer to a safety
   // question; a skip would silently claim "no limitations" in the profile.
-  const limitsGateOpen = step === 'limits' && limitsAnswered === null;
-  // A15-01: a skip during an EDIT from the review must present any OTHER
-  // optional answer that is still incomplete (one added moments ago on the
-  // focus screen) before returning to the review; otherwise review would carry
-  // an invalid answer and START TRAINING would be refused. When nothing is
-  // pending, land on the review's index in the reduced array and leave edit
-  // mode so NEXT walks normally.
-  const returnAfterReviewEditSkip = (removed: 'sport' | 'target'): void => {
-    if (!editingFromReview) return;
-    const remaining = steps.filter((key) => key !== removed);
-    const pending = remaining.findIndex((key) =>
-      (key === 'sport' && !sportValidation.ok) || (key === 'target' && !goalValidation.ok));
-    if (pending !== -1) {
-      setStepIdx(pending);
-      return;
-    }
-    setStepIdx(remaining.indexOf('review'));
-    setEditingFromReview(false);
-  };
+  const limitsGateOpen = step === 'week_equipment' && limitsAnswered === null;
 
   const goNext = (): void => {
     commitPendingMaxes();
-    if (!editingFromReview) {
-      // Relative to the step this press was rendered for, not a functional
-      // update: two presses sent before a re-render advance one step, not two
-      // (Android walk W7-1, issue #152).
-      setStepIdx(Math.min(steps.length - 1, stepIdx + 1));
+    if (editingFromReview) {
+      if (step === 'goal_experience' && limitsAnswered === null) {
+        setStepIdx(1);
+        return;
+      }
+      setEditingFromReview(false);
+      goTo('review');
       return;
     }
-    // Any later sport or target screen still unanswered comes first, even
-    // when an answered one sits between (a valid sport before a new target).
-    const unansweredIdx = steps.findIndex((key, i) => i > stepIdx
-      && ((key === 'sport' && !sportValidation.ok) || (key === 'target' && !goalValidation.ok)));
-    if (unansweredIdx !== -1) {
-      setStepIdx(unansweredIdx);
-      return;
-    }
-    setEditingFromReview(false);
-    goTo('review');
+    // Relative to the step this press was rendered for, not a functional
+    // update: two presses sent before a re-render advance one step, not two
+    // (Android walk W7-1, issue #152).
+    setStepIdx(Math.min(steps.length - 1, stepIdx + 1));
   };
 
   /** Truthful preset state: a preset chip reads selected only when the draft
@@ -516,7 +501,75 @@ export default function OnboardingScreen(): React.JSX.Element {
           : { region: line, note: '' };
       });
 
-  const finish = (): void => {
+  const programInput = useMemo<TrainingProgramInput>(() => {
+    const dayIndices = [...defaultProgramDayIndices(draft.weekly_frequency)];
+    const focuses = programFocuses(draft.objective, dayIndices.length);
+    return {
+      horizon: { kind: 'weeks', blockCount: activeBlockCount },
+      schemaType: activeSchemaType,
+      scheduleMode: 'iso_weekday',
+      dayIndices,
+      days: dayIndices.map((dayIndex, i) => ({
+        dayIndex,
+        focus: (focuses[i] ?? 'full') as BlockFocus,
+      })),
+      movementPreferences: [],
+      slotOverrides: [],
+      routineAssignments: [],
+    };
+  }, [draft.weekly_frequency, draft.objective, activeBlockCount, activeSchemaType]);
+
+  const draftFirstWeekPreview = useMemo(() => {
+    if (step !== 'review' || typeof previewTrainingProgram !== 'function') return null;
+    try {
+      const draftProfile: UserProfile = {
+        ...draft,
+        injury_flags: parseNotes(injuryText),
+        mobility_limits: parseNotes(mobilityText),
+      };
+      const draftGoalMovementOverride = wantsTarget
+        && goalValidation.ok
+        && GOAL_EXERCISE_METRICS.has(goalFields.metricId)
+        && goalExerciseId !== null
+        ? { movementId: goalExerciseId, goalLabel: goalValidation.goal.specificOutcome }
+        : null;
+      const preview = previewTrainingProgram({
+        ...programInput,
+        draftProfileOverride: draftProfile,
+        draftFocusOverride: { bundleId: focus.bundleId, muscles: focus.muscles },
+        draftSportOverride: wantsSport ? sportDraftFromFields(sportFields) : null,
+        draftGoalMovementOverride,
+        draftPriorExperienceMovementIds: declaredMovementIds,
+      });
+      return preview?.plan?.sessions?.filter((s) => s.week_index === 1) ?? null;
+    } catch {
+      return null;
+    }
+  }, [
+    step,
+    previewTrainingProgram,
+    programInput,
+    draft,
+    injuryText,
+    mobilityText,
+    focus,
+    wantsSport,
+    sportFields,
+    wantsTarget,
+    goalValidation,
+    goalFields.metricId,
+    goalExerciseId,
+    declaredMovementIds,
+  ]);
+
+  const finish = (createProgram: boolean): void => {
+    const mergedMaxDraft = { ...maxDraft };
+    for (const [movementId, text] of Object.entries(pendingMaxText.current)) {
+      const kg = parseOneRmText(text);
+      if (kg === null) delete mergedMaxDraft[Number(movementId)];
+      else mergedMaxDraft[Number(movementId)] = oneRmKeptKg(kg);
+    }
+    commitPendingMaxes();
     setSaveAttempted(true);
     completeOnboarding(
       { ...draft, injury_flags: parseNotes(injuryText), mobility_limits: parseNotes(mobilityText) },
@@ -532,11 +585,21 @@ export default function OnboardingScreen(): React.JSX.Element {
         // A beginner is never asked; maxes typed before switching to NEW TO
         // THIS are not saved.
         oneRepMaxes: asksMaxes
-          ? Object.entries(maxDraft).map(([movementId, kg]) => ({ movementId: Number(movementId), kg }))
+          ? Object.entries(mergedMaxDraft).map(([movementId, kg]) => ({ movementId: Number(movementId), kg }))
           : [],
         priorExperienceMovementIds: declaredMovementIds,
       },
     );
+    if (!createProgram) {
+      onSkipProgram?.();
+      return;
+    }
+    const latest = typeof useStore.getState === 'function' ? useStore.getState() : null;
+    const savedOk = latest === null || (latest.onboarded && latest.error === null);
+    if (savedOk && typeof createTrainingProgram === 'function'
+      && (latest === null || (latest.block === null && latest.program === null))) {
+      createTrainingProgram(programInput);
+    }
   };
 
   const finishWithDemo = (): void => {
@@ -589,369 +652,375 @@ export default function OnboardingScreen(): React.JSX.Element {
         contentContainerStyle={[styles.bodyContent, largeText && styles.bodyContentLargeText]}
         extraScrollHeight={DEFAULT_KEYBOARD_EXTRA_SCROLL_HEIGHT + footerHeight}
       >
-        {step === 'welcome' && (
-          <View>
-            <Text style={[styles.h1, largeText && styles.h1LargeText]}>YOUR COACH.{'\n'}IN YOUR POCKET.{'\n'}OFFLINE.</Text>
-            <Text style={[styles.p, largeText && styles.pLargeText]}>
-              A few quick questions build your profile. Everything stays on this
-              phone — no account, no cloud, nothing leaves the device.
-            </Text>
-            <Text style={[styles.fieldLabel, largeText && styles.fieldLabelLargeText]}>WHAT SHOULD I CALL YOU?</Text>
-            <TextInput
-              disableFullscreenUI
-              style={styles.nameInput}
-              value={name}
-              onChangeText={setName}
-              placeholder="Your name"
-              placeholderTextColor={theme.color.textLow}
-              maxLength={24}
-              accessibilityLabel="Your name"
-            />
-            {!IS_BETA_BUILD && (
-              <>
-                <QuietAction
-                  label="Just exploring? Load the demo athlete →"
-                  onPress={finishWithDemo}
-                  accessibilityLabel="Skip the questionnaire and load the demo athlete"
-                  style={[styles.demoLink, largeText && styles.demoLinkLargeText]}
-                />
-                {demoNotice !== null && (
-                  <Text style={styles.p} accessibilityLiveRegion="polite">
-                    {demoNotice}
-                  </Text>
-                )}
-              </>
-            )}
-          </View>
-        )}
-
-        {step === 'goal' && (
-          <View style={styles.cardGroup}>
-            <Text style={styles.h2}>WHAT ARE WE TRAINING FOR?</Text>
-            <Text style={styles.pDim}>You can change your goals at any time in Athlete Profile.</Text>
-            {OBJECTIVES.map((o) => (
-              <ChoiceRow
-                key={o}
-                label={OBJECTIVE_COPY[o].label}
-                description={OBJECTIVE_COPY[o].blurb}
-                selected={draft.objective === o}
-                onSelect={() => patch({ objective: o })}
-                accessibilityLabel={`${OBJECTIVE_COPY[o].label}. ${OBJECTIVE_COPY[o].blurb}`}
+        {step === 'goal_experience' && (
+          <View style={styles.stageSections}>
+            <View>
+              <Text style={[styles.h1, largeText && styles.h1LargeText]}>YOUR COACH.{'\n'}IN YOUR POCKET.{'\n'}OFFLINE.</Text>
+              <Text style={[styles.p, largeText && styles.pLargeText]}>
+                A few quick questions build your profile. Everything stays on this
+                phone — no account, no cloud, nothing leaves the device.
+              </Text>
+              <Text style={[styles.fieldLabel, largeText && styles.fieldLabelLargeText]}>WHAT SHOULD I CALL YOU?</Text>
+              <TextInput
+                disableFullscreenUI
+                style={styles.nameInput}
+                value={name}
+                onChangeText={setName}
+                placeholder="Your name"
+                placeholderTextColor={theme.color.textLow}
+                maxLength={24}
+                accessibilityLabel="Your name"
               />
-            ))}
-          </View>
-        )}
+              {!IS_BETA_BUILD && (
+                <>
+                  <QuietAction
+                    label="Just exploring? Load the demo athlete →"
+                    onPress={finishWithDemo}
+                    accessibilityLabel="Skip the questionnaire and load the demo athlete"
+                    style={[styles.demoLink, largeText && styles.demoLinkLargeText]}
+                  />
+                  {demoNotice !== null && (
+                    <Text style={styles.p} accessibilityLiveRegion="polite">
+                      {demoNotice}
+                    </Text>
+                  )}
+                </>
+              )}
+            </View>
 
-        {step === 'focus' && (
-          <View>
-            <FocusPicker
-              value={focus}
-              onChange={setFocus}
-              showMuscles={showFocusMuscles}
-              onToggleMuscles={() => setShowFocusMuscles((visible) => !visible)}
-            />
-            <Text style={styles.fieldLabel}>A SPORT? (OPTIONAL)</Text>
-            {draft.objective === 'hybrid' && (
-              <Text style={styles.pDim} testID="onboarding-hybrid-sport-note">
-                {HYBRID_SPORT_NOTE}
-              </Text>
-            )}
-            <Chip
-              testID="onboarding-wants-sport"
-              wrap
-              label="I PLAY OR COMPETE IN A SPORT — plan the gym around it"
-              selected={wantsSport}
-              onPress={() => setWantsSport((value) => !value)}
-              accessibilityLabel={wantsSport
-                ? 'I play or compete in a sport. One more screen will ask about it.'
-                : 'I play or compete in a sport. Adds one screen.'}
-              style={styles.cardChip}
-            />
-            <Text style={styles.fieldLabel}>A SPECIFIC TARGET? (OPTIONAL)</Text>
-            <Chip
-              testID="onboarding-wants-target"
-              wrap
-              label="I ALSO HAVE A SPECIFIC TARGET — a number and a date I want to reach"
-              selected={wantsTarget}
-              onPress={() => setWantsTarget((value) => !value)}
-              accessibilityLabel={wantsTarget
-                ? 'I also have a specific target. One more screen will ask for it.'
-                : 'I also have a specific target. Adds one screen.'}
-              style={styles.cardChip}
-            />
-            <Text style={styles.pDim}>
-              You can skip this and train with the focus only. A target can be added later in Athlete Profile.
-            </Text>
-          </View>
-        )}
-
-        {step === 'sport' && (
-          <View>
-            <Text style={styles.h2}>{SPORT_QUESTION.toUpperCase()}</Text>
-            {draft.objective === 'hybrid' && (
-              <Text style={styles.pDim} testID="onboarding-hybrid-sport-step-note">
-                {HYBRID_SPORT_NOTE}
-              </Text>
-            )}
-            <SportEditor fields={sportFields} onChange={setSportFields} today={today} />
-            <QuietAction
-              label="Skip this — plan general gym training"
-              onPress={skipSport}
-              accessibilityLabel="Skip the sport questions and plan general gym training"
-              testID="onboarding-skip-sport"
-            />
-          </View>
-        )}
-
-        {step === 'target' && (
-          <View>
-            <Text style={styles.h2}>YOUR TARGET</Text>
-            <Text style={styles.pDim}>You can change your goals at any time in Athlete Profile.</Text>
-            <GoalEditor fields={goalFields} onChange={setGoalFields} today={today} trainingAge={draft.training_age}
-              exercise={{ movements, movementId: goalExerciseId, onChange: setGoalExerciseId }} />
-            <QuietAction
-              label="Skip this — train with the focus only"
-              onPress={skipTarget}
-              accessibilityLabel="Skip the detailed target and train with the focus only"
-              testID="onboarding-skip-target"
-            />
-          </View>
-        )}
-
-        {step === 'experience' && (
-          <View style={styles.cardGroup}>
-            <Text style={styles.h2}>HOW LONG HAVE YOU BEEN TRAINING?</Text>
-            <Text style={styles.pDim}>Choose the option that feels closest. You can change it later.</Text>
-            {TRAINING_AGES.map((a) => (
-              <ChoiceRow
-                key={a}
-                label={AGE_COPY[a].label}
-                description={AGE_COPY[a].blurb}
-                selected={draft.training_age === a}
-                onSelect={() => selectTrainingAge(a)}
-                infoTerm={AGE_COPY[a].label}
-                accessibilityLabel={`${AGE_COPY[a].label}. ${AGE_COPY[a].blurb}`}
-              />
-            ))}
-          </View>
-        )}
-
-        {step === 'maxes' && (
-          <View testID="onboarding-maxes-step">
-            <Text style={styles.h2}>YOUR ONE-REP MAXES (OPTIONAL)</Text>
-            <Text style={styles.pDim}>
-              If you know the most you can lift once on any of these, enter it and SESSION shows target kilograms for that lift. Leave any blank. You can add or change them later in Profile.
-            </Text>
-            {BIG4_LIFTS.map(({ name: liftName, label }) => {
-              const movement = movements.find((m) => m.name === liftName);
-              if (movement === undefined) return null;
-              return (
-                <OneRmRow
-                  key={liftName}
-                  label={label}
-                  valueKg={maxDraft[movement.movement_id]}
-                  onChange={(kg) => setMax(movement.movement_id, kg)}
-                  onTextChange={(text) => { pendingMaxText.current[movement.movement_id] = text; }}
-                />
-              );
-            })}
-            <QuietAction
-              label="Skip for now"
-              onPress={() => {
-                pendingMaxText.current = {};
-                setMaxDraft({});
-                goNext();
-              }}
-              accessibilityLabel="Skip one-rep maxes for now"
-              testID="onboarding-maxes-skip"
-            />
-          </View>
-        )}
-
-        {step === 'logistics' && (
-          <View>
-            <Text style={styles.h2}>YOUR WEEK</Text>
-            <Stepper
-              label="TRAINING DAYS PER WEEK"
-              value={String(draft.weekly_frequency)}
-              onDecrement={() => { setWeekEdited(true); patch({ weekly_frequency: Math.max(1, draft.weekly_frequency - 1) }); }}
-              onIncrement={() => { setWeekEdited(true); patch({ weekly_frequency: Math.min(7, draft.weekly_frequency + 1) }); }}
-              style={styles.stepperBlock}
-            />
-            <Stepper
-              label="MINUTES IN A SESSION, TOPS"
-              value={`${draft.session_duration_cap_min} min`}
-              onDecrement={() => { setWeekEdited(true); patch({ session_duration_cap_min: Math.max(15, draft.session_duration_cap_min - 15) }); }}
-              onIncrement={() => { setWeekEdited(true); patch({ session_duration_cap_min: Math.min(240, draft.session_duration_cap_min + 15) }); }}
-              style={styles.stepperBlock}
-            />
-            {!weekEdited && (
-              <Text style={styles.pDim} testID="onboarding-week-suggestion">
-                {`Suggested for ${AGE_COPY[draft.training_age].label}: ${draft.weekly_frequency} days a week, up to ${draft.session_duration_cap_min} minutes each. Change it to fit your week.`}
-              </Text>
-            )}
-            <Text style={styles.pDim}>
-              Choose a week that feels manageable. A realistic ceiling beats an optimistic one. You can change this later in Athlete Profile.
-            </Text>
-          </View>
-        )}
-
-        {step === 'equipment' && (
-          <View>
-            <Text style={styles.h2}>WHAT CAN YOU GET YOUR HANDS ON?</Text>
-            <View style={styles.choiceGroup}>
-              {(['full_gym', 'home_basic', 'minimal'] as const).map((p) => (
+            <View style={styles.cardGroup}>
+              <Text style={styles.h2}>WHAT ARE WE TRAINING FOR?</Text>
+              <Text style={styles.pDim}>You can change your goals at any time in Athlete Profile.</Text>
+              {OBJECTIVES.map((o) => (
                 <ChoiceRow
-                  key={p}
-                  label={PRESET_COPY[p].label}
-                  description={PRESET_COPY[p].blurb}
-                  selected={presetSelected(p)}
-                  onSelect={() => patch({ equipment_inventory: [...EQUIPMENT_PRESETS[p]] })}
-                  infoTerm={PRESET_COPY[p].label}
-                  accessibilityLabel={`${PRESET_COPY[p].label}. ${PRESET_COPY[p].blurb}`}
+                  key={o}
+                  label={OBJECTIVE_COPY[o].label}
+                  description={OBJECTIVE_COPY[o].blurb}
+                  selected={draft.objective === o}
+                  onSelect={() => patch({ objective: o })}
+                  accessibilityLabel={`${OBJECTIVE_COPY[o].label}. ${OBJECTIVE_COPY[o].blurb}`}
                 />
               ))}
             </View>
-            <Text style={styles.pDim}>
-              Pick the closest setup. Need something more specific? Customize below.
-            </Text>
-            <QuietAction
-              label={showCustomEquipment ? 'Hide customization' : 'Customize your setup'}
-              onPress={() => setShowCustomEquipment((v) => !v)}
-              accessibilityLabel={showCustomEquipment ? 'Hide equipment customization' : 'Customize equipment'}
-            />
-            {showCustomEquipment && (
-              <View>
-                <View style={styles.choiceGroup}>
-                  {STANDARD_EQUIPMENT_ITEMS.map((item) => {
-                    const owned = draft.equipment_inventory.includes(item);
-                    return (
-                      <ChoiceRow
-                        key={item}
-                        label={EQUIPMENT_LABEL[item]}
-                        description={EQUIPMENT_DESCRIPTION[item]}
-                        selected={owned}
-                        onSelect={() => toggleEquipment(item)}
-                        infoTerm={EQUIPMENT_LABEL[item]}
-                        accessibilityLabel={`${EQUIPMENT_LABEL[item]}. ${EQUIPMENT_DESCRIPTION[item]}`}
-                      />
-                    );
-                  })}
-                </View>
-                {/* Specialist equipment is a SEPARATE, explicit opt-in: no preset and
-                    no default ever grants it, so movements needing it stay
-                    teaching-only until it is deliberately selected here. */}
-                <Text style={styles.fieldLabel} accessibilityRole="header">SPECIALIST</Text>
-                <View style={styles.choiceGroup}>
-                  {SPECIALIST_EQUIPMENT_ITEMS.map((item) => {
-                    const owned = draft.equipment_inventory.includes(item);
-                    return (
-                      <ChoiceRow
-                        key={item}
-                        label={EQUIPMENT_LABEL[item]}
-                        description={EQUIPMENT_DESCRIPTION[item]}
-                        selected={owned}
-                        onSelect={() => toggleEquipment(item)}
-                        infoTerm={EQUIPMENT_LABEL[item]}
-                        accessibilityLabel={`Specialist equipment ${EQUIPMENT_LABEL[item]}. ${EQUIPMENT_DESCRIPTION[item]}`}
-                      />
-                    );
-                  })}
-                </View>
-                <Text style={styles.pDim}>
-                  The coach only ever prescribes movements your equipment allows.
-                  Specialist items stay off unless you turn them on.
+
+            <View style={styles.cardGroup}>
+              <Text style={styles.h2}>HOW LONG HAVE YOU BEEN TRAINING?</Text>
+              <Text style={styles.pDim}>Choose the option that feels closest. You can change it later.</Text>
+              {TRAINING_AGES.map((a) => (
+                <ChoiceRow
+                  key={a}
+                  label={AGE_COPY[a].label}
+                  description={AGE_COPY[a].blurb}
+                  selected={draft.training_age === a}
+                  onSelect={() => selectTrainingAge(a)}
+                  infoTerm={AGE_COPY[a].label}
+                  accessibilityLabel={`${AGE_COPY[a].label}. ${AGE_COPY[a].blurb}`}
+                />
+              ))}
+            </View>
+
+            <Disclosure
+              label="Focus, sport and target (optional)"
+              open={optionalFocusOpen || wantsSport || wantsTarget}
+              onOpenChange={setOptionalFocusOpen}
+              testID="onboarding-optional-focus"
+            >
+              <FocusPicker
+                value={focus}
+                onChange={setFocus}
+                showMuscles={showFocusMuscles}
+                onToggleMuscles={() => setShowFocusMuscles((visible) => !visible)}
+              />
+              <Text style={styles.fieldLabel}>A SPORT? (OPTIONAL)</Text>
+              {draft.objective === 'hybrid' && (
+                <Text style={styles.pDim} testID="onboarding-hybrid-sport-note">
+                  {HYBRID_SPORT_NOTE}
                 </Text>
-              </View>
-            )}
-            {(declarationOptions.anchors.length > 0 || declarationOptions.basicMovementIds.length > 0) && (
-              <View testID="onboarding-prior-experience">
-                <Text style={styles.fieldLabel} accessibilityRole="header">HAVE YOU TRAINED THESE BEFORE? (OPTIONAL)</Text>
-                <Text style={styles.pDim}>
-                  Tap each one you have trained before and it can be in your plan. This is your own statement
-                  about your training history, not a coaching assessment. If you leave them, your plan starts
-                  with the movements that lead up to them.
-                </Text>
-                <View style={styles.choiceGroup}>
-                  {declarationOptions.anchors.map((anchor) => (
-                    <Chip
-                      key={anchor.movementId}
-                      wrap
-                      label={`I have trained ${anchorDisplayName(anchor.name)} before`}
-                      selected={declaredAnchorIds.includes(anchor.movementId)}
-                      onPress={() => toggleDeclaredAnchor(anchor.movementId)}
-                      accessibilityLabel={`I have trained ${anchorDisplayName(anchor.name)} before`}
-                      testID={`onboarding-declare-${anchor.movementId}`}
-                    />
-                  ))}
-                  {declarationOptions.basicMovementIds.length > 0 && (
-                    <Chip
-                      wrap
-                      label="I have done planks, carries and bodyweight basics before"
-                      selected={declaredBasics}
-                      onPress={() => setDeclaredBasics((value) => !value)}
-                      accessibilityLabel="I have done planks, carries and bodyweight basics before"
-                      testID="onboarding-declare-basics"
-                    />
+              )}
+              <Chip
+                testID="onboarding-wants-sport"
+                wrap
+                label="I PLAY OR COMPETE IN A SPORT — plan the gym around it"
+                selected={wantsSport}
+                onPress={() => setWantsSport((value) => !value)}
+                accessibilityLabel={wantsSport
+                  ? 'I play or compete in a sport. Sport questions shown below.'
+                  : 'I play or compete in a sport. Opens sport questions.'}
+                style={styles.cardChip}
+              />
+              {wantsSport && (
+                <View>
+                  <Text style={styles.h2}>{SPORT_QUESTION.toUpperCase()}</Text>
+                  {draft.objective === 'hybrid' && (
+                    <Text style={styles.pDim} testID="onboarding-hybrid-sport-step-note">
+                      {HYBRID_SPORT_NOTE}
+                    </Text>
                   )}
+                  <SportEditor fields={sportFields} onChange={setSportFields} today={today} />
+                  <QuietAction
+                    label="Skip this — plan general gym training"
+                    onPress={skipSport}
+                    accessibilityLabel="Skip the sport questions and plan general gym training"
+                    testID="onboarding-skip-sport"
+                  />
                 </View>
-              </View>
+              )}
+              <Text style={styles.fieldLabel}>A SPECIFIC TARGET? (OPTIONAL)</Text>
+              <Chip
+                testID="onboarding-wants-target"
+                wrap
+                label="I ALSO HAVE A SPECIFIC TARGET — a number and a date I want to reach"
+                selected={wantsTarget}
+                onPress={() => setWantsTarget((value) => !value)}
+                accessibilityLabel={wantsTarget
+                  ? 'I also have a specific target. Target fields shown below.'
+                  : 'I also have a specific target. Opens target fields.'}
+                style={styles.cardChip}
+              />
+              {wantsTarget ? (
+                <View>
+                  <Text style={styles.h2}>YOUR TARGET</Text>
+                  <GoalEditor fields={goalFields} onChange={setGoalFields} today={today} trainingAge={draft.training_age}
+                    exercise={{ movements, movementId: goalExerciseId, onChange: setGoalExerciseId }} />
+                  <QuietAction
+                    label="Skip this — train with the focus only"
+                    onPress={skipTarget}
+                    accessibilityLabel="Skip the detailed target and train with the focus only"
+                    testID="onboarding-skip-target"
+                  />
+                </View>
+              ) : (
+                <Text style={styles.pDim}>
+                  You can skip this and train with the focus only. A target can be added later in Athlete Profile.
+                </Text>
+              )}
+            </Disclosure>
+
+            {asksMaxes && (
+              <Disclosure
+                label="One-rep maxes (optional)"
+                open={optionalMaxesOpen}
+                onOpenChange={(open) => {
+                  if (!open) commitPendingMaxes();
+                  setOptionalMaxesOpen(open);
+                }}
+                testID="onboarding-optional-maxes"
+              >
+                <View testID="onboarding-maxes-step">
+                  <Text style={styles.pDim}>
+                    If you know the most you can lift once on any of these, enter it and SESSION shows target kilograms for that lift. Leave any blank. You can add or change them later in Profile.
+                  </Text>
+                  {BIG4_LIFTS.map(({ name: liftName, label }) => {
+                    const movement = movements.find((m) => m.name === liftName);
+                    if (movement === undefined) return null;
+                    return (
+                      <OneRmRow
+                        key={liftName}
+                        label={label}
+                        valueKg={maxDraft[movement.movement_id]}
+                        onChange={(kg) => setMax(movement.movement_id, kg)}
+                        onTextChange={(text) => { pendingMaxText.current[movement.movement_id] = text; }}
+                      />
+                    );
+                  })}
+                  <QuietAction
+                    label="Skip for now"
+                    onPress={() => {
+                      pendingMaxText.current = {};
+                      setMaxDraft({});
+                      setOptionalMaxesOpen(false);
+                    }}
+                    accessibilityLabel="Skip one-rep maxes for now"
+                    testID="onboarding-maxes-skip"
+                  />
+                </View>
+              </Disclosure>
             )}
           </View>
         )}
 
-        {step === 'limits' && (
-          <View>
-            <Text style={styles.h2}>ANY TRAINING NOTES TO RECORD?</Text>
-            <Text style={styles.pDim}>
-              Optional notes for your records. These notes do not change the coach&apos;s
-              recommendations or replace medical advice.
-            </Text>
-            <View style={styles.cardGroup}>
-              <Chip
-                wrap
-                label="NO — NOTHING TO NOTE"
-                selected={limitsAnswered === false}
-                onPress={() => answerLimits(false)}
-                accessibilityLabel="No, nothing to note"
-                style={styles.cardChip}
+        {step === 'week_equipment' && (
+          <View style={styles.stageSections}>
+            <View>
+              <Text style={styles.h2}>YOUR WEEK</Text>
+              <Stepper
+                label="TRAINING DAYS PER WEEK"
+                value={String(draft.weekly_frequency)}
+                onDecrement={() => { setWeekEdited(true); patch({ weekly_frequency: Math.max(1, draft.weekly_frequency - 1) }); }}
+                onIncrement={() => { setWeekEdited(true); patch({ weekly_frequency: Math.min(7, draft.weekly_frequency + 1) }); }}
+                style={styles.stepperBlock}
               />
-              <Chip
-                wrap
-                label="YES — LET ME ADD NOTES"
-                selected={limitsAnswered === true}
-                onPress={() => answerLimits(true)}
-                accessibilityLabel="Yes, let me add notes"
-                style={styles.cardChip}
+              <Stepper
+                label="MINUTES IN A SESSION, TOPS"
+                value={`${draft.session_duration_cap_min} min`}
+                onDecrement={() => { setWeekEdited(true); patch({ session_duration_cap_min: Math.max(15, draft.session_duration_cap_min - 15) }); }}
+                onIncrement={() => { setWeekEdited(true); patch({ session_duration_cap_min: Math.min(240, draft.session_duration_cap_min + 15) }); }}
+                style={styles.stepperBlock}
               />
+              {!weekEdited && (
+                <Text style={styles.pDim} testID="onboarding-week-suggestion">
+                  {`Suggested for ${AGE_COPY[draft.training_age].label}: ${draft.weekly_frequency} days a week, up to ${draft.session_duration_cap_min} minutes each. Change it to fit your week.`}
+                </Text>
+              )}
+              <Text style={styles.pDim}>
+                Choose a week that feels manageable. A realistic ceiling beats an optimistic one. You can change this later in Athlete Profile.
+              </Text>
             </View>
-            {limitsAnswered === true && (
-              <View>
-                <Text style={styles.fieldLabel}>PAST INJURIES</Text>
-                <Text style={styles.pDim}>One per line, like &quot;knee: old ACL repair, 2019&quot;.</Text>
-                <TextInput
-                  disableFullscreenUI
-                  style={styles.notesInput}
-                  value={injuryText}
-                  onChangeText={setInjuryText}
-                  multiline
-                  placeholder="shoulder: dislocated 2023"
-                  placeholderTextColor={theme.color.textLow}
-                  accessibilityLabel="Past injuries, one per line as region colon note"
+
+            <View>
+              <Text style={styles.h2}>WHAT CAN YOU GET YOUR HANDS ON?</Text>
+              <View style={styles.choiceGroup}>
+                {(['full_gym', 'home_basic', 'minimal'] as const).map((p) => (
+                  <ChoiceRow
+                    key={p}
+                    label={PRESET_COPY[p].label}
+                    description={PRESET_COPY[p].blurb}
+                    selected={presetSelected(p)}
+                    onSelect={() => patch({ equipment_inventory: [...EQUIPMENT_PRESETS[p]] })}
+                    infoTerm={PRESET_COPY[p].label}
+                    accessibilityLabel={`${PRESET_COPY[p].label}. ${PRESET_COPY[p].blurb}`}
+                  />
+                ))}
+              </View>
+              <Text style={styles.pDim}>
+                Pick the closest setup. Need something more specific? Customize below.
+              </Text>
+              <QuietAction
+                label={showCustomEquipment ? 'Hide customization' : 'Customize your setup'}
+                onPress={() => setShowCustomEquipment((v) => !v)}
+                accessibilityLabel={showCustomEquipment ? 'Hide equipment customization' : 'Customize equipment'}
+              />
+              {showCustomEquipment && (
+                <View>
+                  <View style={styles.choiceGroup}>
+                    {STANDARD_EQUIPMENT_ITEMS.map((item) => {
+                      const owned = draft.equipment_inventory.includes(item);
+                      return (
+                        <ChoiceRow
+                          key={item}
+                          label={EQUIPMENT_LABEL[item]}
+                          description={EQUIPMENT_DESCRIPTION[item]}
+                          selected={owned}
+                          onSelect={() => toggleEquipment(item)}
+                          infoTerm={EQUIPMENT_LABEL[item]}
+                          accessibilityLabel={`${EQUIPMENT_LABEL[item]}. ${EQUIPMENT_DESCRIPTION[item]}`}
+                        />
+                      );
+                    })}
+                  </View>
+                  {/* Specialist equipment is a SEPARATE, explicit opt-in: no preset and
+                      no default ever grants it, so movements needing it stay
+                      teaching-only until it is deliberately selected here. */}
+                  <Text style={styles.fieldLabel} accessibilityRole="header">SPECIALIST</Text>
+                  <View style={styles.choiceGroup}>
+                    {SPECIALIST_EQUIPMENT_ITEMS.map((item) => {
+                      const owned = draft.equipment_inventory.includes(item);
+                      return (
+                        <ChoiceRow
+                          key={item}
+                          label={EQUIPMENT_LABEL[item]}
+                          description={EQUIPMENT_DESCRIPTION[item]}
+                          selected={owned}
+                          onSelect={() => toggleEquipment(item)}
+                          infoTerm={EQUIPMENT_LABEL[item]}
+                          accessibilityLabel={`Specialist equipment ${EQUIPMENT_LABEL[item]}. ${EQUIPMENT_DESCRIPTION[item]}`}
+                        />
+                      );
+                    })}
+                  </View>
+                  <Text style={styles.pDim}>
+                    The coach only ever prescribes movements your equipment allows.
+                    Specialist items stay off unless you turn them on.
+                  </Text>
+                </View>
+              )}
+              {(declarationOptions.anchors.length > 0 || declarationOptions.basicMovementIds.length > 0) && (
+                <View testID="onboarding-prior-experience">
+                  <Text style={styles.fieldLabel} accessibilityRole="header">HAVE YOU TRAINED THESE BEFORE? (OPTIONAL)</Text>
+                  <Text style={styles.pDim}>
+                    Tap each one you have trained before and it can be in your plan. This is your own statement
+                    about your training history, not a coaching assessment. If you leave them, your plan starts
+                    with the movements that lead up to them.
+                  </Text>
+                  <View style={styles.choiceGroup}>
+                    {declarationOptions.anchors.map((anchor) => (
+                      <Chip
+                        key={anchor.movementId}
+                        wrap
+                        label={`I have trained ${anchorDisplayName(anchor.name)} before`}
+                        selected={declaredAnchorIds.includes(anchor.movementId)}
+                        onPress={() => toggleDeclaredAnchor(anchor.movementId)}
+                        accessibilityLabel={`I have trained ${anchorDisplayName(anchor.name)} before`}
+                        testID={`onboarding-declare-${anchor.movementId}`}
+                      />
+                    ))}
+                    {declarationOptions.basicMovementIds.length > 0 && (
+                      <Chip
+                        wrap
+                        label="I have done planks, carries and bodyweight basics before"
+                        selected={declaredBasics}
+                        onPress={() => setDeclaredBasics((value) => !value)}
+                        accessibilityLabel="I have done planks, carries and bodyweight basics before"
+                        testID="onboarding-declare-basics"
+                      />
+                    )}
+                  </View>
+                </View>
+              )}
+            </View>
+
+            <View>
+              <Text style={styles.h2}>ANY TRAINING NOTES TO RECORD?</Text>
+              <Text style={styles.pDim}>
+                Optional notes for your records. These notes do not change the coach&apos;s
+                recommendations or replace medical advice.
+              </Text>
+              <View style={styles.cardGroup}>
+                <Chip
+                  wrap
+                  label="NO — NOTHING TO NOTE"
+                  selected={limitsAnswered === false}
+                  onPress={() => answerLimits(false)}
+                  accessibilityLabel="No, nothing to note"
+                  style={styles.cardChip}
                 />
-                <Text style={styles.fieldLabel}>MOBILITY LIMITS</Text>
-                <TextInput
-                  disableFullscreenUI
-                  style={styles.notesInput}
-                  value={mobilityText}
-                  onChangeText={setMobilityText}
-                  multiline
-                  placeholder="ankles: can't hit depth without heel lift"
-                  placeholderTextColor={theme.color.textLow}
-                  accessibilityLabel="Mobility limits, one per line as region colon note"
+                <Chip
+                  wrap
+                  label="YES — LET ME ADD NOTES"
+                  selected={limitsAnswered === true}
+                  onPress={() => answerLimits(true)}
+                  accessibilityLabel="Yes, let me add notes"
+                  style={styles.cardChip}
                 />
               </View>
-            )}
+              {limitsAnswered === true && (
+                <View>
+                  <Text style={styles.fieldLabel}>PAST INJURIES</Text>
+                  <Text style={styles.pDim}>One per line, like &quot;knee: old ACL repair, 2019&quot;.</Text>
+                  <TextInput
+                    disableFullscreenUI
+                    style={styles.notesInput}
+                    value={injuryText}
+                    onChangeText={setInjuryText}
+                    multiline
+                    placeholder="shoulder: dislocated 2023"
+                    placeholderTextColor={theme.color.textLow}
+                    accessibilityLabel="Past injuries, one per line as region colon note"
+                  />
+                  <Text style={styles.fieldLabel}>MOBILITY LIMITS</Text>
+                  <TextInput
+                    disableFullscreenUI
+                    style={styles.notesInput}
+                    value={mobilityText}
+                    onChangeText={setMobilityText}
+                    multiline
+                    placeholder="ankles: can't hit depth without heel lift"
+                    placeholderTextColor={theme.color.textLow}
+                    accessibilityLabel="Mobility limits, one per line as region colon note"
+                  />
+                </View>
+              )}
+            </View>
           </View>
         )}
 
@@ -960,16 +1029,87 @@ export default function OnboardingScreen(): React.JSX.Element {
             <Text style={styles.h2}>
               {name.trim().length > 0 ? `READY, ${name.trim().toUpperCase()}.` : 'READY.'}
             </Text>
+
+            <View style={styles.reviewSection} testID="onboarding-first-week-preview">
+              <Text style={styles.reviewHeading} accessibilityRole="header">YOUR FIRST WEEK</Text>
+              <Text style={styles.reviewDescription}>
+                {programChoiceDisclosure({
+                  buildMode: 'coach',
+                  schemaType: activeSchemaType,
+                  horizonKind: 'weeks',
+                  blockCount: activeBlockCount,
+                  reviewDate: '',
+                })}
+              </Text>
+              {draftFirstWeekPreview !== null && draftFirstWeekPreview.length > 0 ? (
+                draftFirstWeekPreview.map((session) => (
+                  <View key={session.day_index} style={styles.previewSession}>
+                    <Text style={styles.reviewSupportLine}>
+                      {`${ISO_WEEKDAY_SHORT[session.day_index] ?? `Day ${session.day_index}`} · ${session.focus === 'full' ? 'Full body' : sessionFocusName(session.focus)}`}
+                    </Text>
+                    {session.slots.map((slot) => {
+                      const move = movements.find((m) => m.movement_id === slot.movement_id);
+                      const isTimeMode = move?.loggingMode === 'time';
+                      const previewSets = isTimeMode && move?.timePolicy !== null
+                        ? move.timePolicy.defaultSets
+                        : slot.sets;
+                      const previewTarget = isTimeMode
+                        ? `${move?.timePolicy?.targetSeconds ?? 1}s`
+                        : `${slot.reps}`;
+                      return (
+                        <Text key={slot.slot_index} style={styles.reviewDescription}>
+                          {`${move?.name ?? `Movement ${slot.movement_id}`} — ${previewSets} × ${previewTarget}`}
+                        </Text>
+                      );
+                    })}
+                  </View>
+                ))
+              ) : (
+                <Text style={styles.reviewDescription}>
+                  {`${draft.weekly_frequency} days a week · up to ${draft.session_duration_cap_min} min each.`}
+                </Text>
+              )}
+              <Disclosure
+                label="Fine-tune your program (optional)"
+                open={fineTuneOpen}
+                onOpenChange={setFineTuneOpen}
+                testID="onboarding-fine-tune"
+              >
+                <Text style={styles.fieldLabel}>PROGRESSION</Text>
+                <View style={styles.wrapRow}>
+                  {SELECTABLE_SCHEMA_TYPES.map((schema) => (
+                    <Chip
+                      key={schema}
+                      label={SCHEMA_LABEL[schema]}
+                      selected={activeSchemaType === schema}
+                      onPress={() => setProgramSchemaOverride(schema)}
+                    />
+                  ))}
+                </View>
+                <Text style={styles.fieldLabel}>REVIEW HORIZON</Text>
+                <View style={styles.wrapRow}>
+                  {[1, 2, 3, 4, 6].map((count) => (
+                    <Chip
+                      key={count}
+                      label={`${count * 4} wk`}
+                      selected={activeBlockCount === count}
+                      onPress={() => setProgramBlockCountOverride(count)}
+                    />
+                  ))}
+                </View>
+              </Disclosure>
+            </View>
+
             <View style={styles.reviewSections}>
               <ReviewSection
                 heading="GOAL"
                 description={OBJECTIVE_COPY[draft.objective].label}
-                onEdit={() => editFromReview('goal')}
+                onEdit={() => editFromReview('goal_experience')}
               />
               <ReviewSection
                 heading="FOCUS"
                 description={focusDraftSummary(focus)}
-                onEdit={() => editFromReview('focus')}
+                onEdit={() => editFromReview('goal_experience', 'focus')}
               >
                 {wantsTarget && goalValidation.ok && (
                   <View style={styles.reviewHeadingRow}>
@@ -977,7 +1117,7 @@ export default function OnboardingScreen(): React.JSX.Element {
                       {`TARGET — ${goalValidation.goal.specificOutcome}: ${goalValidation.goal.baselineValue === null ? '' : `from ${goalValidation.goal.baselineValue} ${goalValidation.goal.unit} to `}${goalValidation.goal.targetValue} ${goalValidation.goal.unit}${goalValidation.goal.requestedDeadline === null ? ', no deadline' : ` by ${goalValidation.goal.requestedDeadline}`}`}
                     </Text>
                     <Pressable
-                      onPress={() => editFromReview('target')}
+                      onPress={() => editFromReview('goal_experience', 'focus')}
                       accessibilityRole="button"
                       accessibilityLabel="Edit target"
                       style={styles.reviewEdit}
@@ -996,32 +1136,41 @@ export default function OnboardingScreen(): React.JSX.Element {
                 <ReviewSection
                   heading="SPORT"
                   description={sportFieldsSummary(sportFields)}
-                  onEdit={() => editFromReview('sport')}
+                  onEdit={() => editFromReview('goal_experience', 'focus')}
                 />
               )}
               <ReviewSection
                 heading="EXPERIENCE"
                 description={`${AGE_COPY[draft.training_age].label}. ${AGE_COPY[draft.training_age].blurb}`}
-                onEdit={() => editFromReview('experience')}
+                onEdit={() => editFromReview('goal_experience')}
               />
+              {asksMaxes && (
+                <ReviewSection
+                  heading="ONE-REP MAXES"
+                  description={Object.keys(maxDraft).length > 0
+                    ? `${Object.keys(maxDraft).length} recorded.`
+                    : 'None entered — you can add them now or later in Profile.'}
+                  onEdit={() => editFromReview('goal_experience', 'maxes')}
+                />
+              )}
               <ReviewSection
                 heading="YOUR WEEK"
                 description={`${draft.weekly_frequency} training days per week, up to ${draft.session_duration_cap_min} minutes each.`}
-                onEdit={() => editFromReview('logistics')}
+                onEdit={() => editFromReview('week_equipment')}
               />
               <ReviewSection
                 heading="EQUIPMENT"
                 description={draft.equipment_inventory.length === 0
                   ? 'No equipment selected.'
                   : draft.equipment_inventory.map((item) => EQUIPMENT_LABEL[item]).join(', ')}
-                onEdit={() => editFromReview('equipment')}
+                onEdit={() => editFromReview('week_equipment', 'equipment')}
               />
               <ReviewSection
                 heading="TRAINING SUPPORT"
                 description={(parseNotes(injuryText).length + parseNotes(mobilityText).length) > 0
                   ? limitationNotesLine(parseNotes(injuryText).length + parseNotes(mobilityText).length)
                   : 'No limitations noted. You can add or change these later.'}
-                onEdit={() => editFromReview('limits')}
+                onEdit={() => editFromReview('week_equipment')}
               >
                 <Text style={styles.reviewSupportLine} testID="onboarding-summary-limits-row">
                   LIMITATIONS — {(parseNotes(injuryText).length + parseNotes(mobilityText).length) > 0
@@ -1072,17 +1221,20 @@ export default function OnboardingScreen(): React.JSX.Element {
             </View>
 
             <Text style={styles.pDim}>
-              Change any of this later in Profile. Next, check your first week,
-              then start on Today.
+              Nothing here is permanent — you can change all of it later in Athlete / Profile.
             </Text>
+            <QuietAction
+              label="Skip for now"
+              onPress={() => finish(false)}
+              accessibilityLabel="Skip for now"
+              testID="onboarding-skip-program"
+            />
           </View>
         )}
       </KeyboardAwareScrollView>
 
-      {/* Footer: BACK / NEXT or START TRAINING. On the limitations screen NEXT stays disabled
-          until an explicit yes/no answer exists (R5, Round 2); the caption
-          says why, so the rule is never invisible. BACK still walks the
-          draft — an unanswered limitations screen only blocks going FORWARD. */}
+      {/* Footer: BACK / NEXT or Create program. On Stage 2 NEXT stays disabled
+          until an explicit yes/no training notes answer exists (R5, Round 2). */}
       <View
         testID="onboarding-footer-container"
         style={styles.footerContainer}
@@ -1101,10 +1253,11 @@ export default function OnboardingScreen(): React.JSX.Element {
             accessibilityLabel="Back"
           />
           <PrimaryButton
-            label={isLast ? 'START TRAINING' : 'NEXT'}
-            onPress={isLast ? finish : goNext}
+            label={isLast ? 'Create program' : 'NEXT'}
+            onPress={isLast ? () => finish(true) : goNext}
             disabled={!isLast && (limitsGateOpen || targetGateOpen || sportGateOpen)}
-            accessibilityLabel={isLast ? 'START TRAINING' : 'Next'}
+            accessibilityLabel={isLast ? 'Create program' : 'Next'}
+            testID={isLast ? 'onboarding-create-program' : 'onboarding-next'}
             style={styles.footerAction}
           />
         </View>
@@ -1187,6 +1340,9 @@ const styles = StyleSheet.create({
   },
   demoLink: { marginTop: theme.space[3], alignSelf: 'stretch' },
   demoLinkLargeText: { marginTop: theme.space[1] },
+  stageSections: { gap: theme.space[5] },
+  previewSession: { borderTopWidth: 1, borderTopColor: theme.color.line, paddingTop: theme.space[2], gap: theme.space[1] },
+  wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space[2] },
   cardGroup: { gap: theme.space[2] },
   cardChip: { marginBottom: theme.space[1] },
   choiceGroup: { gap: theme.space[2] },

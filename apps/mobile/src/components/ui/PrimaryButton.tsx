@@ -107,7 +107,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.space[5], // 24
     paddingVertical: theme.space[2], // 8
     borderRadius: theme.radius.control,
-    backgroundColor: theme.color.textHi,
+    backgroundColor: theme.color.chalk,
   },
   fullWidth: {
     alignSelf: 'stretch',
@@ -126,7 +126,7 @@ const styles = StyleSheet.create({
   label: {
     ...theme.font.label,
     fontFamily: theme.font.family,
-    color: theme.color.ink0,
+    color: theme.color.onChalk,
     letterSpacing: 0.4,
     textAlign: 'center',
     flexShrink: 1,

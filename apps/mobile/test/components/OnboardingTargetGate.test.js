@@ -65,13 +65,11 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
-/** welcome -> goal -> focus (asking for a target) -> target. */
+/** Stage 1 optional disclosure with target editor opened. */
 const openTargetStep = () => {
   render(<OnboardingScreen />);
-  next();
-  next();
+  act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
   press('onboarding-wants-target');
-  next();
   expect(screen.getByTestId('goal-editor')).toBeTruthy();
 };
 const fillAllButReason = () => {
@@ -98,20 +96,16 @@ test('a target missing only the reason names the reason in the gate notice', () 
   expect(screen.queryByTestId('onboarding-target-gate-missing')).toBeNull();
 });
 
-test('the summary shows the starting value and the target, and says what comes next', () => {
+test('the summary shows the starting value and the target, and includes the first-week preview', () => {
   openTargetStep();
   fillAllButReason();
   type('goal-reason', 'To be stronger for football');
-  next(); // target -> experience
-  next(); // experience -> maxes
-  next(); // maxes -> logistics
-  next(); // logistics -> equipment
-  next(); // equipment -> limits
+  next(); // Stage 1 -> Stage 2
   pressLabel('No, nothing to note');
-  next(); // limits -> review
-  expect(screen.getByLabelText('START TRAINING')).toBeTruthy();
+  next(); // Stage 2 -> Stage 3 review
+  expect(screen.getByLabelText('Create program')).toBeTruthy();
   expect(screen.getByTestId('onboarding-summary-target-row').props.children)
     .toBe('TARGET — Squat 140 kg for 1 rep: from 120 kg to 140 kg, no deadline');
   expect(screen.queryByText(/waiting on Today/)).toBeNull();
-  expect(screen.getByText(/Next, check your first week, then start on Today\./)).toBeTruthy();
+  expect(screen.getByTestId('onboarding-first-week-preview')).toBeTruthy();
 });

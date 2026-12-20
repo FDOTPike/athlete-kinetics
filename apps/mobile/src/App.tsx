@@ -49,29 +49,10 @@ import { shellKeyboardAvoidance, useKeyboardShown } from './components/KeyboardA
  * from the header controls, so no capability is unreachable.
  */
 const PRIMARY_TABS: readonly { key: Tab; label: string }[] = [
-  { key: 'today', label: 'TODAY' },
-  { key: 'coach', label: 'PLAN' },
-  { key: 'progress', label: 'PROGRESS' },
+  { key: 'today', label: 'Today' },
+  { key: 'coach', label: 'Plan' },
+  { key: 'progress', label: 'Progress' },
 ];
-
-/** Header controls: every non-primary surface keeps one stable way back. */
-const HEADER_CONTROLS: readonly { key: Tab; label: string }[] = [
-  { key: 'readiness', label: 'READY' },
-  { key: 'session', label: 'WORKOUT' },
-  { key: 'library', label: 'LIBRARY' },
-  { key: 'athlete', label: 'PROFILE' },
-];
-
-/** D7: descriptive accessible names for the header controls. */
-const HEADER_ACCESS: Record<Tab, string> = {
-  readiness: 'Ready, open readiness details',
-  session: 'Open the workout',
-  library: 'Open the exercise library',
-  athlete: 'Open profile and settings',
-  today: 'Today',
-  coach: 'Plan',
-  progress: 'Progress',
-};
 
 /** Root boundary: a render-time throw becomes a readable screen with the
  *  actual error message — release builds otherwise die silently. */
@@ -248,6 +229,10 @@ export function AppShell(): React.JSX.Element {
     );
   }
 
+  const focusedSession = tab === 'session' && status === 'ready' && !showOnboarding && !showProgramSetup;
+  const showShellChrome = !showOnboarding && !showProgramSetup && !focusedSession;
+  const sessionLive = session !== null;
+
   // The shell root stays a SafeAreaView. `styles.root.paddingTop` only covers
   // Android (statusBarPaddingTop returns 0 off-Android), so SafeAreaView is the
   // ONLY source of the iOS notch and home-indicator insets; replacing it with a
@@ -257,43 +242,47 @@ export function AppShell(): React.JSX.Element {
   return (
     <SafeAreaView style={[styles.root, androidGestureClearance === undefined ? undefined : { paddingBottom: androidGestureClearance }]} testID="shell-root">
       <StatusBar barStyle="light-content" backgroundColor={palette.bg} />
-      {/* D7: the secondary control bar is a real TOP HEADER, above the body.
-          Visible labels are the beginner-readable short forms; accessibility
-          labels stay descriptive. No truncation, no font-scale capping. */}
-      {!showOnboarding && !showProgramSetup && (
+      {/* Focused header: brand + ongoing workout return when live + labelled
+          Profile button. Readiness lives on Today; Library lives in Plan and
+          Today. Starting a workout replaces both navigation bars. */}
+      {showShellChrome && (
         <View style={styles.headerBar} accessibilityRole="toolbar" testID="shell-top-header">
-          {HEADER_CONTROLS.map((t) => {
-            const active = t.key === tab;
-            const sessionLive = t.key === 'session' && session !== null;
-            return (
-              <Pressable
-                key={t.key}
-                onPress={() => setTab(t.key)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                accessibilityLabel={sessionLive
-                  ? 'Open the workout — workout in progress'
-                  : HEADER_ACCESS[t.key]}
-                accessibilityLiveRegion={t.key === 'session' ? 'polite' : undefined}
-                testID={`header-${t.key}`}
-                style={({ pressed }) => [styles.headerBtn, pressed && styles.tabBtnPressed]}
-              >
-                {/* Keep the decorative dot below the label so WORKOUT gets
-                    the same width whether or not a session is live. */}
-                {sessionLive && (
-                  <View
-                    testID="header-session-live-dot"
-                    style={styles.liveDot}
-                    accessibilityElementsHidden={true}
-                    importantForAccessibility="no-hide-descendants"
-                  />
-                )}
-                <Text style={[styles.headerText, active && styles.headerTextActive]}>
-                  {t.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+          <View style={styles.headerBrandSlot}>
+            <Text style={styles.headerBrand} accessibilityRole="text">pikeMethods</Text>
+          </View>
+          {sessionLive && (
+            <Pressable
+              onPress={() => setTab('session')}
+              accessibilityRole="button"
+              accessibilityState={{ selected: false }}
+              accessibilityLabel="Open the workout — workout in progress"
+              accessibilityLiveRegion="polite"
+              testID="header-session"
+              style={({ pressed }) => [styles.headerBtn, styles.headerLiveBtn, pressed && styles.tabBtnPressed]}
+            >
+              <View
+                testID="header-session-live-dot"
+                style={styles.liveDot}
+                accessibilityElementsHidden={true}
+                importantForAccessibility="no-hide-descendants"
+              />
+              <Text style={[styles.headerText, styles.headerTextActive]}>
+                Resume workout
+              </Text>
+            </Pressable>
+          )}
+          <Pressable
+            onPress={() => setTab('athlete')}
+            accessibilityRole="button"
+            accessibilityState={{ selected: tab === 'athlete' }}
+            accessibilityLabel="Open profile and settings"
+            testID="header-athlete"
+            style={({ pressed }) => [styles.headerBtn, pressed && styles.tabBtnPressed]}
+          >
+            <Text style={[styles.headerText, tab === 'athlete' && styles.headerTextActive]}>
+              Profile
+            </Text>
+          </Pressable>
         </View>
       )}
       <KeyboardAvoidingView
@@ -303,7 +292,7 @@ export function AppShell(): React.JSX.Element {
         testID="shell-body"
       >
         {showOnboarding ? (
-          <OnboardingScreen />
+          <OnboardingScreen onSkipProgram={() => setSetupDismissed(true)} />
         ) : showProgramSetup ? (
           <ProgramSetupScreen onCancel={() => setSetupDismissed(true)} />
         ) : (
@@ -314,6 +303,8 @@ export function AppShell(): React.JSX.Element {
               <TodayScreen
                 onOpenSession={() => setTab('session')}
                 onOpenPlan={() => setTab('coach')}
+                onOpenReadiness={() => setTab('readiness')}
+                onOpenLibrary={() => setTab('library')}
               />
             )}
             {tab === 'readiness' && (
@@ -338,7 +329,10 @@ export function AppShell(): React.JSX.Element {
                 — so, like Coach, it mounts only once the database is ready. */}
             {tab === 'progress' && status === 'ready' && <ProgressScreen />}
             {tab === 'coach' && status === 'ready' && (
-              <BlockScreen onSessionStarted={() => setTab('session')} />
+              <BlockScreen
+                onSessionStarted={() => setTab('session')}
+                onOpenLibrary={() => setTab('library')}
+              />
             )}
             {tab === 'library' && status === 'ready' && <LibraryScreen />}
             {tab === 'athlete' && (
@@ -349,7 +343,7 @@ export function AppShell(): React.JSX.Element {
           </>
         )}
       </KeyboardAvoidingView>
-      {!showOnboarding && !showProgramSetup && (
+      {showShellChrome && (
         <View style={styles.tabBar} accessibilityRole="tablist" testID="shell-primary-tabs">
           {PRIMARY_TABS.map((t) => {
             const active = t.key === tab;
@@ -391,44 +385,61 @@ const styles = StyleSheet.create({
   },
   headerBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.space[4],
     borderBottomWidth: 1,
     borderBottomColor: palette.line,
     backgroundColor: palette.bg,
+    gap: theme.space[2],
+  },
+  headerBrandSlot: {
+    flex: 1,
+    minHeight: 48,
+    justifyContent: 'center',
+  },
+  headerBrand: {
+    color: palette.text,
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.4,
   },
   liveDot: {
-    position: 'absolute',
-    bottom: 4,
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: palette.text,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: theme.color.chalk,
+    marginRight: 6,
   },
   headerBtn: {
-    flex: 1,
     flexDirection: 'row',
-    minHeight: 56,
+    minHeight: theme.touch.min,
+    minWidth: theme.touch.min,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
-    paddingVertical: 10,
+    paddingHorizontal: theme.space[3],
+    paddingVertical: theme.space[2],
   },
-  // No letter spacing on header and tab labels: at system font size 2.0 the
-  // tracking made "WORKOUT" wrap to "WORKOU / T" (Android walk 2026-11-03).
-  // Labels keep full font scaling and may wrap, centred, rather than shrink.
+  headerLiveBtn: {
+    borderWidth: 1,
+    borderColor: theme.color.chalk,
+    borderRadius: theme.radius.control,
+  },
   headerText: {
     flexShrink: 1,
-    color: palette.faint,
-    fontSize: 10,
-    fontWeight: '700',
+    color: palette.dim,
+    fontSize: 14,
+    fontWeight: '600',
     letterSpacing: 0,
     textAlign: 'center',
   },
   headerTextActive: {
-    color: palette.text,
+    color: theme.color.chalk,
   },
   tabBtn: {
     flex: 1,
-    minHeight: 64,
+    minHeight: 60,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
@@ -438,10 +449,10 @@ const styles = StyleSheet.create({
   tabBtnPressed: {
     opacity: 0.7,
   },
-  tabText: { flexShrink: 1, color: palette.faint, fontSize: 11, fontWeight: '700', letterSpacing: 0, textAlign: 'center' },
-  tabTextActive: { color: palette.text, fontWeight: '800' },
+  tabText: { flexShrink: 1, color: palette.dim, fontSize: 14, fontWeight: '600', letterSpacing: 0, textAlign: 'center' },
+  tabTextActive: { color: theme.color.chalk, fontWeight: '700' },
   tabIndicator: { height: 3, width: 32, backgroundColor: 'transparent' },
-  tabIndicatorActive: { backgroundColor: palette.chalk },
+  tabIndicatorActive: { backgroundColor: theme.color.chalk },
   crashBox: { flex: 1, justifyContent: 'center', padding: 28, gap: 12 },
   crashTitle: { color: palette.red, fontSize: 22, fontWeight: '800', letterSpacing: 3 },
   crashText: { color: palette.text, fontSize: 15, lineHeight: 21 },

@@ -110,6 +110,8 @@ const GLOSSARY_PHASE_TERM: Record<string, 'BUILD' | 'INTENSIFICATION' | 'REALISE
 interface BlockScreenProps {
   /** Called after a session starts here so the shell can switch tabs. */
   onSessionStarted?: () => void;
+  /** Called to open the movement Library from Plan. */
+  onOpenLibrary?: () => void;
 }
 
 interface SessionDetail {
@@ -305,7 +307,7 @@ export default function BlockScreen(props: BlockScreenProps): React.JSX.Element 
   return <AvailableBlockScreen key={state.activeAthleteId} {...props} />;
 }
 
-function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX.Element {
+function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenProps): React.JSX.Element {
   const vector = useStore((s) => s.vector);
   // Read through the hook, not useStore.getState(): the component tests mock
   // the store with a bare selector function, which getState() would bypass.
@@ -1147,6 +1149,16 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
       // route identity (coach-screen) is still asserted by tests even when
       // readiness data has not arrived yet.
       <ScrollView ref={scrollRef} style={styles.screen} contentContainerStyle={styles.gateContent} testID="coach-screen">
+        {onOpenLibrary !== undefined && (
+          <View style={styles.planTopActions}>
+            <SecondaryButton
+              label="Library"
+              onPress={onOpenLibrary}
+              accessibilityLabel="Open the exercise library"
+              testID="plan-open-library"
+            />
+          </View>
+        )}
         {halted && lastTriage !== null && lastTriage.kind === 'matched' && (
           <View style={[styles.card, styles.haltCard]}>
             <Text style={styles.eyebrow}>SAFETY</Text>
@@ -1325,6 +1337,14 @@ function AvailableBlockScreen({ onSessionStarted }: BlockScreenProps): React.JSX
       {/* Header Wordmark */}
       <View style={styles.header}>
         <Text style={styles.wordmark}>pikeMethods</Text>
+        {onOpenLibrary !== undefined && (
+          <SecondaryButton
+            label="Library"
+            onPress={onOpenLibrary}
+            accessibilityLabel="Open the exercise library"
+            testID="plan-open-library"
+          />
+        )}
       </View>
 
       {/* Safety Halt Card if halted */}
@@ -1976,6 +1996,15 @@ const styles = StyleSheet.create({
     gap: theme.space[4],
   },
   header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.space[2],
+    marginBottom: theme.space[2],
+  },
+  planTopActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
     marginBottom: theme.space[2],
   },
   wordmark: {

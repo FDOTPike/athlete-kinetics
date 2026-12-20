@@ -350,7 +350,7 @@ describe('SessionFeelPanel: an answer by tapping', () => {
     expect(source('screens/BlockScreen.tsx')).toContain('label="Something feels off"');
     expect(source('screens/SessionScreen.tsx')).toContain('label="Something feels off"');
     // "Plan" is the tab that shows the screen holding that control.
-    expect(source('App.tsx')).toContain("coach: 'Plan'");
+    expect(source('App.tsx')).toMatch(/key:\s*'coach',\s*label:\s*'Plan'/);
     expect(source('App.tsx')).toMatch(/tab === 'coach'[\s\S]{0,80}<BlockScreen/);
     expect(SESSION_FEEL_RECORD_ONLY_TEXT).toContain('During a session, use "Report discomfort" on the lift');
     expect(source('screens/SessionScreen.tsx')).toContain('label="Report discomfort"');

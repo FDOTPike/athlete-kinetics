@@ -24,6 +24,7 @@ import { measureShellLayout } from '../measureShellLayout';
 import { Dimensions, Keyboard, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
 import { render, screen, fireEvent, act, within } from '@testing-library/react-native';
 import { NavigationProvider, useNavigation } from '../../src/navigation/navigation';
+import { AppShell } from '../../src/App';
 import AppShellTestHarness from '../../src/AppShellTestHarness';
 
 function Probe({ onRef }) {
@@ -174,12 +175,13 @@ describe('exactly Today, Plan and Progress are the primary destinations', () => 
   // no font cap. The letter spacing that made the labels too wide is gone,
   // and a label that still does not fit wraps, centred.
   test('header and tab labels keep full font scaling and carry no letter spacing', () => {
+    mockState = state({ session: { sessionId: 7, date: '2026-07-15', startedAtMs: 1, sets: [] } });
     render(<AppShellTestHarness />);
     const labels = [
-      ...['readiness', 'session', 'library', 'athlete'].map((key) => screen.getByTestId(`header-${key}`)),
+      ...['session', 'athlete'].map((key) => screen.getByTestId(`header-${key}`)),
       ...['today', 'coach', 'progress'].map((key) => screen.getByTestId(`tab-${key}`)),
-    ].map((button) => within(button).getByText(/^[A-Z]+$/));
-    expect(labels).toHaveLength(7);
+    ].map((button) => within(button).getByText(/^[A-Za-z ]+$/));
+    expect(labels).toHaveLength(5);
     for (const label of labels) {
       const style = StyleSheet.flatten(label.props.style);
       expect(style.letterSpacing ?? 0).toBe(0);
@@ -196,24 +198,25 @@ describe('exactly Today, Plan and Progress are the primary destinations', () => 
   // 2.0 check is on device (the iOS Dynamic Type UI test and Android walk W6).
   // What a render can check is that nothing between each label and its bar
   // can cut a larger or wrapped label: no fixed or maximum height or width,
-  // no hidden overflow, and every control takes an equal, growable share of
-  // its bar, so no label is pushed past the screen edge by a wider neighbour.
+  // no hidden overflow, and every tab control takes an equal, growable share
+  // of its bar so no label is pushed past the screen edge by a wider neighbour.
   test('nothing between a nav label and its bar can clip a larger or wrapped label', () => {
+    mockState = state({ session: { sessionId: 7, date: '2026-07-15', startedAtMs: 1, sets: [] } });
     render(<AppShellTestHarness />);
     const bars = [
-      [screen.getByTestId('shell-top-header'), ['readiness', 'session', 'library', 'athlete'].map((key) => `header-${key}`)],
-      [screen.getByTestId('shell-primary-tabs'), ['today', 'coach', 'progress'].map((key) => `tab-${key}`)],
+      [screen.getByTestId('shell-top-header'), ['session', 'athlete'].map((key) => `header-${key}`), false],
+      [screen.getByTestId('shell-primary-tabs'), ['today', 'coach', 'progress'].map((key) => `tab-${key}`), true],
     ];
     let checked = 0;
-    for (const [bar, ids] of bars) {
+    for (const [bar, ids, requireEqualFlex] of bars) {
       expect(StyleSheet.flatten(bar.props.style).flexDirection).toBe('row');
       for (const id of ids) {
         const control = screen.getByTestId(id);
         const controlStyle = StyleSheet.flatten(control.props.style);
-        expect(controlStyle.flex).toBe(1);
+        if (requireEqualFlex) expect(controlStyle.flex).toBe(1);
         expect(controlStyle.height).toBeUndefined();
         expect(controlStyle.width).toBeUndefined();
-        const label = within(control).getByText(/^[A-Z]+$/);
+        const label = within(control).getByText(/^[A-Za-z ]+$/);
         let reachedBar = false;
         for (let node = label; node; node = node.parent) {
           if (typeof node.type === 'string') {
@@ -232,7 +235,7 @@ describe('exactly Today, Plan and Progress are the primary destinations', () => 
         expect(reachedBar).toBe(true);
       }
     }
-    expect(checked).toBeGreaterThanOrEqual(14);
+    expect(checked).toBeGreaterThanOrEqual(10);
   });
 
   test('the primary bar renders TODAY, PLAN, PROGRESS and nothing else', () => {
@@ -345,9 +348,14 @@ describe('Sol R4 F1: "Back to Today" actually returns to Today', () => {
 
   test('pressing it dismisses once, lands on the Today surface, and leaves Today as the only history entry', () => {
     mockState = outcomeState();
-    const seen = [];
-    render(<AppShellTestHarness onBackState={(p) => seen.push(p)} />);
-    fireEvent.press(screen.getByTestId('header-session'));
+    let navRef = null;
+    render(
+      <NavigationProvider initialTab="today">
+        <Probe onRef={(r) => { navRef = r; }} />
+        <AppShell />
+      </NavigationProvider>,
+    );
+    act(() => { navRef.setTab('session'); });
     expect(screen.getByTestId('session-screen-shown')).toBeOnTheScreen();
     expect(screen.getByText('Session stopped.')).toBeOnTheScreen();
 
@@ -363,27 +371,27 @@ describe('Sol R4 F1: "Back to Today" actually returns to Today', () => {
     expect(mockState.startSession).not.toHaveBeenCalled();
     // setTab('today') collapses history to the root, so Android back exits
     // instead of reopening the summary.
-    expect(seen[seen.length - 1]).toBe(false);
+    expect(navRef.tabHistory.length > 1).toBe(false);
   });
 });
 
 describe('Readiness, Session, Library and Profile remain reachable', () => {
-  test('the header controls route to each preserved surface with descriptive accessible names', () => {
+  test('the contextual and header controls route to each preserved surface with descriptive accessible names', () => {
     render(<AppShellTestHarness />);
     expect(screen.getByLabelText('Open the exercise library')).toBeOnTheScreen();
     expect(screen.getByLabelText('Open profile and settings')).toBeOnTheScreen();
     expect(screen.getByLabelText('Ready, open readiness details')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Open the workout')).toBeOnTheScreen();
-    expect(screen.getByText('READY')).toBeOnTheScreen();
-    expect(screen.getByText('WORKOUT')).toBeOnTheScreen();
-    expect(screen.getByText('LIBRARY')).toBeOnTheScreen();
-    expect(screen.getByText('PROFILE')).toBeOnTheScreen();
-    fireEvent.press(screen.getByTestId('header-library'));
+    expect(screen.getByText('Profile')).toBeOnTheScreen();
+    fireEvent.press(screen.getByTestId('today-open-library'));
     expect(screen.getByTestId('library-list')).toBeOnTheScreen();
     fireEvent.press(screen.getByTestId('header-athlete'));
     expect(screen.getByTestId('athlete-screen-shown')).toBeOnTheScreen();
-    fireEvent.press(screen.getByTestId('header-readiness'));
+    fireEvent.press(screen.getByTestId('tab-today'));
+    fireEvent.press(screen.getByTestId('today-open-readiness'));
     expect(screen.getByTestId('readiness-screen')).toBeOnTheScreen();
+    fireEvent.press(screen.getByTestId('tab-coach'));
+    fireEvent.press(screen.getByTestId('plan-open-library'));
+    expect(screen.getByTestId('library-list')).toBeOnTheScreen();
   });
 
   test('an edge-to-edge Android shell clears the bottom gesture bar', () => {
@@ -416,22 +424,12 @@ describe('Readiness, Session, Library and Profile remain reachable', () => {
     expect(ink.backgroundColor).not.toBe('transparent');
     expect(ink.backgroundColor).not.toBe(StyleSheet.flatten(screen.getByTestId('shell-top-header').props.style).backgroundColor);
     expect(ink.opacity ?? 1).toBeGreaterThan(0);
-    // 145 × 41 physical pixels at 2× density and 1.5× text, rounded up.
-    const size = { width: 73, height: 21 };
-    const layout = measureShellLayout(screen.getByTestId('shell-root'), { width: 360, height: 640 }, { WORKOUT: size });
-    const dot = layout['header-session-live-dot'];
-    const button = layout['header-session'];
-    const label = layout.WORKOUT;
-    expect(label.width).toBeGreaterThanOrEqual(size.width);
-    expect(dot.width).toBeGreaterThan(0);
-    expect(dot.height).toBeGreaterThan(0);
-    expect(dot.top).toBeGreaterThanOrEqual(label.top + label.height);
-    expect(dot.top + dot.height).toBeLessThanOrEqual(button.top + button.height);
-    expect(dot.left).toBeGreaterThanOrEqual(label.left);
-    expect(dot.left + dot.width).toBeLessThanOrEqual(label.left + label.width);
-    expect(screen.getByText('WORKOUT')).toBeOnTheScreen();
+    expect(within(screen.getByTestId('header-session')).getByText('Resume workout')).toBeOnTheScreen();
     fireEvent.press(screen.getByTestId('header-session'));
     expect(screen.getByTestId('session-screen-shown')).toBeOnTheScreen();
+    // Focused workout mode replaces both nav bars; Close returns to Today.
+    expect(screen.queryByTestId('shell-top-header')).toBeNull();
+    expect(screen.queryByTestId('shell-primary-tabs')).toBeNull();
   });
 
   test('the live-workout marker is absent when no session is open', () => {
@@ -446,36 +444,34 @@ describe('Readiness, Session, Library and Profile remain reachable', () => {
 });
 
 // ---------------------------------------------------------------------------
-// PR #16 review: header surfaces that read the database wait for it
+// PR #16 review: surfaces that read the database wait for it
 // ---------------------------------------------------------------------------
 
 describe('PR #16 review: LIBRARY and WORKOUT never read the database before it is ready', () => {
-  // An athlete swap (createAthlete / switchAthlete) closes the database and
-  // publishes its reset while status is 'booting'; boot() reopens it only after
-  // an awaited registry read, and a boot that fails leaves it closed under
-  // 'error'. The header stays tappable throughout. LibraryScreenV2 and
-  // SessionScreen both call the database-backed availability getter while
-  // rendering, so the shell must not mount them until status is 'ready' — the
-  // rule PROGRESS and PLAN already follow. Each case then flips the SAME shell
-  // to 'ready' and proves the surface does make that read, so the "not called"
-  // assertion is not an unobserved spy.
   test.each([
-    ['LIBRARY', 'booting', 'header-library', 'library-list', 'library'],
-    ['LIBRARY', 'error', 'header-library', 'library-list', 'library'],
-    ['WORKOUT', 'booting', 'header-session', 'session-screen-shown', 'weight_room'],
-    ['WORKOUT', 'error', 'header-session', 'session-screen-shown', 'weight_room'],
-  ])('%s waits while status is %s, then reads availability once ready', (_label, status, control, surface, context) => {
+    ['LIBRARY', 'booting', 'library', 'library-list', 'library'],
+    ['LIBRARY', 'error', 'library', 'library-list', 'library'],
+    ['WORKOUT', 'booting', 'session', 'session-screen-shown', 'weight_room'],
+    ['WORKOUT', 'error', 'session', 'session-screen-shown', 'weight_room'],
+  ])('%s waits while status is %s, then reads availability once ready', (_label, status, initialTab, surface, context) => {
     mockState = state({
       status,
       getMovementAvailabilityVerdicts: jest.fn(() => { throw new Error('kinetics db not booted'); }),
     });
-    const { rerender } = render(<AppShellTestHarness />);
-    fireEvent.press(screen.getByTestId(control));
+    const { rerender } = render(
+      <NavigationProvider initialTab={initialTab}>
+        <AppShell />
+      </NavigationProvider>,
+    );
     expect(screen.queryByTestId(surface)).toBeNull();
     expect(mockState.getMovementAvailabilityVerdicts).not.toHaveBeenCalled();
 
     mockState = state({ getMovementAvailabilityVerdicts: jest.fn(() => []) });
-    rerender(<AppShellTestHarness />);
+    rerender(
+      <NavigationProvider initialTab={initialTab}>
+        <AppShell />
+      </NavigationProvider>,
+    );
     expect(screen.getByTestId(surface)).toBeOnTheScreen();
     expect(mockState.getMovementAvailabilityVerdicts).toHaveBeenCalledWith(context);
   });
@@ -545,31 +541,28 @@ describe('cold start and back behaviour stay deterministic under the new shell',
     expect(screen.getByTestId('shell-root').type).toBe('RCTSafeAreaView');
   });
 
-  test('R1: the workout header control states its accessibility name and transitions live', () => {
-    // Inactive (no open session): plain descriptive label.
+  test('R1: the workout header control appears only while a session is open and transitions live', () => {
+    // Inactive (no open session): header workout pill is absent.
     mockState = state({ session: null });
     const { rerender } = render(<AppShellTestHarness />);
-    expect(screen.getByLabelText('Open the workout')).toBeOnTheScreen();
+    expect(screen.queryByTestId('header-session')).toBeNull();
     expect(screen.queryByLabelText('Open the workout — workout in progress')).toBeNull();
-    expect(screen.queryByText('● WORKOUT')).toBeNull();
 
     // Active (persisted session open): state-ful label + live region + badge.
     mockState = state({ session: { sessionId: 7, date: '2026-07-15', startedAtMs: 1, sets: [] } });
     rerender(<AppShellTestHarness />);
     expect(screen.getByLabelText('Open the workout — workout in progress')).toBeOnTheScreen();
-    expect(screen.queryByLabelText('Open the workout')).toBeNull();
     // The decorative dot exists but is hidden from accessibility (R1: it must
     // not be part of the accessible text or the a11y tree).
     expect(
       screen.getByTestId('header-session-live-dot', { includeHiddenElements: true }),
     ).toBeOnTheScreen();
-    expect(screen.getByText('WORKOUT')).toBeOnTheScreen();
+    expect(within(screen.getByTestId('header-session')).getByText('Resume workout')).toBeOnTheScreen();
 
-    // Back to inactive: the label reverts and the badge disappears.
+    // Back to inactive: the header pill and badge disappear.
     mockState = state({ session: null });
     rerender(<AppShellTestHarness />);
-    expect(screen.getByLabelText('Open the workout')).toBeOnTheScreen();
-    // Hidden-inclusive, for the same reason as above.
+    expect(screen.queryByTestId('header-session')).toBeNull();
     expect(
       screen.queryByTestId('header-session-live-dot', { includeHiddenElements: true }),
     ).toBeNull();

@@ -142,25 +142,53 @@ describe('WO-UI-POLISH-02: Android native live fontScale layout invalidation con
     expect(mainActivityTag).toMatch(/android:configChanges="[^"]*\bfontScale\b[^"]*"/);
   });
 
-  test('MainApplication enables RN Fabric enableFontScaleChangesUpdatingLayout feature flag', () => {
+  test('MainApplication enables RN Fabric enableFontScaleChangesUpdatingLayout and disables stale Android TextLayoutManager cache', () => {
     const mainApp = readFileSync(
       join(ROOT, 'apps/mobile/android/app/src/main/java/com/athletekinetics/MainApplication.kt'),
       'utf8',
     );
     expect(mainApp).toContain('enableFontScaleChangesUpdatingLayout');
     expect(mainApp).toMatch(/override\s+fun\s+enableFontScaleChangesUpdatingLayout\(\)\s*:\s*Boolean\s*=\s*true/);
+    expect(mainApp).toMatch(/override\s+fun\s+disableTextLayoutManagerCacheAndroid\(\)\s*:\s*Boolean\s*=\s*true/);
   });
 
-  test('MainActivity refreshes DisplayMetrics, DeviceInfoModule, and forces root re-measure on live fontScale change', () => {
+  test('MainActivity emits JS dimensions before scheduling Fabric root re-measure and guards JS queue initialization', () => {
     const mainActivity = readFileSync(
       join(ROOT, 'apps/mobile/android/app/src/main/java/com/athletekinetics/MainActivity.kt'),
       'utf8',
     );
+    const checkSyncOrder = (source) => {
+      const start = source.indexOf('private fun syncLiveFontScale');
+      if (start === -1) return { ok: false, reason: 'missing syncLiveFontScale' };
+      const nextHelper = source.indexOf('\n  private fun ', start + 1);
+      const syncBody = nextHelper === -1 ? source.slice(start) : source.slice(start, nextHelper);
+      const emitIdx = syncBody.indexOf('emitLiveFontScaleDimensions(');
+      const runnableIdx = syncBody.indexOf('Runnable {');
+      const relayoutIdx = syncBody.indexOf('forceRelayoutReactRoots(', runnableIdx);
+      const queueGuardOk = /getJSMessageQueueThread\(\)\s*!=\s*null/.test(syncBody);
+      return {
+        ok: emitIdx !== -1 && runnableIdx !== -1 && relayoutIdx > emitIdx && relayoutIdx > runnableIdx && queueGuardOk,
+        syncBody,
+      };
+    };
+
     expect(mainActivity).toContain('override fun onConfigurationChanged');
     expect(mainActivity).toContain('fontScale');
     expect(mainActivity).toContain('DisplayMetricsHolder.initDisplayMetrics');
     expect(mainActivity).toContain('NativeDeviceInfoSpec.NAME');
     expect(mainActivity).toContain('forceLayout');
+    expect(mainActivity).toContain('runOnJSQueueThread');
+
+    const live = checkSyncOrder(mainActivity);
+    expect(live.ok).toBe(true);
+
+    // Deletion falsifier: deleting the scheduled forceRelayoutReactRoots call inside
+    // syncLiveFontScale must fail even though the helper declaration still exists below.
+    const withoutCall = mainActivity.replace(
+      live.syncBody,
+      live.syncBody.replace(/forceRelayoutReactRoots\([^)]*\)/g, '// removed'),
+    );
+    expect(checkSyncOrder(withoutCall).ok).toBe(false);
   });
 });
 

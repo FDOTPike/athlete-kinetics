@@ -60,13 +60,11 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
-/** welcome -> goal -> focus (asking for a target) -> target, with the lift filled but the target. */
+/** Stage 1 optional disclosure with target editor opened, lift filled except target. */
 const openTargetStepWith = (targetText) => {
   render(<OnboardingScreen />);
-  next();
-  next();
+  act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
   press('onboarding-wants-target');
-  next();
   type('goal-outcome', 'Squat 100 kg for 5 reps');
   type('goal-method', 'Back squat, 5 reps to parallel');
   type('goal-baseline', '120');

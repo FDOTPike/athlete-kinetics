@@ -314,9 +314,9 @@ test('deleting a different support note preserves the current editor text and id
 test('session UI withdraws next-step and set controls when support changes during a session', () => {
   startPlanned();
   const view = render(<SessionScreen />);
-  expect(view.getAllByText('Log set').length).toBeGreaterThan(0);
+  expect(view.getAllByLabelText(/^Log set 1 for /).length).toBeGreaterThan(0);
   act(() => { hold(); useStore.setState({ healthSupportRevision: 9 }); });
-  expect(view.queryByText('Log set')).toBeNull();
+  expect(view.queryByLabelText(/^Log set /)).toBeNull();
   expect(view.getByLabelText('Finish session while support is on hold')).toBeTruthy();
 });
 

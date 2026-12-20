@@ -273,12 +273,12 @@ export function PreparationPanel({
 const styles = StyleSheet.create({
   preparationHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   card: {
-    padding: theme.space[4],
+    padding: theme.space[3],
     borderWidth: 1,
     borderColor: theme.color.line,
     borderRadius: theme.radius.control,
     backgroundColor: theme.color.ink1,
-    gap: theme.space[2],
+    gap: theme.space[1],
   },
   eyebrow: { ...theme.font.eyebrow, color: theme.color.textLow },
   title: { ...theme.font.title, color: theme.color.textHi },
@@ -286,7 +286,7 @@ const styles = StyleSheet.create({
   status: { ...theme.font.label, color: theme.color.textHi },
   body: { ...theme.font.body, color: theme.color.textMid },
   note: { ...theme.font.body, color: theme.color.textHi },
-  list: { gap: theme.space[3], marginTop: theme.space[3] },
+  list: { gap: theme.space[3], marginTop: theme.space[2] },
   item: {
     padding: theme.space[3],
     borderWidth: 1,
@@ -302,7 +302,7 @@ const styles = StyleSheet.create({
   recorded: { ...theme.font.label, color: theme.color.textMid },
   cue: { ...theme.font.cue, color: theme.color.textHi },
   stop: { ...theme.font.label, color: theme.color.textMid },
-  actions: { gap: theme.space[2], marginTop: theme.space[3] },
+  actions: { gap: theme.space[2], marginTop: theme.space[2] },
   editor: { gap: theme.space[2], marginTop: theme.space[3] },
   fieldLabel: { ...theme.font.label, color: theme.color.textMid },
   input: {

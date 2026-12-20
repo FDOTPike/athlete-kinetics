@@ -845,7 +845,7 @@ export interface TrainingProgramInput {
   /** A session length the athlete chose on the Build screen from the plan's
    *  own offers (Android walk 2026-11-03, W1-4). The preview plans with it;
    *  creating the program saves it to the profile. Absent = the profile's. */
-  sessionDurationCapMin?: number;
+  sessionDurationCapMin?: number; draftProfileOverride?: UserProfile; draftFocusOverride?: { readonly bundleId: string | null; readonly muscles: readonly string[] } | null; draftSportOverride?: SportProfileDraft | null; draftGoalMovementOverride?: GoalMovementLink | null; draftPriorExperienceMovementIds?: readonly number[];
   /** Draft effort cap (base_rpe_cap) chosen on the Program Setup screen;
    *  used for preview and persisted only when the athlete confirms save/create. */
   baseRpeCap?: number;
@@ -5996,7 +5996,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     if (get().session !== null) {
       throw new Error('End the active session before previewing program changes.');
     }
-    const { profile, movements, vector, niggles } = get();
+    const { movements, vector, niggles } = get(); const profile = input.draftProfileOverride ?? get().profile;
     if (!(['LINEAR', 'WAVE', 'STEP', 'APRE'] as readonly string[]).includes(input.schemaType)) {
       throw new Error('Choose a training method.');
     }
@@ -6013,7 +6013,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
         ))[0]?.c ?? 0) > 0
         ? activeProgram.startDate
         : programHorizonAnchor(activeProgram.plannedEndDate, activeProgram.plannedBlockCount);
-    const sport = readSportProfile(d);
+    const sport = input.draftSportOverride !== undefined ? (input.draftSportOverride === null ? null : (() => { const v = validateSportProfile(input.draftSportOverride, startDate); return v.ok ? v.profile : null; })()) : readSportProfile(d);
     const previewCompetitionDate = input.horizon.kind === 'date' && sport !== null
       ? input.horizon.requestedReviewDate
       : null;
@@ -6021,7 +6021,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     let shape = trainingProgramShape(planningProfile, input, horizonAnchorDate, previewCompetitionDate, routineByDayKey);
     const byId = new Map(movements.map((movement) => [movement.movement_id, movement]));
     const safetyExcluded = safetyExcludedMovementIdsFor(movements, profile, niggles);
-    const priorExperience = new Set(get().activePriorExperienceMovementIds);
+    const priorExperience = (() => { const base = new Set(get().activePriorExperienceMovementIds); if (!input.draftPriorExperienceMovementIds?.length) return base; const req = new Set(input.draftPriorExperienceMovementIds); for (const v of capabilityMovementAvailability(d, movements, profile, 'weight_room', base, safetyExcluded)) { if (req.has(v.movementId) && priorExperienceWouldClear(v)) base.add(v.movementId); } return base; })();
     const capabilityAvailableWeightRoom = capabilityAvailableMovementIds(
       d, movements, profile, 'weight_room', priorExperience, safetyExcluded,
     );
@@ -6120,7 +6120,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
         base_rpe_cap: clamp(input.baseRpeCap, 5.0, 10.0),
       }),
     };
-    const rawPreviewEmphasis = programEmphasisFor(d, startDate);
+    const rawPreviewEmphasis = (input.draftFocusOverride !== undefined || input.draftSportOverride !== undefined || input.draftGoalMovementOverride !== undefined) ? buildProgramEmphasis({ focus: (() => { if (input.draftFocusOverride === undefined) return readAthleteFocus(d); if (input.draftFocusOverride === null) return null; const n = normalizeFocusSelection(input.draftFocusOverride); return n.ok ? n.selection : null; })(), sport, workload: resolveSportWorkload({ scheduled: readScheduledSportSessions(d, startDate), profile: sport }), goalMovements: input.draftGoalMovementOverride !== undefined ? (input.draftGoalMovementOverride ? [input.draftGoalMovementOverride] : []) : (() => { const links = readGoalMovementLinks(d); return readAthleteGoals(d).filter((g) => g.status === 'active' && links.has(g.goalId)).map((g) => ({ movementId: links.get(g.goalId)!, goalLabel: g.goal.specificOutcome })); })(), roles: readMovementMuscleRoles(d) }) : programEmphasisFor(d, startDate);
     const previewEmphasis = rawPreviewEmphasis !== null && rawPreviewEmphasis.sport !== null
       ? {
           ...rawPreviewEmphasis,

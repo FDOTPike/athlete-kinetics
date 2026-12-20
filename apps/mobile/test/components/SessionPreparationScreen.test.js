@@ -59,7 +59,7 @@ beforeEach(async () => {
 
 afterEach(() => { jest.restoreAllMocks(); });
 
-const logSetButton = () => screen.queryByText('Log set');
+const logSetButton = () => screen.queryByLabelText(/^Log set 1 for /);
 const startFromScreen = () => {
   render(<SessionScreen />);
   act(() => { fireEvent.press(screen.getByLabelText('Start a new workout session')); });

@@ -93,14 +93,12 @@ describe('#379 OnboardingScreen keyboard footer clearance', () => {
     expect(spacerHeight()).toBe(updatedExpected);
   });
 
-  test('Step 4 sport-minutes and Step 6 OneRmRow inputs render inside onboarding-scroll-view with footer clearance', () => {
+  test('Stage 1 sport-minutes and OneRmRow inputs render inside onboarding-scroll-view with footer clearance', () => {
     render(<OnboardingScreen />);
     const spacerHeight = () =>
       StyleSheet.flatten(screen.getByTestId('keyboard-extra-scroll-space', { includeHiddenElements: true }).props.style).height;
-    next(); // welcome -> goal
-    next(); // goal -> focus
+    fireEvent.press(screen.getByText('Focus, sport and target (optional)'));
     fireEvent.press(screen.getByTestId('onboarding-wants-sport'));
-    next(); // focus -> sport
 
     fireEvent.press(screen.getByTestId('sport-family-grappling'));
     fireEvent.press(screen.getByTestId('sport-grappling_bjj'));
@@ -112,9 +110,8 @@ describe('#379 OnboardingScreen keyboard footer clearance', () => {
     expect(spacerHeight())
       .toBeGreaterThanOrEqual(DEFAULT_KEYBOARD_EXTRA_SCROLL_HEIGHT + ONBOARDING_FOOTER_MIN_HEIGHT);
 
-    next(); // sport -> experience
     expect(screen.getByText('HOW LONG HAVE YOU BEEN TRAINING?')).toBeTruthy();
-    next(); // experience -> maxes (default SOME MILEAGE)
+    fireEvent.press(screen.getByText('One-rep maxes (optional)'));
 
     expect(screen.getByTestId('onboarding-maxes-step')).toBeTruthy();
     for (const lift of ['SQUAT', 'BENCH', 'DEADLIFT', 'OHP']) {

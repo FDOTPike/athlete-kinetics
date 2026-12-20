@@ -495,7 +495,7 @@ describe('back-off set presentation', () => {
 
   test('the top set is counted once and a manual first exposure stays blank', () => {
     prepare([]);
-    expect(screen.getByTestId('session-target-line')).toHaveTextContent('Target 1×8 + 2×5 · about 3 reps left (RPE 7.0)');
+    expect(screen.getByTestId('session-target-line')).toHaveTextContent('Target 1 × 8, then 2 × 5 · about 3 reps left (RPE 7.0)');
     expect(screen.getByTestId('session-load-input').props.value).toBe('');
   });
 
@@ -505,7 +505,7 @@ describe('back-off set presentation', () => {
     expect(input.props.value).toBe('92.5');
     expect(input.props.accessibilityLabel).toContain('92.5 kg from this session');
     expect(screen.getByTestId('session-load-source-line')).toHaveTextContent('Coach suggests 92.5 kg from this session — your entry stands.');
-    expect(screen.getByTestId('session-target-line')).toHaveTextContent('Target 1×8 + 2×5 · about 3–4 reps left (RPE 6.5)');
+    expect(screen.getByTestId('session-target-line')).toHaveTextContent('Target 1 × 8, then 2 × 5 · about 3–4 reps left (RPE 6.5)');
     expect(screen.getByLabelText('Actual reps 5')).toBeOnTheScreen();
     fireEvent.press(screen.getByLabelText('Log set 2 for First movement'));
     expect(mockState.logSet.mock.calls[0].slice(0, 3)).toEqual([1, 5, 92.5]);
@@ -544,7 +544,7 @@ describe('back-off set presentation', () => {
     mockState.runner.slotSetCounts[0] = 3;
     mockState.runner.setIndex = 4;
     view.rerender(<SessionScreen />);
-    expect(screen.getByTestId('session-target-line')).toHaveTextContent('Target 1×8 + 2×5 + 1×8 · about 3 reps left (RPE 7.0)');
+    expect(screen.getByTestId('session-target-line')).toHaveTextContent('Target 1 × 8, then 2 × 5, then 1 × 8 · about 3 reps left (RPE 7.0)');
     expect(screen.getByLabelText('Actual reps 8')).toBeOnTheScreen();
   });
 });

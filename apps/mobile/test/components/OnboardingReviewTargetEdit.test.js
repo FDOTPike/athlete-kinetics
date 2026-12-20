@@ -61,17 +61,14 @@ beforeEach(async () => {
 });
 
 describe('OnboardingScreen review step provides an Edit target action when wantsTarget is enabled', () => {
-  test('review step provides an Edit target action that navigates directly to the target step ("WHAT ARE WE AIMING FOR?")', () => {
+  test('review step provides an Edit target action that navigates directly to the target editor', () => {
     render(<OnboardingScreen />);
 
-    // welcome -> goal -> focus
-    next();
-    next();
+    // Stage 1: expand optional focus, sport and target disclosure
+    act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
     press('focus-bundle-lower_body');
     press('onboarding-wants-target');
 
-    // focus -> target (goal-editor)
-    next();
     expect(screen.getByTestId('goal-editor')).toBeOnTheScreen();
     type('goal-outcome', 'Squat 100 kg for 5 reps');
     type('goal-method', 'Back squat, 5 reps to parallel');
@@ -79,15 +76,12 @@ describe('OnboardingScreen review step provides an Edit target action when wants
     type('goal-target', '100');
     type('goal-reason', 'To be stronger for football');
 
-    // target -> experience -> logistics -> equipment -> limits -> review
-    next();
-    next();
-    next();
+    // Stage 1 -> Stage 2 -> Stage 3 review
     next();
     pressLabel('No, nothing to note');
     next();
 
-    expect(screen.getByLabelText('START TRAINING')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Create program')).toBeOnTheScreen();
     const targetRow = screen.getByTestId('onboarding-summary-target-row');
     expect(targetRow.props.children)
       .toContain('TARGET — Squat 100 kg for 5 reps');
@@ -102,10 +96,9 @@ describe('OnboardingScreen review step provides an Edit target action when wants
 
     pressLabel('Edit target');
     expect(screen.getByTestId('goal-editor')).toBeOnTheScreen();
-    // Walk 1 (W1-1): NEXT after editing the target returns to the review,
-    // like every other EDIT, instead of walking on to the experience step.
+    // Walk 1 (W1-1): NEXT after editing the target returns to the review.
     next();
-    expect(screen.getByLabelText('START TRAINING')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Create program')).toBeOnTheScreen();
   });
 });
 
@@ -116,12 +109,7 @@ describe('OnboardingScreen review effort ceiling', () => {
     ['intermediate', /^SOME MILEAGE\./, '9.0', 'Close to the limit on the biggest days.'],
   ])('%s shows the applicable ceiling', (age, label, ceiling, blurb) => {
     render(<OnboardingScreen />);
-    next();
-    next();
-    next();
     pressLabel(label);
-    next();
-    next();
     next();
     pressLabel('No, nothing to note');
     next();
@@ -139,31 +127,25 @@ describe('OnboardingScreen review effort ceiling', () => {
 describe('OnboardingScreen EDIT from review returns to the review', () => {
   const toReview = () => {
     next();
-    next();
-    next();
-    next();
-    next();
-    next();
     pressLabel('No, nothing to note');
     next();
-    expect(screen.getByLabelText('START TRAINING')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Create program')).toBeOnTheScreen();
   };
 
   test('NEXT after an edit goes straight back to the review', () => {
     render(<OnboardingScreen />);
     toReview();
     pressLabel('Edit experience');
-    expect(screen.queryByLabelText('START TRAINING')).toBeNull();
+    expect(screen.queryByLabelText('Create program')).toBeNull();
     next();
-    expect(screen.getByLabelText('START TRAINING')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Create program')).toBeOnTheScreen();
   });
 
-  test('an edit that adds the target screen walks into it, then returns to the review', () => {
+  test('an edit that adds a target reveals the target editor, then returns to the review', () => {
     render(<OnboardingScreen />);
     toReview();
     pressLabel('Edit focus');
     press('onboarding-wants-target');
-    next();
     expect(screen.getByTestId('goal-editor')).toBeOnTheScreen();
     type('goal-outcome', 'Squat 100 kg for 5 reps');
     type('goal-method', 'Back squat, 5 reps to parallel');
@@ -171,49 +153,41 @@ describe('OnboardingScreen EDIT from review returns to the review', () => {
     type('goal-target', '100');
     type('goal-reason', 'To be stronger for football');
     next();
-    expect(screen.getByLabelText('START TRAINING')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Create program')).toBeOnTheScreen();
   });
 
-  test('BACK during an edit steps back one screen, and NEXT still returns to the review', () => {
+  test('BACK during an edit steps back one stage, and NEXT still returns to the review', () => {
     render(<OnboardingScreen />);
     toReview();
     pressLabel('Edit your week');
     pressLabel('Back');
-    // One screen back from YOUR WEEK is the optional maxes screen (issue #218).
-    expect(screen.getByTestId('onboarding-maxes-step')).toBeOnTheScreen();
+    expect(screen.getByText('HOW LONG HAVE YOU BEEN TRAINING?')).toBeOnTheScreen();
     pressLabel('Next');
-    expect(screen.getByLabelText('START TRAINING')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Create program')).toBeOnTheScreen();
   });
 
-  test('with a sport already answered, an edit that adds the target still walks into the target', () => {
+  test('with a sport already answered, an edit that adds the target still opens the target editor', () => {
     render(<OnboardingScreen />);
-    next();
-    next();
+    act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
     press('onboarding-wants-sport');
-    next();
     press('sport-family-court');
     press('sport-basketball');
     press('sport-outcome-general_support');
     press('sport-experience-new');
     next();
-    next();
-    next();
-    next();
     pressLabel('No, nothing to note');
     next();
-    expect(screen.getByLabelText('START TRAINING')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Create program')).toBeOnTheScreen();
     pressLabel('Edit focus');
     press('onboarding-wants-target');
-    next();
     expect(screen.getByTestId('goal-editor')).toBeOnTheScreen();
   });
 
-  test('without an edit, NEXT still walks one screen at a time', () => {
+  test('without an edit, NEXT walks one stage at a time', () => {
     render(<OnboardingScreen />);
-    next();
-    next();
-    next();
     expect(screen.getByText('HOW LONG HAVE YOU BEEN TRAINING?')).toBeOnTheScreen();
+    next();
+    expect(screen.getByText('YOUR WEEK')).toBeOnTheScreen();
   });
 });
 
@@ -231,21 +205,18 @@ describe('Onboarding wording found on the Android walk', () => {
 
   test('STRENGTH + GRAPPLING says its BJJ days are planned and the sport step is for another sport', () => {
     render(<OnboardingScreen />);
-    next();
     pressLabel(/^STRENGTH \+ GRAPPLING/);
-    next();
+    act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
     expect(screen.getByTestId('onboarding-hybrid-sport-note').props.children).toBe(
       'Your Strength + Grappling goal already includes BJJ days. Do you also train another sport? This step is optional.',
     );
     press('onboarding-wants-sport');
-    next();
     expect(screen.getByTestId('onboarding-hybrid-sport-step-note')).toBeOnTheScreen();
   });
 
   test('other goals show no grappling note', () => {
     render(<OnboardingScreen />);
-    next();
-    next();
+    act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
     expect(screen.queryByTestId('onboarding-hybrid-sport-note')).toBeNull();
   });
 
@@ -280,8 +251,7 @@ describe('OnboardingScreen long option chips wrap instead of cutting their sente
   test('focus bundles and the sport and target choices show their whole label', () => {
     const { Text } = require('react-native');
     render(<OnboardingScreen />);
-    next();
-    next();
+    act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
     const ids = [
       ...screen.getAllByTestId(/^focus-bundle-/).map((node) => node.props.testID),
       'onboarding-wants-sport',
@@ -331,7 +301,7 @@ describe('OnboardingScreen HOME BASIC says what it adds', () => {
     expect(Object.keys(SPOKEN).sort()).toEqual([...EQUIPMENT_ITEMS].sort());
     expect(EQUIPMENT_PRESETS.home_basic.length).toBeGreaterThan(0);
     render(<OnboardingScreen />);
-    for (let i = 0; i < 5; i += 1) next();
+    next();
     expectNamesExactly(screen.getByLabelText(/^HOME BASIC\. /).props.accessibilityLabel, 'home_basic');
   });
 
@@ -341,7 +311,7 @@ describe('OnboardingScreen HOME BASIC says what it adds', () => {
     '%s: the onboarding description and the glossary entry name exactly the preset',
     (label, preset) => {
       render(<OnboardingScreen />);
-      for (let i = 0; i < 5; i += 1) next();
+      next();
       expectNamesExactly(screen.getByLabelText(new RegExp(`^${label}\\. `)).props.accessibilityLabel, preset);
       const entry = GLOSSARY.find((term) => term.id === label);
       expect(entry).toBeDefined();

@@ -80,24 +80,18 @@ const availableIds = () => sorted(state().getMovementAvailabilityVerdicts('weigh
   .filter((v) => v.state === 'available').map((v) => v.movementId));
 const verdictOf = (id) => state().getMovementAvailabilityVerdicts('weight_room').find((v) => v.movementId === id);
 
-/** welcome -> goal (chosen) -> focus -> experience (chosen) -> (optional maxes) -> logistics -> equipment (chosen). */
+/** Stage 1 (goal & age chosen) -> Stage 2 (equipment preset chosen). */
 const walkToEquipment = (goalLabel, ageLabel, presetLabel) => {
   render(<OnboardingScreen />);
-  next();
   pressLabel(goalLabel);
-  next();
-  next();
   pressLabel(ageLabel);
-  next();
-  if (screen.queryByTestId('onboarding-maxes-step') !== null) next();
   next();
   pressLabel(presetLabel);
 };
 const finishFromEquipment = async () => {
-  next();
   pressLabel('No, nothing to note');
   next();
-  await act(async () => { fireEvent.press(screen.getByLabelText('START TRAINING')); await settle(); });
+  await act(async () => { fireEvent.press(screen.getByLabelText('Create program')); await settle(); });
   expect(state().error).toBeNull();
   expect(state().onboarded).toBe(true);
 };

@@ -35,7 +35,7 @@ const settle = async () => { for (let n = 0; n < 12; n += 1) await new Promise((
 const pressLabel = (label) => act(() => { fireEvent.press(screen.getByLabelText(label)); });
 const next = () => pressLabel('Next');
 const startTraining = () => act(async () => {
-  fireEvent.press(screen.getByLabelText('START TRAINING'));
+  fireEvent.press(screen.getByLabelText('Create program'));
   await settle();
 });
 const stepLabel = () => screen.getByLabelText(/^Step \d+ of \d+$/).props.accessibilityLabel;
@@ -71,37 +71,34 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
-/** welcome -> goal -> focus -> experience. */
+/** Stage 1 (name, goal, experience, optional disclosures). */
 const openExperience = () => {
   render(<OnboardingScreen />);
-  next();
-  next();
-  next();
   expect(screen.getByText('HOW LONG HAVE YOU BEEN TRAINING?')).toBeTruthy();
 };
-/** From logistics to the review, answering the required limits question. */
-const logisticsToReview = () => {
-  next(); // logistics -> equipment
-  next(); // equipment -> limits
+const openMaxes = () => {
+  act(() => { fireEvent.press(screen.getByText('One-rep maxes (optional)')); });
+  expect(screen.getByTestId('onboarding-maxes-step')).toBeTruthy();
+};
+/** From Stage 1 to Stage 3 review, answering the required notes gate on Stage 2. */
+const stage1ToReview = () => {
+  next(); // Stage 1 -> Stage 2
+  expect(screen.getByText('YOUR WEEK')).toBeTruthy();
   pressLabel('No, nothing to note');
-  next(); // limits -> review
-  expect(screen.getByLabelText('START TRAINING')).toBeTruthy();
+  next(); // Stage 2 -> Stage 3 review
+  expect(screen.getByLabelText('Create program')).toBeTruthy();
 };
 
-test('SOME MILEAGE sees the optional maxes step after experience; typed maxes are saved with the interview', async () => {
+test('SOME MILEAGE sees the optional maxes disclosure on Stage 1; typed maxes are saved with the interview', async () => {
   openExperience();
   pressLabel(/^SOME MILEAGE\./);
-  expect(stepLabel()).toBe('Step 4 of 9');
-  next();
-  expect(screen.getByTestId('onboarding-maxes-step')).toBeTruthy();
-  expect(screen.getByText('YOUR ONE-REP MAXES (OPTIONAL)')).toBeTruthy();
+  expect(stepLabel()).toBe('Step 1 of 3');
+  openMaxes();
   typeMax('SQUAT', '140');
   typeMax('BENCH', '102.5');
   // Nothing is written before the athlete finishes.
   expect(savedMaxes()).toEqual([]);
-  next();
-  expect(screen.getByText('YOUR WEEK')).toBeTruthy();
-  logisticsToReview();
+  stage1ToReview();
   await startTraining();
   expect(state().onboarded).toBe(true);
   expect(savedMaxes()).toEqual([[idOf('Competition Squat'), 140], [idOf('Competition Bench'), 102.5]].sort((a, b) => a[0] - b[0]));
@@ -111,7 +108,7 @@ test('SOME MILEAGE sees the optional maxes step after experience; typed maxes ar
 
 test('the step keeps the Profile clamp and says what is kept', () => {
   openExperience();
-  next();
+  openMaxes();
   typeMax('DEADLIFT', '999');
   expect(screen.getByText(/^Saved as 500\.0 kg/)).toBeTruthy();
   expect(maxField('DEADLIFT').props.value).toBe('500.0');
@@ -121,11 +118,10 @@ test('the step keeps the Profile clamp and says what is kept', () => {
 
 test('skipping the step saves no maxes, even ones typed before the skip', async () => {
   openExperience();
-  next();
+  openMaxes();
   typeMax('SQUAT', '140');
   pressLabel('Skip one-rep maxes for now');
-  expect(screen.getByText('YOUR WEEK')).toBeTruthy();
-  logisticsToReview();
+  stage1ToReview();
   await startTraining();
   expect(state().onboarded).toBe(true);
   expect(savedMaxes()).toEqual([]);
@@ -136,57 +132,52 @@ test('skipping the step saves no maxes, even ones typed before the skip', async 
 // max must still be saved.
 test('a max still being typed when NEXT is tapped is saved', async () => {
   openExperience();
-  next();
+  openMaxes();
   act(() => { fireEvent.changeText(maxField('SQUAT'), '140'); });
-  next();
-  expect(screen.getByText('YOUR WEEK')).toBeTruthy();
-  logisticsToReview();
+  stage1ToReview();
   await startTraining();
   expect(savedMaxes()).toEqual([[idOf('Competition Squat'), 140]]);
 });
 
-test('a max still being typed when BACK is tapped is kept on the step', () => {
+test('a max still being typed when moving forward and back is kept on the step', () => {
   openExperience();
-  next();
+  openMaxes();
   act(() => { fireEvent.changeText(maxField('BENCH'), '102.5'); });
-  act(() => { fireEvent.press(screen.getByLabelText('Back')); });
   next();
+  act(() => { fireEvent.press(screen.getByLabelText('Back')); });
   expect(maxField('BENCH').props.value).toBe('102.5');
 });
 
 test('a + after a typed max saves the stepped value, not the typed text', async () => {
   openExperience();
-  next();
+  openMaxes();
   typeMax('SQUAT', '140');
   pressLabel('Increase SQUAT one rep max');
   expect(maxField('SQUAT').props.value).toBe('142.5');
-  next();
-  logisticsToReview();
+  stage1ToReview();
   await startTraining();
   expect(savedMaxes()).toEqual([[idOf('Competition Squat'), 142.5]]);
 });
 
 test('skipping saves nothing, even a max still being typed', async () => {
   openExperience();
-  next();
+  openMaxes();
   act(() => { fireEvent.changeText(maxField('SQUAT'), '140'); });
   pressLabel('Skip one-rep maxes for now');
-  logisticsToReview();
+  stage1ToReview();
   await startTraining();
   expect(state().onboarded).toBe(true);
   expect(savedMaxes()).toEqual([]);
 });
 
-test('NEW TO THIS never sees the step, and maxes typed before switching to it are not saved', async () => {
+test('NEW TO THIS never sees the disclosure, and maxes typed before switching to it are not saved', async () => {
   openExperience();
-  next();
+  openMaxes();
   typeMax('SQUAT', '140');
-  act(() => { fireEvent.press(screen.getByLabelText('Back')); });
   pressLabel(/^NEW TO THIS\./);
-  expect(stepLabel()).toBe('Step 4 of 8');
-  next();
-  expect(screen.getByText('YOUR WEEK')).toBeTruthy();
-  logisticsToReview();
+  expect(screen.queryByTestId('onboarding-optional-maxes')).toBeNull();
+  expect(stepLabel()).toBe('Step 1 of 3');
+  stage1ToReview();
   await startTraining();
   expect(state().onboarded).toBe(true);
   expect(savedMaxes()).toEqual([]);

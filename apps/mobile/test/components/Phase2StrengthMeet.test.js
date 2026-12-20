@@ -326,7 +326,7 @@ describe('#229 Q2 SessionScreen back-off Set 1 vs Set 2 load/rep pre-fill', () =
     const loadInput = screen.getByTestId('session-load-input');
     expect(screen.getByLabelText('Actual reps 1')).toBeOnTheScreen();
     fireEvent.changeText(loadInput, '140');
-    fireEvent.press(screen.getByText('Log set'));
+    fireEvent.press(screen.getByLabelText(/^Log set 1 for /));
     act(() => {
       useStore.getState().skipRunnerRest();
     });
@@ -337,7 +337,7 @@ describe('#229 Q2 SessionScreen back-off Set 1 vs Set 2 load/rep pre-fill', () =
 
     // Logging Set 2 writes the back-off prescribed dose (3 reps @ backOff.targetRpe)
     // and Set 3 retains the Set 2 load instead of applying -10% a second time.
-    fireEvent.press(screen.getByText('Log set'));
+    fireEvent.press(screen.getByLabelText(/^Log set 2 for /));
     act(() => {
       useStore.getState().skipRunnerRest();
     });
