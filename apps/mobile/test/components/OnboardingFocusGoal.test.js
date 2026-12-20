@@ -478,9 +478,38 @@ describe('Onboarding review first-week preview parity with created program', () 
       slotOverrides: [],
       routineAssignments: [],
     };
-    const verdicts = state().getMovementAvailabilityVerdicts(profileDraft, 'weight_room');
-    const gatedMovement = verdicts.find((v) => v.status === 'teaching_only' && v.priorExperienceClears === true);
-    const declaredIds = gatedMovement ? [gatedMovement.movementId] : [];
+    const declOptions = state().previewPriorExperienceDeclarations(profileDraft);
+    expect(declOptions.anchors.length).toBeGreaterThan(0);
+    const declaredAnchor = declOptions.anchors[0];
+    const declaredMovement = state().movements.find((m) => m.movement_id === declaredAnchor.movementId);
+    expect(declaredMovement).toBeDefined();
+    const declaredIds = [declaredAnchor.movementId];
+
+    // Independent prior-experience proof (no sport or focus overrides):
+    // preferring the anchor fails closed as teaching-only without the draft declaration,
+    // and succeeds read-only once draftPriorExperienceMovementIds includes it.
+    const anchorDayIndex = declaredMovement.pattern === 'squat' || declaredMovement.pattern === 'hinge' ? 1 : 3;
+    const prefInput = {
+      ...baseInput,
+      draftProfileOverride: profileDraft,
+      movementPreferences: [{
+        dayIndex: anchorDayIndex,
+        slotIndex: 1,
+        pattern: declaredMovement.pattern,
+        movementId: declaredMovement.movement_id,
+      }],
+    };
+    expect(() => state().previewTrainingProgram(prefInput)).toThrow(/teaching-only/);
+    const priorOnlyPreview = state().previewTrainingProgram({
+      ...prefInput,
+      draftPriorExperienceMovementIds: declaredIds,
+    });
+    expect(
+      priorOnlyPreview.plan.sessions.some(
+        (s) => s.week_index === 1 && s.day_index === anchorDayIndex && s.slots.some((sl) => sl.movement_id === declaredMovement.movement_id),
+      ),
+    ).toBe(true);
+    expect(count('movement_prior_experience')).toBe(0);
 
     const plainPreview = state().previewTrainingProgram({
       ...baseInput,
