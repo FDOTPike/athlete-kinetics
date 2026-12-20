@@ -271,7 +271,7 @@ const targetText = (slot: PlanSlot): string => {
     const backOffSets = Math.min(slot.backOff.sets, slot.plannedSets - 1);
     const extra = slot.plannedSets - 1 - backOffSets;
     if (backOffSets > 0) {
-      return `1×${target.reps} + ${backOffSets}×${slot.backOff.reps}${extra > 0 ? ` + ${extra}×${target.reps}` : ''}`;
+      return `1 × ${target.reps}, then ${backOffSets} × ${slot.backOff.reps}${extra > 0 ? `, then ${extra} × ${target.reps}` : ''}`;
     }
   }
   return target.kind === 'time' ? `${slot.plannedSets} × ${secondsText(target.seconds)}` : `${slot.plannedSets} × ${target.reps}`;
@@ -612,6 +612,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
   // set: a seed that belongs to another slot is never recorded beside this one.
   const loadShownRef = useRef<{ slotId: number; logged: number; seed: SetLoadShown } | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [whyLoadOpen, setWhyLoadOpen] = useState(false);
   const [safetyOpen, setSafetyOpen] = useState(false);
   const [niggleRegion, setNiggleRegion] = useState<string | null>(null);
   // #183: no severity is preselected; a report is saved only once the
@@ -987,7 +988,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
 
   useEffect(() => {
     if (currentSlot === null || target === null) return;
-    setDetailsOpen(false); setSafetyOpen(false); setNiggleRegion(null); setNiggleSeverity(null); setNiggleSavedNotice(false); setBandLevel(null);
+    setDetailsOpen(false); setWhyLoadOpen(false); setSafetyOpen(false); setNiggleRegion(null); setNiggleSeverity(null); setNiggleSavedNotice(false); setBandLevel(null);
     setReps(activeTargetReps ?? 1);
     setSeconds(target.kind === 'time' ? target.seconds : 30);
     // Initialize the load draft ONCE per set key from the resolver output.
@@ -1280,11 +1281,32 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     );
   }
 
+  const closeFocusedSession = (): void => {
+    onReturnToToday?.();
+    nav?.setTab('today');
+  };
+
+  const renderFocusedBar = (title: string, pinned = false): React.JSX.Element => (
+    <View style={[styles.focusedBar, pinned && styles.focusedBarPinned]} testID="focused-session-header">
+      <Text style={styles.focusedBarTitle} numberOfLines={1}>{title}</Text>
+      <Pressable
+        onPress={closeFocusedSession}
+        accessibilityRole="button"
+        accessibilityLabel="Close workout and return to Today"
+        testID="session-close-button"
+        style={({ pressed }) => [styles.focusedCloseBtn, pressed && styles.pressed]}
+      >
+        <Text style={styles.focusedCloseText}>Close</Text>
+      </Pressable>
+    </View>
+  );
+
   const trainingSupport = typeof state.getTrainingSupportDecision === 'function'
     ? state.getTrainingSupportDecision(sessionPlan.map((slot) => slot.movementId))
     : { status: 'support_unavailable' as const };
   if (trainingSupport.status !== 'available') {
     return <View style={styles.idle} accessibilityRole="alert">
+      {renderFocusedBar('pikeMethods')}
       <Text style={styles.idleTitle}>Coach suggestions on hold</Text>
       <Text style={styles.idleBody}>{trainingSupport.status === 'held' ? SUPPORT_HELD_MESSAGE : SUPPORT_UNAVAILABLE_MESSAGE}</Text>
       <Text style={styles.idleBody}>You can continue resting. Your completed work stays recorded.</Text>
@@ -1297,9 +1319,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     const blocked = lastTriage?.kind === 'matched' && lastTriage.directive.halt;
     return (
       <View style={styles.idle}>
-        <View style={styles.header}>
-          <Text style={styles.wordmark}>pikeMethods</Text>
-        </View>
+        {renderFocusedBar('pikeMethods')}
         <Text style={styles.kicker}>SESSION</Text>
         <Text style={styles.idleTitle}>
           {blocked ? (isSessionReportStop(lastTriage) ? 'Training is stopped for today.' : 'Training is paused.') : 'Ready when you are.'}
@@ -1378,9 +1398,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
   if (tierPlanViolation) {
     return (
       <View style={styles.idle} accessibilityRole="alert">
-        <View style={styles.header}>
-          <Text style={styles.wordmark}>pikeMethods</Text>
-        </View>
+        {renderFocusedBar('pikeMethods')}
         <Text style={styles.kicker}>SESSION CHECK</Text>
         <Text style={styles.idleTitle}>This plan needs Coach review.</Text>
         {/* P2-1: the copy states exactly what the predicate above tests — a
@@ -1634,7 +1652,14 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     : currentSlot === null ? firstIncomplete
       : sessionPlan.slice(Math.max(0, sessionPlan.findIndex((slot) => slot.sessionPlanSlotId === currentSlot.sessionPlanSlotId) + 1)).find((slot) => loggedCount(slot) < slot.plannedSets && !heldByReport(slot.sessionPlanSlotId)) ?? null;
   const upcomingText = runnerNext !== null && upcomingSlot !== null
-    ? `${byId.get(upcomingSlot.movementId)?.name ?? 'Movement'} · set ${runnerNext.setIndex} of ${runnerNext.slot.sets}`
+    ? (() => {
+        const upName = byId.get(upcomingSlot.movementId)?.name ?? 'Movement';
+        const upBackOff = upcomingSlot.backOff !== undefined && upcomingSlot.backOff.sets > 0
+          && runnerNext.setIndex >= 2 && runnerNext.setIndex <= 1 + upcomingSlot.backOff.sets
+          ? `Back-off ${runnerNext.setIndex - 1} of ${upcomingSlot.backOff.sets} · `
+          : '';
+        return `${upName} · ${upBackOff}set ${runnerNext.setIndex} of ${runnerNext.slot.sets}`;
+      })()
     : upcomingSlot !== null
       ? `${byId.get(upcomingSlot.movementId)?.name ?? 'Movement'} · ${targetText(upcomingSlot)}`
       : null;
@@ -1679,12 +1704,13 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
   if (preparationOpen && preparation !== null && !halted) {
     return (
       <View style={styles.screen}>
-        <KeyboardAwareScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} accessibilityLabel="Session preparation">
-          <View style={styles.header}>
+        {renderFocusedBar('Warm-up', true)}
+        <KeyboardAwareScrollView contentContainerStyle={styles.prepContent} showsVerticalScrollIndicator={false} accessibilityLabel="Session preparation">
+          <View style={styles.prepHeader}>
             <Text style={styles.kicker}>{sessionKicker}</Text>
             {preparation.status === 'pending' && preparation.protocol !== null &&
-              <Text style={styles.headerTitle} accessibilityRole="header">Before your first set</Text>}
-            <Text style={styles.headerMeta}>
+              <Text style={styles.prepTitle} accessibilityRole="header">Before your first set</Text>}
+            <Text style={styles.prepMeta}>
               {sessionPlan.length === 0
                 ? 'No movements are planned yet.'
                 : `${sessionPlan.length} exercise${sessionPlan.length === 1 ? '' : 's'} planned after preparation.`}
@@ -1708,12 +1734,37 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
   const plannedExercises = sessionPlan.filter((slot) => slot.replacedBySessionPlanSlotId == null);
   const exercisesCompleteText = `${plannedExercises.filter((slot) => loggedCount(slot) >= slot.plannedSets).length} of ${plannedExercises.length} exercises complete${runner?.skippedSessionPlanSlotIds.length ? ` · ${runner.skippedSessionPlanSlotIds.length} skipped` : ''}`;
 
+  const suggestedLoadKg: number | null = bandOnly
+    ? null
+    : backOffLoad !== null
+      ? backOffLoad
+      : loadSelection === null
+        ? null
+        : loadSelection.source === 'manual'
+          ? (loadSelection.advisoryKg ?? null)
+          : loadSelection.initialLoadKg;
+  const parsedDraftLoad = bandOnly ? 0 : parseLoadDraft(loadText);
+  const logButtonLabel = (() => {
+    if (target?.kind === 'time') {
+      const dur = secondsText(seconds);
+      if (!bandOnly && parsedDraftLoad !== null && isOnLoadGrid(parsedDraftLoad) && !loadInvalid) {
+        return `Log ${dur} at ${formatLoadKg(parsedDraftLoad)} kg`;
+      }
+      return `Log ${dur}`;
+    }
+    const repWord = reps === 1 ? 'rep' : 'reps';
+    if (!bandOnly && parsedDraftLoad !== null && isOnLoadGrid(parsedDraftLoad) && !loadInvalid) {
+      return `Log ${reps} ${repWord} at ${formatLoadKg(parsedDraftLoad)} kg`;
+    }
+    return `Log ${reps} ${repWord}`;
+  })();
+
   return (
     <View style={styles.screen}>
+      {/* Focused workout header pinned outside scroll: brand + Close returns to Today with draft intact */}
+      {renderFocusedBar('pikeMethods', true)}
       <KeyboardAwareScrollView ref={timelineRef} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} accessibilityLabel="Current workout timeline">
-        {/* Wordmark top-left */}
         <View style={styles.header}>
-          <Text style={styles.wordmark}>pikeMethods</Text>
           <Text style={styles.kicker}>{sessionKicker}</Text>
           <Text style={styles.headerTitle}>{halted ? (runner?.haltReason === 'manual' ? 'Session paused' : 'Session stopped') : complete ? 'Session complete' : 'Your next step'}</Text>
           {!halted && (!complete || Boolean(runner?.skippedSessionPlanSlotIds.length)) && (
@@ -1946,20 +1997,26 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                 );
               }
 
-              // Active slot
+              // Active slot — full-width card recovers the left timeline gutter for numeric clarity
+              const setOrdinal = Math.min(slot.plannedSets, currentLogged + 1);
+              const setPhaseText = inBackOffPhase && currentSlot?.backOff
+                ? `Back-off ${currentLogged} of ${currentSlot.backOff.sets} · Aim for ${activeTargetReps ?? currentSlot.backOff.reps} ${(activeTargetReps ?? currentSlot.backOff.reps) === 1 ? 'rep' : 'reps'}`
+                : target?.kind === 'time'
+                  ? `Aim for ${secondsText(target.seconds)}`
+                  : activeTargetReps !== null
+                    ? `Aim for ${activeTargetReps} ${activeTargetReps === 1 ? 'rep' : 'reps'}`
+                    : null;
               return (
                 <View
                   key={slot.sessionPlanSlotId}
-                  style={styles.timelineRow}
+                  style={styles.activeTimelineRow}
                   testID="session-current-row"
                   ref={currentRowRef}
                 >
-                  {/* Left Active Spine (Chalk marks CURRENT/ACTIVE only) */}
-                  <View style={[styles.rail, styles.railActive]}>
-                    <View style={[styles.dot, styles.dotCurrent]} />
-                  </View>
-
                   <View style={styles.currentCard}>
+                    {resting && (
+                      <Text style={styles.restReceiptHeader} testID="session-rest-receipt-header">Set logged</Text>
+                    )}
                     {correctableSet !== null && (
                       <CorrectLastSet key={correctableSet.set_id} set={correctableSet} bandOnly={bandOnly} onSave={editSet} />
                     )}
@@ -1975,12 +2032,37 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                               : `${setsOfPlanned(logged, slot.plannedSets)} done`}
                           </Text>
                         </View>
-                        {/* Draining chalk barRestTimerCard */}
+                        {/* Draining chalk bar RestTimerCard */}
                         <RestTimerCard
                           totalSeconds={rest.seconds}
                           elapsedSeconds={rest.seconds - restRemaining}
                           startedAtMs={rest.startedAtMs}
                           onComplete={completeRest}
+                          style={{ alignSelf: 'stretch' }}
+                        />
+                        {upcomingText !== null && <Text style={styles.nextUp}>Next up: {upcomingText}</Text>}
+                        {runnerResting && (
+                          <View style={styles.restQuickRow} testID="session-rest-quick-row">
+                            <SecondaryButton
+                              label="−15 seconds"
+                              onPress={() => setRunnerRestOverride(clamp(rest.seconds - 15, 45, 300))}
+                              accessibilityLabel="Subtract 15 seconds from rest"
+                              testID="session-rest-sub-15"
+                              style={styles.restQuickBtn}
+                            />
+                            <SecondaryButton
+                              label="+15 seconds"
+                              onPress={() => setRunnerRestOverride(clamp(rest.seconds + 15, 45, 300))}
+                              accessibilityLabel="Add 15 seconds to rest"
+                              testID="session-rest-add-15"
+                              style={styles.restQuickBtn}
+                            />
+                          </View>
+                        )}
+                        <PrimaryButton
+                          label="Ready now"
+                          onPress={readyNow}
+                          accessibilityLabel="Ready now, skip the rest timer"
                           style={{ alignSelf: 'stretch' }}
                         />
                         {runnerResting ? (
@@ -2019,13 +2101,6 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                             />
                           </>
                         )}
-                        <PrimaryButton
-                          label="Ready now"
-                          onPress={readyNow}
-                          accessibilityLabel="Ready now, skip the rest timer"
-                          style={{ alignSelf: 'stretch' }}
-                        />
-                        {upcomingText !== null && <Text style={styles.nextUp}>Next up: {upcomingText}</Text>}
                         {/* #184: the safety controls are reachable during rest too. */}
                         <View style={{ alignSelf: 'stretch' }} testID="session-rest-safety">
                           <SecondaryButton
@@ -2042,20 +2117,58 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                       </View>
                     ) : (
                       <View style={{ gap: theme.space[3] }}>
-                        <Text style={styles.currentLabel}>CURRENT · SET {Math.min(slot.plannedSets, currentLogged + 1)} OF {slot.plannedSets}</Text>
+                        <View style={styles.setProgressHeader}>
+                          <Text style={styles.currentLabel}>{`Set ${setOrdinal} of ${slot.plannedSets}`}</Text>
+                          <View style={styles.setProgressPills} testID="session-set-progress" accessibilityElementsHidden>
+                            {Array.from({ length: slot.plannedSets }, (_, idx) => {
+                              const pillNum = idx + 1;
+                              const donePill = pillNum < setOrdinal;
+                              const curPill = pillNum === setOrdinal;
+                              return (
+                                <View
+                                  key={pillNum}
+                                  style={[
+                                    styles.setPill,
+                                    donePill && styles.setPillDone,
+                                    curPill && styles.setPillCurrent,
+                                  ]}
+                                />
+                              );
+                            })}
+                          </View>
+                        </View>
                         <Text style={styles.movementName}>{movement?.name ?? 'Movement'}</Text>
+                        {setPhaseText !== null && (
+                          <Text style={styles.setPhaseLine} testID="session-set-phase">
+                            {setPhaseText}
+                          </Text>
+                        )}
                         <Text style={styles.targetLine} testID="session-target-line">
                           Target {targetText(slot)}{targetEffortText(slot, inBackOffPhase ? activeTargetRpe : slot.targetRpe)}
                         </Text>
                         {/* #182: no "pick a weight" on a slot a report holds back. */}
                         {!heldByReport(slot.sessionPlanSlotId) && (
-                          <Text
-                            style={styles.loadEvidence}
-                            testID="session-load-source-line"
-                            accessibilityLabel={bandOnly ? loadEvidence : `Load source. ${loadEvidence}`}
-                          >
-                            {loadEvidence}
-                          </Text>
+                          <View style={styles.loadSourceGroup}>
+                            {suggestedLoadKg !== null && Number.isFinite(suggestedLoadKg) && suggestedLoadKg > 0 && (
+                              <Pressable
+                                onPress={() => setWhyLoadOpen((prev) => !prev)}
+                                accessibilityRole="button"
+                                accessibilityState={{ expanded: whyLoadOpen }}
+                                accessibilityLabel={`Why ${formatLoadKg(suggestedLoadKg)} kilograms?`}
+                                testID="session-why-load"
+                                style={({ pressed }) => [styles.whyLoadBtn, pressed && styles.pressed]}
+                              >
+                                <Text style={styles.whyLoadText}>{`Why ${formatLoadKg(suggestedLoadKg)} kg?`}</Text>
+                              </Pressable>
+                            )}
+                            <Text
+                              style={[styles.loadEvidence, whyLoadOpen && styles.loadEvidenceHighlighted]}
+                              testID="session-load-source-line"
+                              accessibilityLabel={bandOnly ? loadEvidence : `Load source. ${loadEvidence}`}
+                            >
+                              {loadEvidence}
+                            </Text>
+                          </View>
                         )}
                         {loadInvalid && (
                           <Text
@@ -2313,17 +2426,17 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                           </View>
                         )}
 
-                        {/* 72pt Primary Action Log Set Button */}
+                        {/* 72pt Primary Action Log Set Button — repeats live actuals while keeping exact a11y label */}
                         <PrimaryButton
-                          label="Log set"
+                          label={logButtonLabel}
                           onPress={logCurrent}
                           size="log"
                           disabled={!loadLoggable || !currentSlotExecutable}
                           accessibilityLabel={!currentSlotExecutable
-                            ? `Log set ${Math.min(slot.plannedSets, currentLogged + 1)} for ${movement?.name ?? 'movement'}, unavailable — ${currentSlotBlockedReason}`
+                            ? `Log set ${setOrdinal} for ${movement?.name ?? 'movement'}, unavailable — ${currentSlotBlockedReason}`
                             : loadLoggable
-                              ? `Log set ${Math.min(slot.plannedSets, currentLogged + 1)} for ${movement?.name ?? 'movement'}`
-                              : `Log set ${Math.min(slot.plannedSets, currentLogged + 1)} for ${movement?.name ?? 'movement'}, unavailable — enter a load first`}
+                              ? `Log set ${setOrdinal} for ${movement?.name ?? 'movement'}`
+                              : `Log set ${setOrdinal} for ${movement?.name ?? 'movement'}, unavailable — enter a load first`}
                         />
                         {!loadInvalid && !loadLoggable && !heldByReport(slot.sessionPlanSlotId) && (
                           <Text style={styles.loadEvidence} testID="session-load-hint">Enter a load to log this set.</Text>
@@ -2714,11 +2827,66 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: theme.space[4], // 16
-    paddingTop: theme.space[4],
+    paddingTop: theme.space[3],
     paddingBottom: theme.space[6],
   },
+  prepContent: {
+    paddingHorizontal: theme.space[4],
+    paddingTop: theme.space[2],
+    paddingBottom: theme.space[6],
+  },
+  focusedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: theme.touch.min,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.color.line,
+    marginBottom: theme.space[3],
+    paddingBottom: theme.space[1],
+  },
+  focusedBarPinned: {
+    paddingHorizontal: theme.space[4],
+    paddingTop: theme.space[2],
+    marginBottom: 0,
+  },
+  focusedBarTitle: {
+    ...theme.font.label,
+    color: theme.color.textMid,
+    fontWeight: '600',
+    flex: 1,
+  },
+  focusedCloseBtn: {
+    minHeight: theme.touch.min,
+    minWidth: 64,
+    paddingHorizontal: theme.space[3],
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: theme.radius.control,
+    borderWidth: 1,
+    borderColor: theme.color.line,
+    backgroundColor: theme.color.ink1,
+  },
+  focusedCloseText: {
+    ...theme.font.label,
+    color: theme.color.textHi,
+    fontWeight: '600',
+  },
+  prepHeader: {
+    marginBottom: theme.space[2],
+  },
+  prepTitle: {
+    ...theme.font.cue,
+    color: theme.color.textHi,
+    marginTop: 2,
+  },
+  prepMeta: {
+    ...theme.font.label,
+    color: theme.color.textMid,
+    marginTop: 2,
+  },
   header: {
-    marginBottom: theme.space[4],
+    marginBottom: theme.space[3],
   },
   wordmark: {
     ...theme.font.eyebrow,
@@ -2762,6 +2930,9 @@ const styles = StyleSheet.create({
   timelineRow: {
     flexDirection: 'row',
     alignItems: 'stretch',
+  },
+  activeTimelineRow: {
+    width: '100%',
   },
   replacedRow: {
     opacity: 0.4,
@@ -2892,17 +3063,85 @@ const styles = StyleSheet.create({
   },
   currentCard: {
     flex: 1,
-    marginLeft: theme.space[4],
     marginBottom: theme.space[3],
     padding: theme.space[4],
     borderWidth: 1,
     borderColor: theme.color.line,
+    borderLeftWidth: 3,
+    borderLeftColor: theme.color.chalk,
     borderRadius: theme.radius.control,
     backgroundColor: theme.color.ink1,
   },
-  currentLabel: {
+  setProgressHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.space[2],
+    flexWrap: 'wrap',
+  },
+  setProgressPills: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  setPill: {
+    width: 20,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: theme.color.line,
+  },
+  setPillDone: {
+    backgroundColor: theme.color.textMid,
+  },
+  setPillCurrent: {
+    backgroundColor: theme.color.chalk,
+  },
+  setPhaseLine: {
+    ...theme.font.body,
+    color: theme.color.chalk,
+    fontWeight: '600',
+  },
+  loadSourceGroup: {
+    gap: theme.space[1],
+  },
+  whyLoadBtn: {
+    alignSelf: 'flex-start',
+    minHeight: theme.touch.min,
+    justifyContent: 'center',
+    paddingHorizontal: theme.space[3],
+    borderWidth: 1,
+    borderColor: theme.color.line,
+    borderRadius: theme.radius.control,
+    backgroundColor: theme.color.ink0,
+  },
+  whyLoadText: {
+    ...theme.font.label,
+    color: theme.color.textHi,
+    fontWeight: '600',
+  },
+  loadEvidenceHighlighted: {
+    color: theme.color.textHi,
+    padding: theme.space[2],
+    borderRadius: theme.radius.control,
+    backgroundColor: theme.color.ink0,
+  },
+  restReceiptHeader: {
     ...theme.font.eyebrow,
     color: theme.color.chalk,
+    marginBottom: theme.space[1],
+  },
+  restQuickRow: {
+    flexDirection: 'row',
+    alignSelf: 'stretch',
+    gap: theme.space[2],
+  },
+  restQuickBtn: {
+    flex: 1,
+  },
+  currentLabel: {
+    ...theme.font.label,
+    color: theme.color.chalk,
+    fontWeight: '700',
   },
   movementName: {
     ...theme.font.display,

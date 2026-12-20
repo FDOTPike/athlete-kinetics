@@ -73,16 +73,10 @@ describe('#129 Effective effort ceiling across Onboarding review and Profile', (
       </NavigationProvider>,
     );
 
-    // welcome -> goal
-    next();
+    // Stage 1: goal + experience
     pressLabel(/^RETURN TO TRAINING\./);
-    // goal -> focus -> experience
-    next();
-    next();
     pressLabel(/^NEW TO THIS\./);
-    // experience -> logistics -> equipment -> limits -> review
-    next();
-    next();
+    // Stage 1 -> Stage 2 -> Stage 3 review
     next();
     pressLabel('No, nothing to note');
     next();
@@ -120,17 +114,10 @@ describe('#129 Effective effort ceiling across Onboarding review and Profile', (
       </NavigationProvider>,
     );
 
-    // welcome -> goal
-    next();
+    // Stage 1: goal + experience
     pressLabel(/^ALL-ROUND FITNESS\./);
-    // goal -> focus -> experience
-    next();
-    next();
     pressLabel(/^SOME MILEAGE\./);
-    // experience -> maxes -> logistics -> equipment -> limits -> review
-    next();
-    next();
-    next();
+    // Stage 1 -> Stage 2 -> Stage 3 review
     next();
     pressLabel('No, nothing to note');
     next();

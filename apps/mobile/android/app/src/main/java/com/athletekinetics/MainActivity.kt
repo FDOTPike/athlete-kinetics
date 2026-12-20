@@ -40,10 +40,42 @@ class MainActivity : ReactActivity() {
     syncLiveFontScale(resources.configuration.fontScale)
   }
 
+  override fun onDestroy() {
+    pendingRelayout?.let { findViewById<ViewGroup>(android.R.id.content)?.removeCallbacks(it) }
+    pendingRelayout = null
+    super.onDestroy()
+  }
+
+  private var pendingRelayout: Runnable? = null
+
   private fun syncLiveFontScale(currentFontScale: Float) {
     if (currentFontScale == lastFontScale) return
     lastFontScale = currentFontScale
     DisplayMetricsHolder.initDisplayMetrics(this)
+    // Emit didUpdateDimensions FIRST so JS useWindowDimensions() re-renders
+    // commit before we force Fabric's SurfaceHandler::constraintLayout to run
+    // dirtyMeasurableNodes(). Otherwise a trailing JS commit overwrites the
+    // dirtied ParagraphShadowNodes with pre-relayout Fiber shadow nodes.
+    emitLiveFontScaleDimensions(currentFontScale)
+    val content = findViewById<ViewGroup>(android.R.id.content) ?: return
+    pendingRelayout?.let { content.removeCallbacks(it) }
+    val scheduleRelayout = Runnable {
+      if (isFinishing || isDestroyed) return@Runnable
+      DisplayMetricsHolder.initDisplayMetrics(this)
+      forceRelayoutReactRoots(content, forceDirtyMeasurableNodes = true)
+    }
+    pendingRelayout = scheduleRelayout
+    val reactContext = reactHost?.currentReactContext
+    if (reactContext != null) {
+      reactContext.runOnJSQueueThread {
+        content.postDelayed(scheduleRelayout, 160L)
+      }
+    } else {
+      content.postDelayed(scheduleRelayout, 160L)
+    }
+  }
+
+  private fun emitLiveFontScaleDimensions(currentFontScale: Float) {
     runCatching {
       val context = reactHost?.currentReactContext
       val deviceInfo = context?.getNativeModule(NativeDeviceInfoSpec.NAME)
@@ -56,19 +88,38 @@ class MainActivity : ReactActivity() {
         )
       }
     }
-    val content = findViewById<ViewGroup>(android.R.id.content) ?: return
-    forceRelayoutReactRoots(content)
-    content.post { forceRelayoutReactRoots(content) }
   }
 
-  private fun forceRelayoutReactRoots(view: View) {
+  private fun forceRelayoutReactRoots(view: View, forceDirtyMeasurableNodes: Boolean = false) {
     if (view is ReactRootView) {
+      if (forceDirtyMeasurableNodes && view.width > 0 && view.height > 0) {
+        // SurfaceHandler::constraintLayout only calls dirtyMeasurableNodes()
+        // when layoutContext.fontSizeMultiplier differs from the previous
+        // commit. If Android's own traversal already committed the new scale
+        // before JS finished rendering, a plain requestLayout() early-returns.
+        // Cycling a sub-thousandth delta synchronously across two forced
+        // measures triggers dirtyMeasurableNodes() on the committed JS tree
+        // while leaving DisplayMetrics and the final fontScale exact.
+        val cfg = view.context.resources.configuration
+        val exactScale = cfg.fontScale
+        val wSpec = View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.EXACTLY)
+        val hSpec = View.MeasureSpec.makeMeasureSpec(view.height, View.MeasureSpec.EXACTLY)
+        try {
+          cfg.fontScale = exactScale + 0.0005f
+          view.forceLayout()
+          view.measure(wSpec, hSpec)
+        } finally {
+          cfg.fontScale = exactScale
+          view.forceLayout()
+          view.measure(wSpec, hSpec)
+        }
+      }
       view.forceLayout()
       view.requestLayout()
     }
     if (view is ViewGroup) {
       for (i in 0 until view.childCount) {
-        forceRelayoutReactRoots(view.getChildAt(i))
+        forceRelayoutReactRoots(view.getChildAt(i), forceDirtyMeasurableNodes)
       }
     }
     view.requestLayout()

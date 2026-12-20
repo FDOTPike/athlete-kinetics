@@ -407,7 +407,7 @@ describe('Today starts the workout directly — no Coach detour', () => {
   test('the duration line reports the cap when the athlete has no recorded sessions', () => {
     render(<TodayScreen />);
     expect(screen.getByTestId('today-duration'))
-      .toHaveTextContent('Up to 60 min — the session length you set');
+      .toHaveTextContent('Up to 60 min · 1 exercise');
     expect(mockState.recordedDurationsForFocus).toHaveBeenCalledWith('lower');
   });
 
@@ -415,7 +415,7 @@ describe('Today starts the workout directly — no Coach detour', () => {
     mockState = baseState({ recordedDurationsForFocus: jest.fn(() => [55, 50, 58]) });
     render(<TodayScreen />);
     expect(screen.getByTestId('today-duration'))
-      .toHaveTextContent('About 55 min — your median over 3 recorded sessions like this');
+      .toHaveTextContent('About 55 min — your median over 3 recorded sessions like this · 1 exercise');
   });
 });
 
@@ -903,6 +903,7 @@ test('planned card renders compact program identity bar with block sequence, wee
     },
   });
   render(<TodayScreen />);
+  fireEvent.press(screen.getByText('About this plan'));
   expect(screen.getByTestId('today-program-identity')).toHaveTextContent(
     'Block 1 of 3 · Week 1 of 4 · Beach muscles: upper chest, biceps, triceps · Brazilian jiu-jitsu',
   );

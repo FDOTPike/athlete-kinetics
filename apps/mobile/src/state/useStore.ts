@@ -845,7 +845,7 @@ export interface TrainingProgramInput {
   /** A session length the athlete chose on the Build screen from the plan's
    *  own offers (Android walk 2026-11-03, W1-4). The preview plans with it;
    *  creating the program saves it to the profile. Absent = the profile's. */
-  sessionDurationCapMin?: number;
+  sessionDurationCapMin?: number; draftProfileOverride?: UserProfile;
   /** Draft effort cap (base_rpe_cap) chosen on the Program Setup screen;
    *  used for preview and persisted only when the athlete confirms save/create. */
   baseRpeCap?: number;
@@ -5996,7 +5996,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     if (get().session !== null) {
       throw new Error('End the active session before previewing program changes.');
     }
-    const { profile, movements, vector, niggles } = get();
+    const { movements, vector, niggles } = get(); const profile = input.draftProfileOverride ?? get().profile;
     if (!(['LINEAR', 'WAVE', 'STEP', 'APRE'] as readonly string[]).includes(input.schemaType)) {
       throw new Error('Choose a training method.');
     }

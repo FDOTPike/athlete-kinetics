@@ -244,17 +244,15 @@ final class AthleteKineticsUITests: XCTestCase {
       NSPredicate(format: "label != '' AND NOT (label ==[c] %@)", "pikemethods")).firstMatch)
   }
 
-  /// The default nine-screen onboarding (includes the #218 'maxes' step for
-  /// the default intermediate profile), through the real UI.
+  /// The 3-stage onboarding (Stage 1: Goal & Experience, Stage 2: Week,
+  /// Equipment & Notes gate, Stage 3: Editable Review with "Create program"
+  /// or "Skip for now"), through the real UI.
   private func completeOnboarding(_ who: String, createProgram: Bool = false) {
     wait(element("Next"), "onboarding (\(who))", timeout: 60)
     log("onboarding started (\(who)): progress=\(element(labelBeginsWith: "Step ").exists ? element(labelBeginsWith: "Step ").label : "-")")
-    // Each Next must change the screen. CI evidence (run 37877632952, test1):
-    // six taps were sent to the centre of Next (359.5, 818.0), yet onboarding
-    // stood one screen short, and the failure surfaced two steps later with no
-    // record of which tap had not been taken. The tap that leaves the screen
-    // unchanged now fails by name; it is not repeated.
-    for step in 1...7 {
+    // Each Next must change the screen. The tap that leaves the screen
+    // unchanged fails by name; it is not repeated.
+    for step in 1...1 {
       let before = onboardingHeading()
       tap("Next", "Next (step \(step), \(who))")
       let deadline = Date().addingTimeInterval(30)
@@ -267,11 +265,8 @@ final class AthleteKineticsUITests: XCTestCase {
         XCTFail("Next (step \(step), \(who)) did not change the onboarding screen within 30 s; it still shows: \(before ?? "<no heading>")")
       }
     }
-    // Step 8 (limitations gate): confirm "No, nothing to note" registers (selected)
-    // and "Next" becomes enabled before advancing to review (step 9). CI evidence
-    // (run 44730583899, Xcode 26 test1): an immediate Next tap landed while the
-    // screen still showed "Choose YES or NO to continue", timing out waiting for
-    // START TRAINING.
+    // Stage 2 (limitations gate): confirm "No, nothing to note" registers (selected)
+    // and "Next" becomes enabled before advancing to Stage 3 review.
     tap("No, nothing to note")
     let noNotes = app.buttons.matching(NSPredicate(format: "label == %@", "No, nothing to note")).firstMatch
     let nextToReview = app.buttons.matching(NSPredicate(format: "label == %@", "Next")).firstMatch
@@ -295,18 +290,22 @@ final class AthleteKineticsUITests: XCTestCase {
     XCTAssertTrue(selected, "No, nothing to note did not become selected")
     XCTAssertTrue(enabled, "Next did not become enabled after answering limitations")
     tap("Next", "Next to review (\(who))")
-    let startBtn = element("START TRAINING")
-    reveal(startBtn, "START TRAINING")
-    bringClear(startBtn, "START TRAINING")
-    startBtn.tap()
-    // The program set-up offer: accepted when the flow needs a plan,
-    // otherwise kept for later. Poll across the full 60 s transition window
-    // because onboarding save on a loaded runner can push offer mount past 8 s,
-    // and retry START TRAINING once if the review screen stays put >= 5 s.
+    let finishLabel = createProgram ? "Create program" : "Skip for now"
+    let finishBtn = element(finishLabel)
+    reveal(finishBtn, finishLabel)
+    bringClear(finishBtn, finishLabel)
+    if createProgram {
+      XCTAssertTrue(finishBtn.isEnabled, "Create program is disabled for a default onboarding (\(who))")
+    }
+    finishBtn.tap()
+    // Poll across the full 60 s transition window because onboarding + program
+    // save on a loaded runner can take several seconds; retry once if the review
+    // screen stays put >= 5 s, and dismiss any fallback ProgramSetupScreen offer
+    // when createProgram is false.
     let tapTime = Date()
     let transitionDeadline = tapTime.addingTimeInterval(60)
     var offerHandled = false
-    var retriedStart = false
+    var retriedFinish = false
     var tabsShown = false
     while Date() < transitionDeadline {
       if (try? element("Create program").snapshot()) != nil && (try? element("Cancel").snapshot()) != nil {
@@ -338,27 +337,17 @@ final class AthleteKineticsUITests: XCTestCase {
         }
         continue
       }
-      // CI evidence (run 44746241192, Xcode 26 job 136332865630, test1 line 335):
-      // after Cancel dismissed the program set-up offer, the app landed on Today
-      // (text[TODAY; No plan yet; ...], proving !showOnboarding && !showProgramSetup
-      // in App.tsx:339-340), yet shell-primary-tabs.snapshot() returned nil for 60 s.
-      // tab-today is rendered exclusively inside that same tabBar container.
       if (try? element("shell-primary-tabs").snapshot()) != nil
         || (try? element("tab-today").snapshot()) != nil {
-        if !createProgram || offerHandled || Date().timeIntervalSince(tapTime) >= 8 {
-          if createProgram && !offerHandled {
-            log("program set-up offer: not shown (\(who))")
-          }
-          tabsShown = true
-          break
-        }
-      } else if !retriedStart && !offerHandled && Date().timeIntervalSince(tapTime) >= 5 {
-        if (try? startBtn.snapshot()) != nil && startBtn.isHittable {
-          retriedStart = true
-          log("START-TRAINING-RETRY (\(who)): review screen still visible \(Int(Date().timeIntervalSince(tapTime))) s after tap")
-          reveal(startBtn, "START TRAINING")
-          bringClear(startBtn, "START TRAINING")
-          startBtn.tap()
+        tabsShown = true
+        break
+      } else if !retriedFinish && !offerHandled && Date().timeIntervalSince(tapTime) >= 5 {
+        if (try? finishBtn.snapshot()) != nil && finishBtn.isHittable {
+          retriedFinish = true
+          log("ONBOARDING-FINISH-RETRY (\(who)): review screen still visible \(Int(Date().timeIntervalSince(tapTime))) s after tap")
+          reveal(finishBtn, finishLabel)
+          bringClear(finishBtn, finishLabel)
+          finishBtn.tap()
           usleep(500_000)
           continue
         }
@@ -709,25 +698,51 @@ final class AthleteKineticsUITests: XCTestCase {
 
   // MARK: - tests
 
-  /// Onboarding, every primary and header destination, and Apple's
+  /// Onboarding, every primary and contextual destination, and Apple's
   /// accessibility audit on each of them (all audit types).
   func test1_onboardingNavigationAndAccessibility() throws {
     launch()
-    completeOnboarding("first athlete")
+    completeOnboarding("first athlete", createProgram: true)
     guard #available(iOS 17.0, *) else {
       XCTFail("the accessibility audit needs iOS 17+; this runtime is older")
       return
     }
     var issues: [String] = []
+    // Contextual surfaces reachable from Today and Plan (Blueprint Decision A):
+    // Ready (on Today), Library (on Plan + Today), and focused Workout (from Today,
+    // replacing both nav bars and returning via Close).
+    tap("today-open-readiness", "Ready from Today")
+    wait(element("readiness-screen"), "the Ready screen marker (readiness-screen)")
+    log("visited Ready")
+    issues += audit("Ready")
+
+    tap("tab-coach", "Plan before opening Library")
+    tap("plan-open-library", "Library from Plan")
+    wait(element("library-list"), "the Library screen marker (library-list)")
+    log("visited Library")
+    issues += audit("Library")
+
+    tap("tab-today", "Today before opening focused Workout")
+    let startToday = element("today-primary-start")
+    let startAdhoc = element("today-adhoc-session")
+    if startToday.waitForExistence(timeout: 10) {
+      reveal(startToday, "Start today's workout"); startToday.tap()
+    } else {
+      reveal(startAdhoc, "Start a session now"); startAdhoc.tap()
+    }
+    wait(element("session-screen-shown"), "the focused Workout screen marker (session-screen-shown)")
+    log("visited Workout")
+    issues += audit("Workout")
+    tap("session-close-button", "Close focused workout back to Today")
+    wait(element("shell-primary-tabs"), "the primary tabs after closing focused workout")
+
     let destinations: [(String, String, String)] = [
-      ("tab-today", "Today", "shell-primary-tabs"), ("tab-coach", "Plan", "shell-primary-tabs"),
-      ("tab-progress", "Progress", "progress-screen"), ("header-readiness", "Ready", "readiness-screen"),
-      ("header-session", "Workout", "session-screen-shown"), ("header-library", "Library", "library-list"),
+      ("tab-today", "Today", "shell-primary-tabs"),
+      ("tab-coach", "Plan", "shell-primary-tabs"),
+      ("tab-progress", "Progress", "progress-screen"),
       ("header-athlete", "Profile", "athlete-screen-shown"),
     ]
     // XCTest exposes the fixed controls as direct children of shell-root.
-    // In both attempts of 50281024379 the app-wide lookup after an audit
-    // took over 30 s and the previous screen stayed selected after the tap.
     // Use the same scoped control for the gesture and the selection check.
     let controls = element("shell-root").children(matching: .any)
     for (key, screen, marker) in destinations {

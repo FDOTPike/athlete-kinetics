@@ -83,9 +83,13 @@ export interface TodayScreenProps {
   onOpenSession?: () => void;
   /** Shell-supplied: go to Plan (the block/trajectory surface). */
   onOpenPlan?: () => void;
+  /** Shell-supplied: go to Readiness detail surface. */
+  onOpenReadiness?: () => void;
+  /** Shell-supplied: go to the movement Library surface. */
+  onOpenLibrary?: () => void;
 }
 
-const focusName = (focus: string): string => sessionFocusName(focus);
+const focusName = (focus: string): string => (focus === 'full' ? 'Full body' : sessionFocusName(focus));
 
 
 /** Stable empty list for the earlier-workout card (issue 191). */
@@ -123,10 +127,14 @@ export default function TodayScreen(props: TodayScreenProps): React.JSX.Element 
 function AvailableTodayScreen({
   onOpenSession,
   onOpenPlan,
+  onOpenReadiness,
+  onOpenLibrary,
 }: TodayScreenProps): React.JSX.Element {
   const status = useStore((s) => s.status);
   const today = useStore((s) => s.today);
   const session = useStore((s) => s.session);
+  const sessionPlan = useStore((s) => s.sessionPlan) ?? [];
+  const runner = useStore((s) => s.runner) ?? null;
   const todayPlan = useStore((s) => s.todayPlan);
   const blockSessions = useStore((s) => s.blockSessions) ?? [];
   const block = useStore((s) => s.block) ?? null;
@@ -487,7 +495,28 @@ function AvailableTodayScreen({
           </View>
         );
 
-      case 'active_session':
+      case 'active_session': {
+        const activeSlot = (() => {
+          if (runner?.slots?.[runner.slotIndex ?? -1] !== undefined) {
+            const id = runner.slots[runner.slotIndex].sessionPlanSlotId;
+            const found = sessionPlan.find((slot) => slot.sessionPlanSlotId === id);
+            if (found !== undefined) return found;
+          }
+          return sessionPlan.find((slot) => slot.replacedBySessionPlanSlotId == null) ?? null;
+        })();
+        const activeMove = activeSlot === null
+          ? null
+          : movements.find((m) => m.movement_id === activeSlot.movementId) ?? null;
+        const activeLogged = activeSlot === null || session === null
+          ? 0
+          : session.sets.filter((set) => (
+              set.session_plan_slot_id != null
+                ? set.session_plan_slot_id === activeSlot.sessionPlanSlotId
+                : set.movement_id === activeSlot.movementId
+            )).length;
+        const activeResumeLine = activeSlot !== null
+          ? `${activeMove?.name ?? 'Workout'} · Set ${Math.min(activeSlot.plannedSets, activeLogged + 1)} of ${activeSlot.plannedSets}`
+          : null;
         return (
           <View style={[styles.card, styles.cardActive]} testID="today-card-active">
             <Text style={styles.eyebrow}>TODAY</Text>
@@ -496,14 +525,19 @@ function AvailableTodayScreen({
                 Your session is saved.
               </Text>
             </CompactDescription>
+            {activeResumeLine !== null && (
+              <Text style={styles.caption} testID="today-active-next-set">{activeResumeLine}</Text>
+            )}
             <PrimaryButton
               label="Resume workout"
+              fullWidth
               onPress={() => onOpenSession?.()}
               accessibilityLabel="Resume your workout in progress"
               testID="today-primary-resume"
             />
           </View>
         );
+      }
 
       case 'planned': {
         const estimate = durationEstimate(
@@ -561,15 +595,16 @@ function AvailableTodayScreen({
           return null;
         };
         const preview = (todayPlan?.slots ?? []).slice(0, 4);
-        const remaining = (todayPlan?.slots.length ?? 0) - preview.length;
+        const totalExercises = todayPlan?.slots.length ?? 0;
+        const remaining = totalExercises - preview.length;
+        const durationLine = estimate.kind === 'recorded'
+          ? `${durationCopy(estimate)} · ${totalExercises} ${totalExercises === 1 ? 'exercise' : 'exercises'}`
+          : `Up to ${profile.session_duration_cap_min} min · ${totalExercises} ${totalExercises === 1 ? 'exercise' : 'exercises'}`;
         return (
           <View style={[styles.card, styles.cardActive]} testID="today-card-planned">
             <Text style={styles.eyebrow}>TODAY</Text>
             <Text style={styles.title}>{focusName(state.focus)}</Text>
-            {identityLine !== null && (
-              <Text style={styles.caption} testID="today-program-identity">{identityLine}</Text>
-            )}
-            <Text style={styles.caption} testID="today-duration">{durationCopy(estimate)}</Text>
+            <Text style={styles.caption} testID="today-duration">{durationLine}</Text>
             {equipmentConflict && (
               <View style={styles.preview} testID="today-equipment-conflict">
                 <Text style={styles.body} testID="today-equipment-conflict-text">
@@ -621,6 +656,7 @@ function AvailableTodayScreen({
             )}
             <PrimaryButton
               label="Start workout"
+              fullWidth
               onPress={startAndOpen}
               accessibilityLabel={`Start today's ${focusName(state.focus)} workout`}
               testID="today-primary-start"
@@ -640,7 +676,7 @@ function AvailableTodayScreen({
                   <View key={slot.plannedSlotId}>
                     <Text style={styles.previewRow}>
                       {slot.movementName} · {effective.backOff !== undefined && effective.backOff.sets > 0 && slot.target.kind === 'reps'
-                        ? `1×${slot.target.reps} + ${effective.backOff.sets}×${effective.backOff.reps}`
+                        ? `1 × ${slot.target.reps}, then ${effective.backOff.sets} × ${effective.backOff.reps}`
                         : `${effective.sets}×${slot.target.kind === 'time' ? `${slot.target.seconds}s` : slot.target.reps}`}
                     </Text>
                     {provenance !== null && (
@@ -655,6 +691,12 @@ function AvailableTodayScreen({
                 <Text style={styles.caption}>+{remaining} more</Text>
               )}
             </View>
+            {identityLine !== null && (
+              <Disclosure label="About this plan" testID="today-about-plan">
+                <Text style={styles.caption} testID="today-program-identity">{identityLine}</Text>
+                <Text style={styles.caption}>{durationCopy(estimate)}</Text>
+              </Disclosure>
+            )}
             {todayPlan !== null && renderWarmupSwitcher({
               sessionType: isWarmupSessionType(state.focus) ? state.focus : 'default',
               override: plannedSessionWarmupOverrides[todayPlan.plannedSessionId] ?? null,
@@ -904,7 +946,7 @@ function AvailableTodayScreen({
         </View>
       )}
 
-      {/* Readiness sits BELOW the workout and stays at label scale (§4). */}
+      {/* Readiness sits beside Today's decision and links into Ready details. */}
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>READINESS</Text>
         {vector === null ? (
@@ -924,6 +966,24 @@ function AvailableTodayScreen({
             </Text>
           </Disclosure>
         )}
+        <View style={styles.shortcutRow}>
+          {onOpenReadiness !== undefined && (
+            <QuietAction
+              label="Ready"
+              onPress={onOpenReadiness}
+              accessibilityLabel="Ready, open readiness details"
+              testID="today-open-readiness"
+            />
+          )}
+          {onOpenLibrary !== undefined && (
+            <QuietAction
+              label="Library"
+              onPress={onOpenLibrary}
+              accessibilityLabel="Open the exercise library"
+              testID="today-open-library"
+            />
+          )}
+        </View>
       </View>
 
       {state.kind !== 'planned' && state.kind !== 'active_session' && state.kind !== 'halted' && (
@@ -957,12 +1017,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.color.line,
     borderRadius: theme.radius.control,
-    padding: theme.space[5],
-    gap: theme.space[4],
+    padding: theme.space[4],
+    gap: theme.space[3],
   },
   cardActive: {
     borderLeftWidth: 3,
     borderLeftColor: theme.color.chalk,
+  },
+  shortcutRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.space[3],
   },
   eyebrow: { ...theme.font.eyebrow, color: theme.color.textLow },
   title: { ...theme.font.title, color: theme.color.textHi },

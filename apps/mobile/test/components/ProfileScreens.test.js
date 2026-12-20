@@ -736,8 +736,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
     expect(screen.getByText(/YOUR COACH\./)).toBeOnTheScreen();
     expect(screen.getByPlaceholderText('Your name')).toBeOnTheScreen();
 
-    // Navigate to goal step
-    pressNext();
+    // Goal question is on Stage 1 alongside name and experience
     expect(screen.getByText('WHAT ARE WE TRAINING FOR?')).toBeOnTheScreen();
     // Owner 2026-10-31: say from the start that goals can change later.
     expect(screen.getByText('You can change your goals at any time in Athlete Profile.')).toBeOnTheScreen();
@@ -745,7 +744,6 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('WO-02 uses supportive weight-loss and week-ceiling copy exactly', () => {
     render(<OnboardingScreen />);
-    pressNext();
     expect(screen.getByLabelText(/^WEIGHT-LOSS SUPPORT\./)).toBeOnTheScreen();
     const goal = screen.getByRole('button', { name: /WEIGHT-LOSS SUPPORT\. Stay active/ });
     expect(StyleSheet.flatten(goal.props.style)).toMatchObject({ minHeight: 56, flex: 1 });
@@ -754,13 +752,11 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
     expect(screen.getByText('Stay active and keep your muscle').props.numberOfLines).toBeUndefined();
     expect(screen.queryByText(/fat[- ]loss/i)).toBeNull();
     pressNext();
-    pressNext();
     expect(screen.getByText('Choose a week that feels manageable. A realistic ceiling beats an optimistic one. You can change this later in Athlete Profile.')).toBeOnTheScreen();
   });
 
   test('WO-02 experience choices wrap vertically and expose distinct selection and information actions', () => {
     render(<OnboardingScreen />);
-    advance(2);
 
     const selection = screen.getByRole('button', { name: /NEW TO THIS\. Under a year/ });
     const info = screen.getByRole('button', { name: 'What does NEW TO THIS mean?' });
@@ -782,7 +778,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('WO-02 equipment presets and visible custom items are stacked, wrapping choices with separate information actions', () => {
     render(<OnboardingScreen />);
-    advance(4);
+    pressNext();
 
     const preset = screen.getByRole('button', { name: /FULL GYM\. A broad setup/ });
     expect(StyleSheet.flatten(preset.props.style)).toMatchObject({ minHeight: 56, flex: 1 });
@@ -801,8 +797,6 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
   // #205: the week is a prefill by experience, never applied after the athlete edits it.
   test('YOUR WEEK is prefilled by experience: NEW TO THIS is 3 days of 45 minutes', () => {
     render(<OnboardingScreen />);
-    pressNext(); // welcome -> goal
-    pressNext(); // goal -> (focus) -> experience
     fireEvent.press(screen.getByLabelText(/NEW TO THIS\./));
     pressNext();
     expect(screen.getByText('YOUR WEEK')).toBeOnTheScreen();
@@ -825,8 +819,6 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('YOUR WEEK keeps the athlete edit when experience changes afterwards', () => {
     render(<OnboardingScreen />);
-    pressNext(); // welcome -> goal
-    pressNext(); // goal -> (focus) -> experience
     fireEvent.press(screen.getByLabelText(/EXPERIENCED\./));
     pressNext();
     expect(screen.getByLabelText('minutes in a session, tops 75 min')).toBeOnTheScreen();
@@ -843,15 +835,11 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
   test('WO-02 review uses scrollable sections and edit routing preserves the complete draft', () => {
     render(<OnboardingScreen />);
     fireEvent.changeText(screen.getByLabelText('Your name'), 'Ari');
-    pressNext();
     fireEvent.press(screen.getByLabelText(/^WEIGHT-LOSS SUPPORT\./));
-    pressNext();
     fireEvent.press(screen.getByLabelText(/EXPERIENCED\./));
     pressNext();
     fireEvent.press(screen.getByLabelText('Increase training days per week'));
-    pressNext();
     fireEvent.press(screen.getByRole('button', { name: /MINIMAL\. Bands and mats only/ }));
-    pressNext();
     fireEvent.press(screen.getByLabelText('No, nothing to note'));
     pressNext();
 
@@ -864,7 +852,6 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
     fireEvent.press(screen.getByLabelText('Edit experience'));
     expect(screen.getByText('HOW LONG HAVE YOU BEEN TRAINING?')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: /EXPERIENCED\. 3\+ years/ }).props.accessibilityState.selected).toBe(true);
-    pressBack();
     expect(screen.getByRole('button', { name: /^WEIGHT-LOSS SUPPORT\./ }).props.accessibilityState.selected).toBe(true);
   });
 
@@ -876,14 +863,16 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
     ['training support', 'ANY TRAINING NOTES TO RECORD?'],
   ])('WO-02 Edit %s returns to its source field', (section, expectedHeading) => {
     render(<OnboardingScreen />);
-    advanceAnsweringLimits(6, 0);
+    pressNext();
+    fireEvent.press(screen.getByLabelText('No, nothing to note'));
+    pressNext();
     fireEvent.press(screen.getByLabelText(`Edit ${section}`));
     expect(screen.getByText(expectedHeading)).toBeOnTheScreen();
   });
 
   test('training notes are described as non-executable records, not coaching adaptations', () => {
     render(<OnboardingScreen />);
-    advance(5);
+    pressNext();
 
     expect(screen.getByText('ANY TRAINING NOTES TO RECORD?')).toBeOnTheScreen();
     expect(screen.getByText("Optional notes for your records. These notes do not change the coach's recommendations or replace medical advice.")).toBeOnTheScreen();
@@ -972,11 +961,16 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
     }
   };
 
+  const toReview = () => {
+    pressNext();
+    fireEvent.press(screen.getByLabelText('No, nothing to note'));
+    pressNext();
+  };
+
   test('onboarding omits the load question for beginners and explains first-use history on summary', () => {
     render(<OnboardingScreen />);
-    advance(2);
     fireEvent.press(screen.getByLabelText(/NEW TO THIS\./));
-    advanceAnsweringLimits(4, 2); // beginner flow is 7 screens; review is the 7th
+    toReview();
 
     expect(screen.queryByTestId('onboarding-loads-step')).toBeNull();
     expect(screen.getByTestId('onboarding-summary-loads-row').props.children)
@@ -985,17 +979,18 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('onboarding preserves an explicit same-as-default choice across non-beginner tier churn', () => {
     render(<OnboardingScreen />);
-    advance(2);
     fireEvent.press(screen.getByLabelText(/SOME MILEAGE\./));
-    advanceAnsweringLimits(4, 2);
+    toReview();
     expect(screen.getByTestId('onboarding-loads-auto').props.accessibilityState.selected).toBe(true);
 
     // Press the already-selected default: this is now an explicit athlete
     // choice and must survive the destination tier's different default.
     fireEvent.press(screen.getByTestId('onboarding-loads-auto'));
-    retreat(4);
+    pressBack();
+    pressBack();
     fireEvent.press(screen.getByLabelText(/EXPERIENCED\./));
-    advanceAnsweringLimits(4, 2);
+    pressNext();
+    pressNext();
 
     expect(screen.getByTestId('onboarding-loads-auto').props.accessibilityState.selected).toBe(true);
     expect(screen.getByTestId('onboarding-loads-manual').props.accessibilityState.selected).toBe(false);
@@ -1003,16 +998,17 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('onboarding re-defaults a non-explicit preference after a non-beginner tier change', () => {
     render(<OnboardingScreen />);
-    advance(2);
     fireEvent.press(screen.getByLabelText(/SOME MILEAGE\./));
-    advanceAnsweringLimits(4, 2);
+    toReview();
     expect(screen.getByTestId('onboarding-loads-auto').props.accessibilityState.selected).toBe(true);
 
     // No load chip was pressed, so the intermediate auto value is only a
     // default. Advanced must independently derive its manual default.
-    retreat(4);
+    pressBack();
+    pressBack();
     fireEvent.press(screen.getByLabelText(/EXPERIENCED\./));
-    advanceAnsweringLimits(4, 2);
+    pressNext();
+    pressNext();
 
     expect(screen.getByTestId('onboarding-loads-manual').props.accessibilityState.selected).toBe(true);
     expect(screen.getByTestId('onboarding-loads-auto').props.accessibilityState.selected).toBe(false);
@@ -1216,40 +1212,34 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
   // question — so the flow is eight; a ninth appears only when the athlete says
   // they have a specific target (covered in OnboardingFocusGoal.test.js).
 
-  test('first-run flow is nine screens from SOME MILEAGE up (the optional maxes screen, issue #218), asks the focus question third, and combines days with minutes', () => {
+  test('first-run flow is three short stages with optional focus/maxes on Stage 1, week/equipment/notes gate on Stage 2, and Create program review on Stage 3', () => {
     render(<OnboardingScreen />);
-    expect(screen.getByLabelText('Step 1 of 9')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Next')); // goal
-    expect(screen.getByLabelText('Step 2 of 9')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Next')); // focus
-    expect(screen.getByLabelText('Step 3 of 9')).toBeOnTheScreen();
-    expect(screen.getByText('Is there an area that you want to work on?')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Next')); // experience
+    expect(screen.getByLabelText('Step 1 of 3')).toBeOnTheScreen();
+    expect(screen.getByText('WHAT ARE WE TRAINING FOR?')).toBeOnTheScreen();
     expect(screen.getByText('HOW LONG HAVE YOU BEEN TRAINING?')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Next')); // maxes (optional)
+    fireEvent.press(screen.getByText('Focus, sport and target (optional)'));
+    expect(screen.getByText('Is there an area that you want to work on?')).toBeOnTheScreen();
+    fireEvent.press(screen.getByText('One-rep maxes (optional)'));
     expect(screen.getByTestId('onboarding-maxes-step')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Next')); // logistics
+    fireEvent.press(screen.getByLabelText('Next')); // Stage 2
+    expect(screen.getByLabelText('Step 2 of 3')).toBeOnTheScreen();
     expect(screen.getByText('TRAINING DAYS PER WEEK')).toBeOnTheScreen();
     expect(screen.getByText('MINUTES IN A SESSION, TOPS')).toBeOnTheScreen();
     // The retired per-decision screens never appear anywhere in the flow.
     for (const retired of ['HOW HARD SHOULD HARD DAYS GET?', 'THE SCIENCE BITS', 'WHO PICKS THE WEIGHTS?', 'MAX SESSIONS IN ONE DAY', 'HOW LONG IS A SESSION?']) {
       expect(screen.queryByText(retired)).toBeNull();
     }
-    pressNext(); // equipment
-    // Round 2: NEXT is disabled on limitations until an explicit answer.
-    pressNext(); // limits
+    // Round 2: NEXT is disabled on Stage 2 until an explicit notes answer.
     expect(screen.getByLabelText('Next')).toBeDisabled();
     fireEvent.press(screen.getByLabelText('No, nothing to note'));
     expect(screen.getByLabelText('Next')).not.toBeDisabled();
     pressNext();
-    expect(screen.getByLabelText('Step 9 of 9')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Step 3 of 3')).toBeOnTheScreen();
   });
 
   test('limitations asks one explicit no/yes; yes reveals notes, no clears drafts, review discloses', () => {
     render(<OnboardingScreen />);
-    advance(3); // -> logistics
-    pressNext(); // equipment
-    pressNext(); // limits
+    pressNext(); // Stage 2
     expect(screen.queryByLabelText('Past injuries, one per line as region colon note')).toBeNull();
     fireEvent.press(screen.getByLabelText('Yes, let me add notes'));
     expect(screen.getByLabelText('Past injuries, one per line as region colon note')).toBeOnTheScreen();
@@ -1265,7 +1255,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('limitations drafts survive keyboard-era back and forward navigation until completion', () => {
     render(<OnboardingScreen />);
-    advance(5);
+    pressNext();
     fireEvent.press(screen.getByLabelText('Yes, let me add notes'));
     fireEvent.changeText(
       screen.getByLabelText('Past injuries, one per line as region colon note'),
@@ -1287,10 +1277,9 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
   test('nothing persists before Finish and back navigation keeps the draft', () => {
     mockState.completeOnboarding = jest.fn();
     render(<OnboardingScreen />);
-    pressNext(); // welcome -> goal
     fireEvent.press(screen.getByLabelText(/^ALL-ROUND FITNESS\./));
-    pressNext(); // goal -> experience
     fireEvent.press(screen.getByRole('button', { name: /SOME MILEAGE\. 1–3 years/ }));
+    pressNext(); // Stage 1 -> Stage 2
     expect(mockState.completeOnboarding).not.toHaveBeenCalled();
     // Android/back navigation walks the DRAFT back a step, keeping answers.
     pressBack();
@@ -1301,9 +1290,8 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
 
   test('non-beginner load preference is visible and changeable on the review screen', () => {
     render(<OnboardingScreen />);
-    advance(2);
     fireEvent.press(screen.getByRole('button', { name: /SOME MILEAGE\. 1–3 years/ }));
-    advanceAnsweringLimits(4, 2); // review
+    toReview();
     expect(screen.getByTestId('onboarding-loads-step')).toBeOnTheScreen();
     expect(screen.getByTestId('onboarding-loads-auto').props.accessibilityState.selected).toBe(true);
     fireEvent.press(screen.getByTestId('onboarding-loads-manual'));

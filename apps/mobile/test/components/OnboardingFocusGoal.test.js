@@ -49,7 +49,7 @@ const next = () => pressLabel('Next');
 // Finishing also renames the athlete in the registry asynchronously; keep that
 // store update inside act so the screen re-renders the way it does on device.
 const startTraining = () => act(async () => {
-  fireEvent.press(screen.getByLabelText('START TRAINING'));
+  fireEvent.press(screen.getByLabelText('Create program'));
   await settle();
 });
 const selected = (testID) => screen.getByTestId(testID).props.accessibilityState.selected;
@@ -80,22 +80,18 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
-/** welcome -> goal -> focus. */
+/** Stage 1 optional focus, sport and target disclosure. */
 const openFocusSlide = () => {
   render(<OnboardingScreen />);
-  next();
-  next();
+  act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
   expect(screen.getByTestId('focus-picker')).toBeTruthy();
 };
-/** From the experience screen to the review screen, answering the required question. */
+/** From Stage 1 to Stage 3 review, answering the required notes gate on Stage 2. */
 const walkToReview = () => {
-  next(); // experience -> maxes (optional, from SOME MILEAGE up; issue #218)
-  if (screen.queryByTestId('onboarding-maxes-step') !== null) next(); // maxes -> logistics
-  next(); // logistics -> equipment
-  next(); // equipment -> limits
+  next(); // Stage 1 -> Stage 2
   pressLabel('No, nothing to note');
-  next(); // limits -> review
-  expect(screen.getByLabelText('START TRAINING')).toBeTruthy();
+  next(); // Stage 2 -> Stage 3 review
+  expect(screen.getByLabelText('Create program')).toBeTruthy();
 };
 const fillTarget = () => {
   type('goal-outcome', 'Squat 100 kg for 5 reps');
@@ -109,7 +105,7 @@ describe('the focus slide', () => {
   test('asks the exact question and starts from balanced whole body', () => {
     openFocusSlide();
     expect(screen.getByText('Is there an area that you want to work on?')).toBeTruthy();
-    expect(stepLabel()).toBe('Step 3 of 9');
+    expect(stepLabel()).toBe('Step 1 of 3');
     for (const bundle of ['posture', 'beach_muscles', 'lower_body', 'balanced']) {
       expect(screen.getByTestId(`focus-bundle-${bundle}`)).toBeTruthy();
     }
@@ -158,15 +154,14 @@ describe('the focus slide', () => {
 });
 
 describe('the detailed target is optional', () => {
-  test('focus only: nine screens (with the optional maxes screen), no target screen, and only the focus is saved', async () => {
+  test('focus only: three stages, no target editor, and only the focus is saved', async () => {
     openFocusSlide();
     press('focus-bundle-posture');
-    next();
     expect(screen.queryByTestId('goal-editor')).toBeNull();
     expect(screen.getByText('HOW LONG HAVE YOU BEEN TRAINING?')).toBeTruthy();
-    expect(stepLabel()).toBe('Step 4 of 9');
+    expect(stepLabel()).toBe('Step 1 of 3');
     walkToReview();
-    expect(stepLabel()).toBe('Step 9 of 9');
+    expect(stepLabel()).toBe('Step 3 of 3');
     expect(screen.getByText('Posture: rear shoulders, upper back, core and abs')).toBeTruthy();
     expect(screen.getByTestId('onboarding-summary-target-row').props.children)
       .toBe('No specific target — training with the focus only.');
@@ -178,14 +173,12 @@ describe('the detailed target is optional', () => {
     expect(count('athlete_goal')).toBe(0);
   });
 
-  test('with a target: ten screens (with the optional maxes screen), a gate until the goal is complete, and one atomic save', async () => {
+  test('with a target: stays in three stages with a gate until the goal is complete, and one atomic save', async () => {
     openFocusSlide();
     press('focus-bundle-lower_body');
     press('onboarding-wants-target');
-    expect(stepLabel()).toBe('Step 3 of 10');
-    next();
+    expect(stepLabel()).toBe('Step 1 of 3');
     expect(screen.getByTestId('goal-editor')).toBeTruthy();
-    expect(stepLabel()).toBe('Step 4 of 10');
     // A started target must be finished or explicitly skipped.
     expect(nextDisabled()).toBe(true);
     expect(screen.getByText(/Finish the target to continue, or choose "Skip this"/)).toBeTruthy();
@@ -210,10 +203,8 @@ describe('the detailed target is optional', () => {
     expect(explanation()).toMatch(/The app has no reviewed reference for how quickly this kind of measurement changes/);
     expect(screen.getByText(/never rushed, peaked or tested to a maximum for a date/)).toBeTruthy();
 
-    next();
-    expect(screen.getByText('HOW LONG HAVE YOU BEEN TRAINING?')).toBeTruthy();
     walkToReview();
-    expect(stepLabel()).toBe('Step 10 of 10');
+    expect(stepLabel()).toBe('Step 3 of 3');
     expect(screen.getByTestId('onboarding-summary-target-row').props.children)
       .toBe('TARGET — Squat 100 kg for 5 reps: from 80 kg to 100 kg by 2099-01-08');
     await startTraining();
@@ -229,14 +220,12 @@ describe('the detailed target is optional', () => {
   test('"I do not know yet" is an explicit baseline answer and invents no number', async () => {
     openFocusSlide();
     press('onboarding-wants-target');
-    next();
     fillTarget();
     press('goal-baseline-unknown');
     expect(screen.queryByTestId('goal-baseline')).toBeNull();
     expect(screen.getByText(/Nothing is assumed in its place/)).toBeTruthy();
     expect(screen.getByTestId('goal-feasibility-explanation').props.children).toMatch(/Your starting point is not recorded yet/);
     expect(nextDisabled()).toBe(false);
-    next();
     walkToReview();
     await startTraining();
     expect(state().goals[0].goal).toMatchObject({ baselineKnown: false, baselineValue: null, requestedDeadline: null });
@@ -246,14 +235,13 @@ describe('the detailed target is optional', () => {
     openFocusSlide();
     press('focus-bundle-beach_muscles');
     press('onboarding-wants-target');
-    next();
     type('goal-outcome', 'Bigger arms');
     expect(nextDisabled()).toBe(true);
     press('onboarding-skip-target');
-    // The target screen is gone and the interview carries on at the next screen.
+    // The target editor is gone and Stage 1 remains ready to continue.
     expect(screen.queryByTestId('goal-editor')).toBeNull();
     expect(screen.getByText('HOW LONG HAVE YOU BEEN TRAINING?')).toBeTruthy();
-    expect(stepLabel()).toBe('Step 4 of 9');
+    expect(stepLabel()).toBe('Step 1 of 3');
     walkToReview();
     expect(screen.getByTestId('onboarding-summary-target-row').props.children)
       .toBe('No specific target — training with the focus only.');
@@ -267,105 +255,88 @@ describe('the detailed target is optional', () => {
     openFocusSlide();
     press('focus-bundle-beach_muscles');
     press('onboarding-wants-target');
-    next();
     fillTarget();
-    next();
     walkToReview();
     pressLabel('Edit target');
     expect(screen.getByTestId('goal-editor')).toBeTruthy();
     press('onboarding-skip-target');
-    // QA-001: an edit started from the review returns to the review, and the
-    // index is the review's index in the array WITHOUT the removed screen.
-    expect(screen.getByLabelText('START TRAINING')).toBeTruthy();
+    expect(screen.getByLabelText('Create program')).toBeTruthy();
     expect(screen.queryByText('HOW LONG HAVE YOU BEEN TRAINING?')).toBeNull();
-    // Ten screens include the target and maxes; skipping target leaves nine,
-    // and the review must be step 9 of 9 — never an out-of-range index.
-    expect(stepLabel()).toBe('Step 9 of 9');
+    expect(stepLabel()).toBe('Step 3 of 3');
   });
 
   test('after a review-edit skip, Back moves one step and NEXT returns to the review', () => {
     openFocusSlide();
     press('focus-bundle-beach_muscles');
     press('onboarding-wants-target');
-    next();
     fillTarget();
-    next();
     walkToReview();
     pressLabel('Edit target');
     press('onboarding-skip-target');
-    expect(screen.getByLabelText('START TRAINING')).toBeTruthy();
+    expect(screen.getByLabelText('Create program')).toBeTruthy();
     pressLabel('Back');
     expect(screen.getByText('ANY TRAINING NOTES TO RECORD?')).toBeTruthy();
-    expect(stepLabel()).toBe('Step 8 of 9');
+    expect(stepLabel()).toBe('Step 2 of 3');
     next();
-    expect(screen.getByLabelText('START TRAINING')).toBeTruthy();
-    expect(stepLabel()).toBe('Step 9 of 9');
+    expect(screen.getByLabelText('Create program')).toBeTruthy();
+    expect(stepLabel()).toBe('Step 3 of 3');
   });
 
   test('after a skip, a later EDIT still returns to the review on NEXT', () => {
     openFocusSlide();
     press('focus-bundle-beach_muscles');
     press('onboarding-wants-target');
-    next();
     fillTarget();
-    next();
     walkToReview();
     pressLabel('Edit target');
     press('onboarding-skip-target');
-    expect(screen.getByLabelText('START TRAINING')).toBeTruthy();
+    expect(screen.getByLabelText('Create program')).toBeTruthy();
     // A second edit proves the cleared flag re-enters and NEXT returns.
     pressLabel('Edit focus');
     expect(screen.getByTestId('focus-picker')).toBeTruthy();
     next();
-    expect(screen.getByLabelText('START TRAINING')).toBeTruthy();
+    expect(screen.getByLabelText('Create program')).toBeTruthy();
   });
 
-  test('skipping sport from a review edit presents the still-unanswered target', () => {
+  test('skipping sport from a review edit keeps the still-unanswered target visible', () => {
     openFocusSlide();
     press('focus-bundle-beach_muscles');
-    next();
     walkToReview();
     pressLabel('Edit focus');
     press('onboarding-wants-sport');
     press('onboarding-wants-target');
-    next();
     expect(screen.getByTestId('sport-editor')).toBeTruthy();
     press('onboarding-skip-sport');
-    // The target was added in the same edit and is still unanswered: present it
-    // instead of jumping to a review that would refuse START TRAINING.
+    // The target was added in the same edit and is still unanswered: keep it visible.
     expect(screen.getByTestId('goal-editor')).toBeTruthy();
     fillTarget();
     next();
-    expect(screen.getByLabelText('START TRAINING')).toBeTruthy();
-    expect(stepLabel()).toBe('Step 10 of 10');
+    expect(screen.getByLabelText('Create program')).toBeTruthy();
+    expect(stepLabel()).toBe('Step 3 of 3');
   });
 
-  test('skip from EDIT returns to the review when both optional screens exist', () => {
+  test('skip from EDIT returns to the review when both optional sections exist', () => {
     openFocusSlide();
     press('focus-bundle-beach_muscles');
     press('onboarding-wants-sport');
     press('onboarding-wants-target');
-    next();
     press('sport-family-strength');
     press('sport-powerlifting');
     press('sport-outcome-bigger_competition_lifts');
     press('sport-experience-new');
     press('sport-matches-unsure');
-    next();
     fillTarget();
-    next();
     walkToReview();
-    expect(stepLabel()).toBe('Step 11 of 11');
+    expect(stepLabel()).toBe('Step 3 of 3');
     pressLabel('Edit target');
     press('onboarding-skip-target');
-    expect(screen.getByLabelText('START TRAINING')).toBeTruthy();
-    expect(stepLabel()).toBe('Step 10 of 10');
+    expect(screen.getByLabelText('Create program')).toBeTruthy();
+    expect(stepLabel()).toBe('Step 3 of 3');
   });
 
   test('a custom measurement asks for its unit', () => {
     openFocusSlide();
     press('onboarding-wants-target');
-    next();
     expect(screen.queryByTestId('goal-unit')).toBeNull();
     fillTarget();
     press('goal-metric-custom');
@@ -381,7 +352,6 @@ describe('a refused save is never silent', () => {
   test('switching athlete while the interview is open: nothing is saved and the screen says why', async () => {
     openFocusSlide();
     press('focus-bundle-lower_body');
-    next();
     walkToReview();
     expect(screen.queryByTestId('onboarding-save-error')).toBeNull();
     // The store context moves on underneath the open interview.

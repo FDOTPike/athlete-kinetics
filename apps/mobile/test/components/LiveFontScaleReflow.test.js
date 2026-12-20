@@ -142,16 +142,17 @@ describe('WO-UI-POLISH-02: Android native live fontScale layout invalidation con
     expect(mainActivityTag).toMatch(/android:configChanges="[^"]*\bfontScale\b[^"]*"/);
   });
 
-  test('MainApplication enables RN Fabric enableFontScaleChangesUpdatingLayout feature flag', () => {
+  test('MainApplication enables RN Fabric enableFontScaleChangesUpdatingLayout and disables stale Android TextLayoutManager cache', () => {
     const mainApp = readFileSync(
       join(ROOT, 'apps/mobile/android/app/src/main/java/com/athletekinetics/MainApplication.kt'),
       'utf8',
     );
     expect(mainApp).toContain('enableFontScaleChangesUpdatingLayout');
     expect(mainApp).toMatch(/override\s+fun\s+enableFontScaleChangesUpdatingLayout\(\)\s*:\s*Boolean\s*=\s*true/);
+    expect(mainApp).toMatch(/override\s+fun\s+disableTextLayoutManagerCacheAndroid\(\)\s*:\s*Boolean\s*=\s*true/);
   });
 
-  test('MainActivity refreshes DisplayMetrics, DeviceInfoModule, and forces root re-measure on live fontScale change', () => {
+  test('MainActivity emits JS dimensions before running Fabric root re-measure on live fontScale change', () => {
     const mainActivity = readFileSync(
       join(ROOT, 'apps/mobile/android/app/src/main/java/com/athletekinetics/MainActivity.kt'),
       'utf8',
@@ -161,6 +162,12 @@ describe('WO-UI-POLISH-02: Android native live fontScale layout invalidation con
     expect(mainActivity).toContain('DisplayMetricsHolder.initDisplayMetrics');
     expect(mainActivity).toContain('NativeDeviceInfoSpec.NAME');
     expect(mainActivity).toContain('forceLayout');
+    expect(mainActivity).toContain('runOnJSQueueThread');
+    const syncBody = mainActivity.slice(mainActivity.indexOf('private fun syncLiveFontScale'));
+    expect(syncBody.indexOf('emitLiveFontScaleDimensions')).toBeGreaterThan(-1);
+    expect(syncBody.indexOf('forceRelayoutReactRoots')).toBeGreaterThan(
+      syncBody.indexOf('emitLiveFontScaleDimensions'),
+    );
   });
 });
 

@@ -759,8 +759,10 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     const wantsTarget = parseBooleanStateInit(onboardingSource, 'wantsTarget');
     const stepsBody = onboardingSource.match(/const steps:\s*StepKey\[\]\s*=\s*useMemo\(\s*\(\)\s*=>\s*\[([\s\S]*?)\],\s*\[[^\]]*\]\s*,?\s*\);/)?.[1] ?? '';
     const defaultSteps = parseDefaultSteps(stepsBody, { wantsSport, wantsTarget, asksMaxes });
-    const limitsIdx = defaultSteps === null ? -1 : defaultSteps.indexOf('limits');
-    const expectedOnboardingSteps = limitsIdx > 0 ? limitsIdx : null;
+    const notesStageIdx = defaultSteps === null
+      ? -1
+      : (defaultSteps.indexOf('limits') !== -1 ? defaultSteps.indexOf('limits') : defaultSteps.indexOf('week_equipment'));
+    const expectedOnboardingSteps = notesStageIdx > 0 ? notesStageIdx : null;
     return { defaultTrainingAge, usesDefaultProfile, asksMaxes, wantsSport, wantsTarget, defaultSteps, expectedOnboardingSteps };
   };
   const {
@@ -870,7 +872,7 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
       && actualOnboardingSteps === expectedOnboardingSteps,
     `asksMaxes=${asksMaxes} wantsSport=${wantsSport} wantsTarget=${wantsTarget} steps=${defaultSteps?.length ?? 'unknown'} expected=${expectedOnboardingSteps ?? 'unknown'} actual=${actualOnboardingSteps ?? 'missing'}`,
   );
-  const staleEightScreenOnboarding = onboardingBody.replace(/\bfor\s+step\s+in\s+1\.\.\.\d+/, 'for step in 1...6');
+  const staleStepCountOnboarding = onboardingBody.replace(/\bfor\s+step\s+in\s+1\.\.\.\d+/, 'for step in 1...7');
   const noNextTapOnboarding = onboardingBody.replace(/\btap\(\s*"Next"[^\n]*\)/, 'log("skipped next")');
   const unreachableNextTapOnboarding = onboardingBody.replace(/(\btap\(\s*"Next"[^\n]*\))/, 'if false { $1 }');
   const unreachableLoopOnboarding = onboardingBody.replace(
@@ -886,15 +888,15 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     'if true { continue }\n      $1',
   );
   check(
-    'falsifier: completeOnboarding with 1...6 Next taps, missing tap("Next"), unreachable conditional tap("Next"), unreachable enclosing loop, preceding conditional return, or nested loop continue fails against the 9-screen default onboarding',
-    expectedOnboardingSteps === 7
+    'falsifier: completeOnboarding with stale 1...7 Next taps, missing tap("Next"), unreachable conditional tap("Next"), unreachable enclosing loop, preceding conditional return, or nested loop continue fails against the 3-stage default onboarding',
+    expectedOnboardingSteps === 1
       && noNextTapOnboarding !== onboardingBody
       && unreachableNextTapOnboarding !== onboardingBody
       && unreachableLoopOnboarding !== onboardingBody
       && conditionalReturnOnboarding !== onboardingBody
       && conditionalLoopContinueOnboarding !== onboardingBody
-      && completeOnboardingStepCount(staleEightScreenOnboarding) === 6
-      && completeOnboardingStepCount(staleEightScreenOnboarding) !== expectedOnboardingSteps
+      && completeOnboardingStepCount(staleStepCountOnboarding) === 7
+      && completeOnboardingStepCount(staleStepCountOnboarding) !== expectedOnboardingSteps
       && completeOnboardingStepCount(noNextTapOnboarding) === null
       && completeOnboardingStepCount(unreachableNextTapOnboarding) === null
       && completeOnboardingStepCount(unreachableLoopOnboarding) === null
@@ -997,41 +999,40 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
       && uncheckedLimitationsGate !== limitationsGate && !hasSnapshotLimitationsGate(uncheckedLimitationsGate));
   const hasSafeOnboardingTransition = (src) => {
     const code = stripSwiftComments(src);
-    const startIdx = code.indexOf('"START TRAINING"');
+    const startIdx = code.indexOf('let finishLabel = createProgram ? "Create program" : "Skip for now"');
     if (startIdx === -1) return false;
     const tail = code.slice(startIdx);
-    const firstTap = tail.indexOf('startBtn.tap()');
+    const firstTap = tail.indexOf('finishBtn.tap()');
     if (firstTap === -1) return false;
     const preTap = tail.slice(0, firstTap);
-    const postTap = tail.slice(firstTap + 'startBtn.tap()'.length);
-    return !/\btap\("START TRAINING"\)/.test(tail)
-      && /reveal\(\s*startBtn\s*,\s*"START TRAINING"\s*\)/.test(preTap)
-      && /bringClear\(\s*startBtn\s*,\s*"START TRAINING"\s*\)/.test(preTap)
+    const postTap = tail.slice(firstTap + 'finishBtn.tap()'.length);
+    return !/\btap\("Create program"\)/.test(tail)
+      && /reveal\(\s*finishBtn\s*,\s*finishLabel\s*\)/.test(preTap)
+      && /bringClear\(\s*finishBtn\s*,\s*finishLabel\s*\)/.test(preTap)
+      && preTap.includes('XCTAssertTrue(finishBtn.isEnabled')
       && !/waitForExistence\(\s*timeout:\s*8\s*\)/.test(postTap)
       && /addingTimeInterval\(\s*60\s*\)/.test(postTap)
       && /while\s+Date\(\)\s*<\s*\w+/.test(postTap)
       && postTap.includes('(try? element("Create program").snapshot()) != nil')
       && postTap.includes('(try? element("Cancel").snapshot()) != nil')
-      && postTap.includes('XCTAssertTrue(create.isEnabled')
-      && postTap.includes('START-TRAINING-RETRY')
-      && /startBtn\.isHittable/.test(postTap)
+      && postTap.includes('ONBOARDING-FINISH-RETRY')
+      && /finishBtn\.isHittable/.test(postTap)
       && /Date\(\)\.timeIntervalSince\(\w+\)\s*>=\s*5/.test(postTap)
       && postTap.includes('(try? element("shell-primary-tabs").snapshot()) != nil')
-      && /offerHandled\s*\|\|\s*Date\(\)\.timeIntervalSince\(\w+\)\s*>=\s*8/.test(postTap)
       && postTap.includes('XCTFail(');
   };
   check(
-    'completeOnboarding brings START TRAINING clear, retries if unmounted transition stalls, and handles late BUILD YOUR PROGRAM offers up to 60 s',
+    'completeOnboarding brings Create program / Skip for now clear, retries if unmounted transition stalls, and handles fallback BUILD YOUR PROGRAM offers up to 60 s',
     hasSafeOnboardingTransition(onboardingBody),
   );
   const staleStartOnboarding = [
-    '  tap("START TRAINING")',
+    '  tap("Create program")',
     '  let cancel = element("Cancel")',
     '  if cancel.waitForExistence(timeout: 8) { cancel.tap() }',
     '  wait(element("shell-primary-tabs"), "the primary tabs", timeout: 60)',
   ].join('\n');
   check(
-    'falsifier: bare tap("START TRAINING") with 8 s Cancel wait fails the onboarding transition contract',
+    'falsifier: bare tap("Create program") with 8 s Cancel wait fails the onboarding transition contract',
     !hasSafeOnboardingTransition(staleStartOnboarding),
   );
   const test4Body = suite.match(/func test4_backupToFilesAndRestore\([\s\S]*?\n  \}/)?.[0] ?? '';

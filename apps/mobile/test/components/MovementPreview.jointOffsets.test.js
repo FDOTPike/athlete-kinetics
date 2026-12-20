@@ -312,12 +312,13 @@ describe('the app stage draws the rebuilt entry (hypothetical approval fixture)'
   };
 
   test('the stage for 55 draws its own frames and the outlined hanging bell', async () => {
+    const { theme } = require('../../src/theme/theme');
     const drawn = await stageStyles(SUBJECT);
     const base = await stageStyles(BASE_SUBJECT);
     // its own authored pose, not base 14's shared frames
     expect(drawn).not.toBe(base);
     // the ink1 outline of the hanging bell is drawn for 55 and for neither base
-    expect(drawn).toContain('"borderColor":"#141412"');
-    expect(base).not.toContain('"borderColor":"#141412"');
+    expect(drawn).toContain(`"borderColor":"${theme.color.ink1}"`);
+    expect(base).not.toContain(`"borderColor":"${theme.color.ink1}"`);
   });
 });

@@ -46,6 +46,7 @@ class MainApplication : Application(), ReactApplication {
           override fun useTurboModules(): Boolean = true
           override fun useShadowNodeStateOnClone(): Boolean = true
           override fun enableFontScaleChangesUpdatingLayout(): Boolean = true
+          override fun disableTextLayoutManagerCacheAndroid(): Boolean = true
         },
       )
     }

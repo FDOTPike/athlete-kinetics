@@ -58,7 +58,7 @@ const stepLabel = () => screen.getByLabelText(/^Step \d+ of \d+$/).props.accessi
 const nextDisabled = () => screen.getByLabelText('Next').props.accessibilityState.disabled === true;
 const textsOf = (testID) => screen.queryAllByTestId(testID).map((node) => node.props.children);
 const startTraining = () => act(async () => {
-  fireEvent.press(screen.getByLabelText('START TRAINING'));
+  fireEvent.press(screen.getByLabelText('Create program'));
   await settle();
 });
 
@@ -86,23 +86,18 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
-/** welcome -> goal -> focus, with the sport screen switched on -> sport. */
+/** Stage 1 optional disclosure with the sport editor switched on. */
 const openSportSlide = () => {
   render(<OnboardingScreen />);
-  next();
-  next();
+  act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
   press('onboarding-wants-sport');
-  next();
   expect(screen.getByTestId('sport-editor')).toBeTruthy();
 };
 const walkToReview = () => {
-  next(); // experience -> maxes (optional, from SOME MILEAGE up; issue #218)
-  if (screen.queryByTestId('onboarding-maxes-step') !== null) next(); // maxes -> logistics
-  next(); // logistics -> equipment
-  next(); // equipment -> limits
+  next(); // Stage 1 -> Stage 2 (week, equipment & notes gate)
   pressLabel('No, nothing to note');
-  next(); // limits -> review
-  expect(screen.getByLabelText('START TRAINING')).toBeTruthy();
+  next(); // Stage 2 -> Stage 3 (review)
+  expect(screen.getByLabelText('Create program')).toBeTruthy();
 };
 
 test('description preferences are saved per profile slot and reloaded from SQLite', () => {
@@ -132,26 +127,23 @@ describe('the sport screen in the interview', () => {
     expect(missing()).toHaveTextContent('Choose how long you have played.');
   });
 
-  test('Review exposes Start Training in the sticky footer beside Back', () => {
+  test('Review exposes Create program in the sticky footer beside Back', () => {
     openSportSlide();
     press('onboarding-skip-sport');
     walkToReview();
     const footer = within(screen.getByTestId('onboarding-footer-container'));
     expect(footer.getByLabelText('Back')).toBeOnTheScreen();
-    expect(footer.getByLabelText('START TRAINING')).toBeOnTheScreen();
+    expect(footer.getByLabelText('Create program')).toBeOnTheScreen();
   });
 
-  test('is offered on the focus slide and is not part of the interview unless asked for', () => {
+  test('is offered inside optional focus disclosure and stays off unless asked for', () => {
     render(<OnboardingScreen />);
-    next();
-    next();
-    expect(stepLabel()).toBe('Step 3 of 9');
+    expect(stepLabel()).toBe('Step 1 of 3');
+    act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
     expect(selected('onboarding-wants-sport')).toBe(false);
     press('onboarding-wants-sport');
-    expect(stepLabel()).toBe('Step 3 of 10');
-    next();
+    expect(stepLabel()).toBe('Step 1 of 3');
     expect(screen.getByText('DO YOU PLAY OR COMPETE IN A SPORT?')).toBeTruthy();
-    expect(stepLabel()).toBe('Step 4 of 10');
     for (const family of ['court', 'football', 'hockey', 'strength', 'striking', 'other']) {
       expect(screen.getByTestId(`sport-family-${family}`)).toBeTruthy();
     }
@@ -280,9 +272,8 @@ describe('the sport screen in the interview', () => {
     pressLabel('Increase matches or competitions a week');
     type('sport-minutes', '90');
     expect(nextDisabled()).toBe(false);
-    next();
     walkToReview();
-    expect(stepLabel()).toBe('Step 10 of 10');
+    expect(stepLabel()).toBe('Step 3 of 3');
     expect(screen.getByText('Football (soccer) — keep training and playing without long breaks')).toBeTruthy();
     await startTraining();
     expect(state().error).toBeNull();
@@ -304,7 +295,6 @@ describe('the sport screen in the interview', () => {
     press('sport-experience-new');
     expect(screen.getByTestId('sport-emphasis-summary').props.children)
       .toBe('The plan is general strength alongside your Netball.');
-    next();
     walkToReview();
     expect(screen.getByText('Netball — general strength for my sport')).toBeTruthy();
     await startTraining();
@@ -318,7 +308,7 @@ describe('the sport screen in the interview', () => {
     press('onboarding-skip-sport');
     expect(screen.queryByTestId('sport-editor')).toBeNull();
     expect(screen.getByText('HOW LONG HAVE YOU BEEN TRAINING?')).toBeTruthy();
-    expect(stepLabel()).toBe('Step 4 of 9');
+    expect(stepLabel()).toBe('Step 1 of 3');
     walkToReview();
     expect(screen.queryByText('SPORT')).toBeNull();
     await startTraining();
@@ -327,21 +317,17 @@ describe('the sport screen in the interview', () => {
     expect(count('athlete_sport_profile')).toBe(0);
   });
 
-  test('sport and target together: eleven screens with the optional maxes screen, sport first, and a goal can name its exercise', async () => {
+  test('sport and target together stay inside the 3-stage setup, and a goal can name its exercise', async () => {
     render(<OnboardingScreen />);
-    next();
-    next();
+    act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
     press('onboarding-wants-sport');
     press('onboarding-wants-target');
-    expect(stepLabel()).toBe('Step 3 of 11');
-    next();
+    expect(stepLabel()).toBe('Step 1 of 3');
     press('sport-family-court');
     press('sport-basketball');
     press('sport-outcome-general_support');
     press('sport-experience-new');
-    next();
     expect(screen.getByTestId('goal-editor')).toBeTruthy();
-    expect(stepLabel()).toBe('Step 5 of 11');
     type('goal-outcome', 'Goblet squat 40 kg for 10');
     type('goal-method', 'Goblet squat, 10 reps to parallel');
     type('goal-baseline', '24');
@@ -362,7 +348,6 @@ describe('the sport screen in the interview', () => {
     expect(screen.queryByTestId('goal-exercise')).toBeNull();
     press('goal-metric-load_kg');
     expect(screen.getByTestId('goal-exercise-linked')).toBeTruthy();
-    next();
     walkToReview();
     await startTraining();
     expect(state().error).toBeNull();
@@ -502,16 +487,15 @@ describe('the profile sport panel', () => {
 // with its visible words, and a selected chip does not also say "selected".
 test('onboarding sport and target chips: names start with the visible words, selected or not', () => {
   render(<OnboardingScreen />);
-  next();
-  next();
+  act(() => { fireEvent.press(screen.getByText('Focus, sport and target (optional)')); });
   const sportName = () => screen.getByTestId('onboarding-wants-sport').props.accessibilityLabel;
   const targetName = () => screen.getByTestId('onboarding-wants-target').props.accessibilityLabel;
   expect(sportName()).toMatch(/^I play or compete in a sport\. /);
   expect(targetName()).toMatch(/^I also have a specific target\. /);
   press('onboarding-wants-sport');
   press('onboarding-wants-target');
-  expect(sportName()).toBe('I play or compete in a sport. One more screen will ask about it.');
-  expect(targetName()).toBe('I also have a specific target. One more screen will ask for it.');
+  expect(sportName()).toBe('I play or compete in a sport. Sport questions shown below.');
+  expect(targetName()).toBe('I also have a specific target. Target fields shown below.');
   expect(sportName()).not.toMatch(/selected/);
   expect(targetName()).not.toMatch(/selected/);
 });

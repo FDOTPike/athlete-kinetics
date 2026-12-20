@@ -91,7 +91,7 @@ describe('Round 2 R5: the limitations screen blocks NEXT until an explicit answe
 
   const toLimits = () => {
     render(<OnboardingScreen />);
-    for (let i = 0; i < 5; i += 1) pressNext();
+    pressNext();
   };
 
   test('NEXT is disabled with an explanation until the athlete answers no/yes', () => {
@@ -123,14 +123,13 @@ describe('Round 2 R5: the limitations screen blocks NEXT until an explicit answe
     fireEvent.changeText(screen.getByLabelText('Past injuries, one per line as region colon note'), 'knee: old ACL');
     pressNext();
     expect(screen.getByText('READY.')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('START TRAINING'));
+    fireEvent.press(screen.getByLabelText('Create program'));
     expect(mockState.completeOnboarding).toHaveBeenCalledTimes(1);
   });
 
   test('an athlete who never reached the screen is unaffected: earlier steps keep NEXT enabled', () => {
     render(<OnboardingScreen />);
-    // welcome/goal/experience/logistics/equipment all behave as before.
-    pressNext();
+    // Stage 1 (name, goal, experience) keeps Next enabled before Stage 2.
     expect(screen.getByText('WHAT ARE WE TRAINING FOR?')).toBeOnTheScreen();
     expect(screen.getByLabelText('Next')).not.toBeDisabled();
   });
@@ -158,7 +157,7 @@ describe('Round 2 R6: the review screen discloses progression methodology', () =
 
   test('the coach-defaults block does not show a progression method nothing reads (#171)', () => {
     render(<OnboardingScreen />);
-    for (let i = 0; i < 5; i += 1) pressNext();
+    pressNext();
     fireEvent.press(screen.getByLabelText('No, nothing to note'));
     pressNext();
     expect(screen.getByText('READY.')).toBeOnTheScreen();
