@@ -204,10 +204,9 @@ describe('WO-UI-POLISH-02: ProgramSetupScreen live fontScale transitions (1.0 <-
     const dateInput = screen.getByPlaceholderText('YYYY-MM-DD');
     fireEvent.changeText(dateInput, '2027-03-01');
 
-    const root = screen.getByTestId('program-setup-root');
     const actions = screen.getByTestId('program-setup-actions');
     const baseActionsPadding = StyleSheet.flatten(actions.props.style).paddingVertical;
-    expect(root.props.accessibilityValue?.text ?? '').not.toContain('NaN');
+    expect(baseActionsPadding).toBe(theme.space[3]);
 
     // Live transition 1.0 -> 1.5
     act(() => { setLiveFontScale(1.5); });
@@ -266,9 +265,13 @@ describe('WO-UI-POLISH-02: OnboardingScreen Welcome live fontScale & footer sepa
     expect(StyleSheet.flatten(screen.getByTestId('onboarding-footer-container').props.style).backgroundColor)
       .toBe(theme.color.ink0);
 
-    // Live transition 1.0 -> 1.5: Welcome spacing tightens so demo link clears the footer on 360x640 dp.
+    // Live transition 1.0 -> 1.5: Welcome spacing tightens so demo link clears the footer on 360x640 dp,
+    // while base heading fontSize never shrinks as system text size grows.
+    const headingFontSize10 = StyleSheet.flatten(screen.getByText(/YOUR COACH\./).props.style).fontSize;
     act(() => { setLiveFontScale(1.5); });
     expect(screen.getByDisplayValue('Alex')).toBeOnTheScreen();
+    expect(StyleSheet.flatten(screen.getByText(/YOUR COACH\./).props.style).fontSize)
+      .toBeGreaterThanOrEqual(headingFontSize10);
     const header15 = StyleSheet.flatten(screen.getByTestId('onboarding-progress').props.style);
     expect(header15.paddingVertical).toBeLessThan(header10.paddingVertical);
 

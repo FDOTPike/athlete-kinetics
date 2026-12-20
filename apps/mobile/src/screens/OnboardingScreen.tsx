@@ -1173,7 +1173,7 @@ const styles = StyleSheet.create({
   bodyContent: { padding: theme.space[4], paddingBottom: theme.space[5] },
   bodyContentLargeText: { paddingHorizontal: theme.space[4], paddingTop: theme.space[2], paddingBottom: theme.space[6] },
   h1: { ...theme.font.title, color: theme.color.textHi, fontSize: 28, lineHeight: 36, marginBottom: theme.space[3] },
-  h1LargeText: { fontSize: 24, lineHeight: 30, marginBottom: theme.space[2] },
+  h1LargeText: { marginBottom: theme.space[2] },
   h2: { ...theme.font.title, color: theme.color.textHi, fontSize: 20, marginBottom: theme.space[3] },
   p: { ...theme.font.body, color: theme.color.textHi, marginBottom: theme.space[3] },
   pLargeText: { marginBottom: theme.space[2] },
