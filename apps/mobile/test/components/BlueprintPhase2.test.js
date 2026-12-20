@@ -302,6 +302,12 @@ describe('Decision A: visual tokens, 3-tab navigation, header Profile, and focus
     expect(screen.getByText(/Box Squat.*Set 1 of 3/)).toBeOnTheScreen();
 
     // Ongoing workout is reachable from Plan and Progress via header control
+    // Header touch targets stay >= theme.touch.min (56 pt).
+    expect(StyleSheet.flatten(screen.getByTestId('header-athlete').props.style).minHeight)
+      .toBeGreaterThanOrEqual(theme.touch.min);
+    expect(StyleSheet.flatten(screen.getByTestId('header-session').props.style).minHeight)
+      .toBeGreaterThanOrEqual(theme.touch.min);
+
     fireEvent.press(screen.getByTestId('tab-coach'));
     expect(screen.getByTestId('header-session')).toBeOnTheScreen();
     fireEvent.press(screen.getByTestId('tab-progress'));
@@ -356,6 +362,98 @@ describe('Decision B: 3-stage first-run setup ending with single Create program 
     fireEvent.press(createBtn);
     expect(mockStoreState.completeOnboarding).toHaveBeenCalledTimes(1);
     expect(mockStoreState.createTrainingProgram).toHaveBeenCalledTimes(1);
+  });
+
+  test('closing One-rep maxes disclosure commits typed pending max text before unmounting inputs', () => {
+    mockStoreState = baseState({ onboarded: false, block: null, program: null });
+    render(<OnboardingScreen />);
+
+    // Select Intermediate so One-rep maxes disclosure is shown on Stage 1.
+    fireEvent.press(screen.getByLabelText(/^SOME MILEAGE\./));
+    const maxToggle = screen.getByLabelText('One-rep maxes (optional)');
+    fireEvent.press(maxToggle);
+
+    const deadliftInput = screen.getByLabelText(/deadlift one rep max in kilograms/i);
+    fireEvent.changeText(deadliftInput, '140');
+    // Close without blurring first, then reopen — typed value must remain visible.
+    fireEvent.press(maxToggle);
+    fireEvent.press(maxToggle);
+    expect(screen.getByLabelText(/deadlift one rep max in kilograms/i).props.value).toBe('140.0');
+  });
+
+  test('Stage 3 first-week preview formats time-mode movements with policy sets and seconds and passes draft focus, sport, and prior experience overrides', () => {
+    mockStoreState = baseState({
+      onboarded: false,
+      block: null,
+      program: null,
+      movements: [
+        {
+          movement_id: 28, name: 'Box Squat', pattern: 'squat', is_compound: true,
+          difficulty: 'Beginner', beginnerOk: true, supportedPrefixes: ['Barbell'],
+          loggingMode: 'reps', timePolicy: null,
+          coachingIntent: 'Controlled squat to box.', cues: 'Brace.', setup: 'Set box.',
+        },
+        {
+          movement_id: 91, name: 'Front Plank', pattern: 'brace', is_compound: false,
+          difficulty: 'Beginner', beginnerOk: true, supportedPrefixes: ['Bodyweight'],
+          loggingMode: 'time', timePolicy: { defaultSets: 3, targetSeconds: 45, minSeconds: 15, maxSeconds: 120 },
+          coachingIntent: 'Static trunk brace.', cues: 'Ribs down.', setup: 'Elbows under shoulders.',
+        },
+      ],
+      previewTrainingProgram: jest.fn(() => ({
+        objective: 'strength',
+        startDate: '2026-12-21',
+        requestedReviewDate: null,
+        plannedEndDate: '2027-03-15',
+        plannedBlockCount: 3,
+        schemaType: 'LINEAR',
+        days: [{ dayIndex: 1, focus: 'full' }],
+        plan: {
+          objective: 'strength',
+          start_date: '2026-12-21',
+          weeks: 4,
+          schemaType: 'LINEAR',
+          macroBlockIndex: 1,
+          macroPhase: 'gpp',
+          peakShifted: false,
+          sessions: [
+            {
+              week_index: 1,
+              day_index: 1,
+              focus: 'full',
+              slots: [
+                { slot_index: 0, movement_id: 28, sets: 3, reps: 5 },
+                { slot_index: 1, movement_id: 91, sets: 2, reps: 10 },
+              ],
+            },
+          ],
+          warnings: [],
+          recovery: false,
+          autopilotAdjusted: [],
+        },
+      })),
+    });
+    render(<OnboardingScreen />);
+
+    // Open optional focus/sport section and pick Lower body focus.
+    fireEvent.press(screen.getByLabelText('Focus, sport and target (optional)'));
+    fireEvent.press(screen.getByLabelText(/Lower body/i));
+
+    // Advance Stage 1 -> Stage 2 -> Stage 3
+    fireEvent.press(screen.getByLabelText('Next'));
+    fireEvent.press(screen.getByLabelText('No, nothing to note'));
+    fireEvent.press(screen.getByLabelText('Next'));
+
+    const preview = screen.getByTestId('onboarding-first-week-preview');
+    expect(within(preview).getByText('Box Squat — 3 × 5')).toBeOnTheScreen();
+    expect(within(preview).getByText('Front Plank — 3 × 45s')).toBeOnTheScreen();
+    expect(within(preview).queryByText('Front Plank — 2 × 10')).toBeNull();
+
+    const previewCall = mockStoreState.previewTrainingProgram.mock.calls.at(-1)?.[0];
+    expect(previewCall).toBeDefined();
+    expect(previewCall.draftFocusOverride).toEqual(expect.objectContaining({ bundleId: 'lower_body' }));
+    expect(previewCall.draftSportOverride).toBeNull();
+    expect(previewCall.draftPriorExperienceMovementIds).toEqual([]);
   });
 });
 

@@ -66,11 +66,14 @@ class MainActivity : ReactActivity() {
     }
     pendingRelayout = scheduleRelayout
     val reactContext = reactHost?.currentReactContext
-    if (reactContext != null) {
-      reactContext.runOnJSQueueThread {
-        content.postDelayed(scheduleRelayout, 160L)
-      }
-    } else {
+    val queuedOnJs = reactContext != null &&
+      reactContext.getJSMessageQueueThread() != null &&
+      runCatching {
+        reactContext.runOnJSQueueThread {
+          content.postDelayed(scheduleRelayout, 160L)
+        }
+      }.getOrDefault(false)
+    if (!queuedOnJs) {
       content.postDelayed(scheduleRelayout, 160L)
     }
   }

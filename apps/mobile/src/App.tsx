@@ -414,8 +414,8 @@ const styles = StyleSheet.create({
   },
   headerBtn: {
     flexDirection: 'row',
-    minHeight: 48,
-    minWidth: 48,
+    minHeight: theme.touch.min,
+    minWidth: theme.touch.min,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: theme.space[3],

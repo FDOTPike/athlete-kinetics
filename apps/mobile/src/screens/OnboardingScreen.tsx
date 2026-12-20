@@ -522,12 +522,45 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
   const draftFirstWeekPreview = useMemo(() => {
     if (step !== 'review' || typeof previewTrainingProgram !== 'function') return null;
     try {
-      const preview = previewTrainingProgram({ ...programInput, draftProfileOverride: draft });
+      const draftProfile: UserProfile = {
+        ...draft,
+        injury_flags: parseNotes(injuryText),
+        mobility_limits: parseNotes(mobilityText),
+      };
+      const draftGoalMovementOverride = wantsTarget
+        && goalValidation.ok
+        && GOAL_EXERCISE_METRICS.has(goalFields.metricId)
+        && goalExerciseId !== null
+        ? { movementId: goalExerciseId, goalLabel: goalValidation.goal.specificOutcome }
+        : null;
+      const preview = previewTrainingProgram({
+        ...programInput,
+        draftProfileOverride: draftProfile,
+        draftFocusOverride: { bundleId: focus.bundleId, muscles: focus.muscles },
+        draftSportOverride: wantsSport ? sportDraftFromFields(sportFields) : null,
+        draftGoalMovementOverride,
+        draftPriorExperienceMovementIds: declaredMovementIds,
+      });
       return preview?.plan?.sessions?.filter((s) => s.week_index === 1) ?? null;
     } catch {
       return null;
     }
-  }, [step, previewTrainingProgram, programInput, draft]);
+  }, [
+    step,
+    previewTrainingProgram,
+    programInput,
+    draft,
+    injuryText,
+    mobilityText,
+    focus,
+    wantsSport,
+    sportFields,
+    wantsTarget,
+    goalValidation,
+    goalFields.metricId,
+    goalExerciseId,
+    declaredMovementIds,
+  ]);
 
   const finish = (createProgram: boolean): void => {
     const mergedMaxDraft = { ...maxDraft };
@@ -767,7 +800,10 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
               <Disclosure
                 label="One-rep maxes (optional)"
                 open={optionalMaxesOpen}
-                onOpenChange={setOptionalMaxesOpen}
+                onOpenChange={(open) => {
+                  if (!open) commitPendingMaxes();
+                  setOptionalMaxesOpen(open);
+                }}
                 testID="onboarding-optional-maxes"
               >
                 <View testID="onboarding-maxes-step">
@@ -1013,9 +1049,16 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
                     </Text>
                     {session.slots.map((slot) => {
                       const move = movements.find((m) => m.movement_id === slot.movement_id);
+                      const isTimeMode = move?.loggingMode === 'time';
+                      const previewSets = isTimeMode && move?.timePolicy !== null
+                        ? move.timePolicy.defaultSets
+                        : slot.sets;
+                      const previewTarget = isTimeMode
+                        ? `${move?.timePolicy?.targetSeconds ?? 1}s`
+                        : `${slot.reps}`;
                       return (
                         <Text key={slot.slot_index} style={styles.reviewDescription}>
-                          {`${move?.name ?? `Movement ${slot.movement_id}`} — ${slot.sets} × ${slot.reps}`}
+                          {`${move?.name ?? `Movement ${slot.movement_id}`} — ${previewSets} × ${previewTarget}`}
                         </Text>
                       );
                     })}

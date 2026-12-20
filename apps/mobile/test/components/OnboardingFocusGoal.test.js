@@ -442,3 +442,103 @@ describe('the profile panel', () => {
     expect(screen.getByLabelText('Make the goal Squat 100 kg for 5 reps active again')).toBeTruthy();
   });
 });
+
+describe('Onboarding review first-week preview parity with created program', () => {
+  test('read-only preview honors draft focus, sport, and prior-experience answers without writing SQLite and matches the created week 1', () => {
+    const profileDraft = {
+      ...state().profile,
+      objective: 'strength',
+      training_age: 'intermediate',
+      weekly_frequency: 3,
+      session_duration_cap_min: 60,
+      equipment_inventory: ['barbell', 'squat_rack', 'bench', 'dumbbells'],
+    };
+    const sportDraft = {
+      sportId: 'basketball',
+      otherSportName: null,
+      outcomeId: 'jump_higher',
+      experienceId: '2_to_5_years',
+      practiceSessionsPerWeek: 4,
+      matchesPerWeek: 2,
+      typicalSessionMinutes: 90,
+      competitionDate: null,
+    };
+    const focusDraft = { bundleId: 'lower_body', muscles: [] };
+    const baseInput = {
+      horizon: { kind: 'weeks', blockCount: 1 },
+      schemaType: 'LINEAR',
+      scheduleMode: 'iso_weekday',
+      dayIndices: [1, 3, 5],
+      days: [
+        { dayIndex: 1, focus: 'lower' },
+        { dayIndex: 3, focus: 'upper' },
+        { dayIndex: 5, focus: 'full' },
+      ],
+      movementPreferences: [],
+      slotOverrides: [],
+      routineAssignments: [],
+    };
+    const verdicts = state().getMovementAvailabilityVerdicts(profileDraft, 'weight_room');
+    const gatedMovement = verdicts.find((v) => v.status === 'teaching_only' && v.priorExperienceClears === true);
+    const declaredIds = gatedMovement ? [gatedMovement.movementId] : [];
+
+    const plainPreview = state().previewTrainingProgram({
+      ...baseInput,
+      draftProfileOverride: profileDraft,
+    });
+    const fullDraftPreview = state().previewTrainingProgram({
+      ...baseInput,
+      draftProfileOverride: profileDraft,
+      draftFocusOverride: focusDraft,
+      draftSportOverride: sportDraft,
+      draftPriorExperienceMovementIds: declaredIds,
+    });
+
+    // Read-only invariant: preview wrote nothing to SQLite.
+    expect(count('athlete_focus')).toBe(0);
+    expect(count('athlete_sport_profile')).toBe(0);
+    expect(count('movement_prior_experience')).toBe(0);
+
+    // Commit the exact same onboarding answers and create the program.
+    const binding = state().beginOnboardingDraft();
+    state().completeOnboarding(profileDraft, 'Alex', 'auto', true, {
+      binding,
+      focus: focusDraft,
+      sport: sportDraft,
+      priorExperienceMovementIds: declaredIds,
+    });
+    expect(state().error).toBeNull();
+    expect(state().createTrainingProgram(baseInput)).toBe(true);
+
+    // The created block's Week 1 slots must match fullDraftPreview (not drift to plainPreview).
+    const savedWeek1 = raw().prepare(
+      `SELECT ps.day_index, s.slot_index, s.movement_id, s.sets, t.target_reps, t.target_kind, t.target_seconds
+       FROM planned_session ps
+       JOIN planned_slot s ON s.planned_session_id = ps.planned_session_id
+       JOIN planned_slot_target t ON t.planned_slot_id = s.planned_slot_id
+       WHERE ps.block_id = ? AND ps.week_index = 1
+       ORDER BY ps.day_index, s.slot_index`,
+    ).all(state().block.blockId);
+    const previewWeek1 = fullDraftPreview.plan.sessions
+      .filter((s) => s.week_index === 1)
+      .sort((a, b) => a.day_index - b.day_index)
+      .flatMap((s) => s.slots.map((slot) => {
+        const m = state().movements.find((mv) => mv.movement_id === slot.movement_id);
+        const isTime = m?.loggingMode === 'time' && m.timePolicy !== null;
+        return {
+          day_index: s.day_index,
+          slot_index: slot.slot_index,
+          movement_id: slot.movement_id,
+          sets: isTime ? m.timePolicy.defaultSets : slot.sets,
+          target_kind: isTime ? 'time' : 'reps',
+          target_reps: isTime ? null : slot.reps,
+          target_seconds: isTime ? m.timePolicy.targetSeconds : null,
+        };
+      }));
+    expect(previewWeek1).toEqual(savedWeek1);
+    // Sanity check that the draft overrides actually changed the generated plan vs omitting them.
+    const plainWeek1Sig = JSON.stringify(plainPreview.plan.sessions.filter((s) => s.week_index === 1));
+    const draftWeek1Sig = JSON.stringify(fullDraftPreview.plan.sessions.filter((s) => s.week_index === 1));
+    expect(draftWeek1Sig).not.toBe(plainWeek1Sig);
+  });
+});
