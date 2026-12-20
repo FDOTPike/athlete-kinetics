@@ -92,6 +92,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: theme.space[5], // 24
+    paddingVertical: theme.space[2], // 8
     borderRadius: theme.radius.control,
     borderWidth: 1,
     borderColor: theme.color.line,
@@ -118,6 +119,8 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.family,
     color: theme.color.textHi,
     letterSpacing: 0.4,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   labelDisabled: {
     color: theme.color.textLow,

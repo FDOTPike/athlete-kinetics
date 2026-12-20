@@ -29,7 +29,7 @@
  * Law 4: Touch targets >= 56pt.
  */
 import React, { useMemo, useRef, useState } from 'react';
-import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import {
   BIG4_LIFTS,
   DEFAULT_PROFILE,
@@ -267,6 +267,8 @@ export const ONBOARDING_FOOTER_MIN_HEIGHT =
   1 + theme.space[3] + theme.touch.min + (Platform.OS === 'ios' ? theme.space[4] : theme.space[3]);
 
 export default function OnboardingScreen(): React.JSX.Element {
+  const { fontScale } = useWindowDimensions();
+  const largeText = fontScale >= 1.3;
   const completeOnboarding = useStore((s) => s.completeOnboarding);
   const beginOnboardingDraft = useStore((s) => s.beginOnboardingDraft);
   const loadDemoAthlete = useStore((s) => s.loadDemoAthlete);
@@ -568,11 +570,11 @@ export default function OnboardingScreen(): React.JSX.Element {
   return (
     <View style={styles.root}>
       <View testID="onboarding-header" onTouchEnd={() => Keyboard.dismiss()}>
-        <Text style={styles.wordmark}>pikeMethods</Text>
+        <Text style={[styles.wordmark, largeText && styles.wordmarkLargeText]}>pikeMethods</Text>
 
         {/* Progress dots (P4 ruling: keep as-is with chalk on current dot) */}
         {/* Walk W6-7: without `accessible` Android did not expose the step. */}
-        <View style={styles.dots} accessible accessibilityRole="text" testID="onboarding-progress"
+        <View style={[styles.dots, largeText && styles.dotsLargeText]} accessible accessibilityRole="text" testID="onboarding-progress"
           accessibilityLabel={`Step ${stepIdx + 1} of ${steps.length}`}>
           {steps.map((k, i) => (
             <View key={k} style={[styles.dot, i === stepIdx && styles.dotActive, i < stepIdx && styles.dotDone]} />
@@ -584,17 +586,17 @@ export default function OnboardingScreen(): React.JSX.Element {
         key={step}
         testID="onboarding-scroll-view"
         style={styles.body}
-        contentContainerStyle={styles.bodyContent}
+        contentContainerStyle={[styles.bodyContent, largeText && styles.bodyContentLargeText]}
         extraScrollHeight={DEFAULT_KEYBOARD_EXTRA_SCROLL_HEIGHT + footerHeight}
       >
         {step === 'welcome' && (
           <View>
-            <Text style={styles.h1}>YOUR COACH.{'\n'}IN YOUR POCKET.{'\n'}OFFLINE.</Text>
-            <Text style={styles.p}>
+            <Text style={[styles.h1, largeText && styles.h1LargeText]}>YOUR COACH.{'\n'}IN YOUR POCKET.{'\n'}OFFLINE.</Text>
+            <Text style={[styles.p, largeText && styles.pLargeText]}>
               A few quick questions build your profile. Everything stays on this
               phone — no account, no cloud, nothing leaves the device.
             </Text>
-            <Text style={styles.fieldLabel}>WHAT SHOULD I CALL YOU?</Text>
+            <Text style={[styles.fieldLabel, largeText && styles.fieldLabelLargeText]}>WHAT SHOULD I CALL YOU?</Text>
             <TextInput
               disableFullscreenUI
               style={styles.nameInput}
@@ -611,7 +613,7 @@ export default function OnboardingScreen(): React.JSX.Element {
                   label="Just exploring? Load the demo athlete →"
                   onPress={finishWithDemo}
                   accessibilityLabel="Skip the questionnaire and load the demo athlete"
-                  style={styles.demoLink}
+                  style={[styles.demoLink, largeText && styles.demoLinkLargeText]}
                 />
                 {demoNotice !== null && (
                   <Text style={styles.p} accessibilityLiveRegion="polite">
@@ -1083,6 +1085,7 @@ export default function OnboardingScreen(): React.JSX.Element {
           draft — an unanswered limitations screen only blocks going FORWARD. */}
       <View
         testID="onboarding-footer-container"
+        style={styles.footerContainer}
         onLayout={(event) => {
           const measured = Math.ceil(event.nativeEvent.layout.height);
           if (measured > 0 && measured !== footerHeight) {
@@ -1090,7 +1093,7 @@ export default function OnboardingScreen(): React.JSX.Element {
           }
         }}
       >
-        <View style={styles.footer}>
+        <View style={styles.footer} testID="onboarding-footer-row">
           <QuietAction
             label="BACK"
             onPress={goBack}
@@ -1158,23 +1161,32 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.space[4],
     paddingTop: theme.space[4],
   },
+  wordmarkLargeText: {
+    paddingTop: theme.space[2],
+  },
   dots: { flexDirection: 'row', justifyContent: 'center', gap: theme.space[2], paddingVertical: theme.space[3] },
+  dotsLargeText: { paddingVertical: theme.space[1] },
   dot: { width: 8, height: 8, borderRadius: theme.radius.chip, backgroundColor: theme.color.line },
   dotActive: { backgroundColor: theme.color.chalk },
   dotDone: { backgroundColor: theme.color.textMid },
   body: { flex: 1 },
   bodyContent: { padding: theme.space[4], paddingBottom: theme.space[5] },
+  bodyContentLargeText: { paddingHorizontal: theme.space[4], paddingTop: theme.space[2], paddingBottom: theme.space[6] },
   h1: { ...theme.font.title, color: theme.color.textHi, fontSize: 28, lineHeight: 36, marginBottom: theme.space[3] },
+  h1LargeText: { marginBottom: theme.space[2] },
   h2: { ...theme.font.title, color: theme.color.textHi, fontSize: 20, marginBottom: theme.space[3] },
   p: { ...theme.font.body, color: theme.color.textHi, marginBottom: theme.space[3] },
+  pLargeText: { marginBottom: theme.space[2] },
   pDim: { ...theme.font.body, color: theme.color.textMid, marginBottom: theme.space[3] },
   note: { ...theme.font.body, color: theme.color.textMid, marginTop: theme.space[2] },
   fieldLabel: { ...theme.font.eyebrow, color: theme.color.textLow, marginTop: theme.space[3], marginBottom: theme.space[2] },
+  fieldLabelLargeText: { marginTop: theme.space[2], marginBottom: theme.space[1] },
   nameInput: {
     backgroundColor: theme.color.ink1, borderWidth: 1, borderColor: theme.color.line, borderRadius: theme.radius.control,
     color: theme.color.textHi, ...theme.font.body, minHeight: theme.touch.min, paddingHorizontal: theme.space[3],
   },
-  demoLink: { marginTop: theme.space[3] },
+  demoLink: { marginTop: theme.space[3], alignSelf: 'stretch' },
+  demoLinkLargeText: { marginTop: theme.space[1] },
   cardGroup: { gap: theme.space[2] },
   cardChip: { marginBottom: theme.space[1] },
   choiceGroup: { gap: theme.space[2] },
@@ -1217,9 +1229,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   reviewEditText: { ...theme.font.label, color: theme.color.textHi },
+  footerContainer: {
+    backgroundColor: theme.color.ink0,
+  },
   footerAction: { flexShrink: 1 },
   footer: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: theme.space[2], padding: theme.space[3],
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: theme.space[2], padding: theme.space[3],
     paddingBottom: Platform.OS === 'ios' ? theme.space[4] : theme.space[3],
     borderTopWidth: 1, borderTopColor: theme.color.line,
   },

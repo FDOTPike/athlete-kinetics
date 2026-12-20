@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import {
   accessContextForBlockFocus,
   movementFitsFocusDay,
@@ -139,6 +139,8 @@ export default function ProgramSetupScreen({
   const activePriorExperienceMovementIds = useStore((s) => s.activePriorExperienceMovementIds);
   const routineTemplates = useStore((s) => s.routineTemplates ?? EMPTY_ROUTINES);
   const storeError = useStore((s) => s.error);
+  const { fontScale } = useWindowDimensions();
+  const largeText = fontScale >= 1.3;
 
   const canCustomizeAdvanced = profile.training_age !== 'beginner';
   const [rpeCapOverride, setRpeCapOverride] = useState<number | null>(null);
@@ -599,8 +601,8 @@ export default function ProgramSetupScreen({
   }, [horizonKind, reviewDate]);
 
   return (
-    <View style={styles.root}>
-    <KeyboardAwareScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+    <View style={styles.root} testID="program-setup-root">
+    <KeyboardAwareScrollView style={styles.scroll} contentContainerStyle={[styles.content, largeText && styles.contentLargeText]}>
       <Text style={styles.eyebrow}>{editing ? 'MANAGE PROGRAM' : 'BUILD YOUR PROGRAM'}</Text>
       <Text style={styles.title}>{programTitle}</Text>
       {/* Walk 1 (W1-15): the title already names the goal in the athlete's
@@ -1119,13 +1121,13 @@ export default function ProgramSetupScreen({
     {/* The actions stay on screen below the plan: reaching them never takes
         scrolling past the whole generated week (issue #38). The blocking
         requirement sits beside the button it disables. */}
-    <View style={styles.actions} testID="program-setup-actions">
+    <View style={[styles.actions, largeText && styles.actionsLargeText]} testID="program-setup-actions">
       {missingRequirement !== null && (
         <Text style={styles.caption} accessibilityLiveRegion="polite">
           {missingRequirement}
         </Text>
       )}
-      <PrimaryButton label={editing ? 'Save future preferences' : 'Create program'} onPress={confirm}
+      <PrimaryButton label={editing ? 'Save future preferences' : 'Create program'} fullWidth onPress={confirm}
         disabled={input === null || previewResult.preview === null
           || (sessionTime !== null && sessionTime.conflicts.length > 0)} />
       {onCancel !== undefined && <SecondaryButton label="Cancel" fullWidth onPress={onCancel} />}
@@ -1240,9 +1242,13 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.color.ink0 },
   scroll: { flex: 1 },
   content: { padding: theme.space[5], gap: theme.space[4] },
+  contentLargeText: { paddingHorizontal: theme.space[4], paddingVertical: theme.space[3], gap: theme.space[3] },
   actions: {
     paddingHorizontal: theme.space[5], paddingVertical: theme.space[3], gap: theme.space[2],
     borderTopWidth: 1, borderTopColor: theme.color.line, backgroundColor: theme.color.ink0,
+  },
+  actionsLargeText: {
+    paddingHorizontal: theme.space[4], paddingVertical: theme.space[2],
   },
   eyebrow: { color: theme.color.textLow, fontSize: 11, fontWeight: '800', letterSpacing: 2 },
   title: { color: theme.color.textHi, fontSize: 30, fontWeight: '800', textTransform: 'capitalize' },

@@ -65,6 +65,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: theme.space[3], // 12
+    paddingVertical: theme.space[2], // 8
   },
   pressed: {
     opacity: 0.6,
@@ -77,6 +78,8 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.family,
     color: theme.color.textMid,
     textDecorationLine: 'underline',
+    textAlign: 'center',
+    flexShrink: 1,
   },
   labelDisabled: {
     color: theme.color.textLow,
