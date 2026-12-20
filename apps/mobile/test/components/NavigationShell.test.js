@@ -20,34 +20,11 @@
  *    cold-start root.
  */
 import React from 'react';
-import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { measureShellLayout } from '../measureShellLayout';
 import { Dimensions, Keyboard, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
 import { render, screen, fireEvent, act, within } from '@testing-library/react-native';
 import { NavigationProvider, useNavigation } from '../../src/navigation/navigation';
 import AppShellTestHarness from '../../src/AppShellTestHarness';
-
-function measureShellLayout(root, { width, height }) {
-  function layoutNodes(instance) {
-    if (typeof instance === 'string') return [];
-    if (typeof instance.type !== 'string') return instance.children.flatMap(layoutNodes);
-    const { testID, style } = instance.props;
-    // The body is the shell's flex slot. Its scroll contents and native text
-    // measurement are outside this shell layout fixture.
-    const children = testID === 'shell-body' || instance.type === 'Text'
-      ? []
-      : instance.children.flatMap(layoutNodes);
-    return [{ testID, style: StyleSheet.flatten(style), children }];
-  }
-
-  // Jest's React Native renderer stops at host props. Run the Yoga layout
-  // pass in Node so the ESM/WASM bindings stay outside Jest's Babel runtime.
-  const output = execFileSync(process.execPath, [join(__dirname, '../measureShellLayout.mjs')], {
-    input: JSON.stringify({ width, height, root: layoutNodes(root)[0] }),
-    encoding: 'utf8',
-  });
-  return JSON.parse(output);
-}
 
 function Probe({ onRef }) {
   const nav = useNavigation();
@@ -432,11 +409,26 @@ describe('Readiness, Session, Library and Profile remain reachable', () => {
     mockState = state({ session: { sessionId: 7, date: '2026-07-15', startedAtMs: 1, sets: [] } });
     render(<AppShellTestHarness />);
     expect(screen.getByLabelText('Open the workout — workout in progress')).toBeOnTheScreen();
-    expect(screen.getByTestId('header-session-live-dot', { includeHiddenElements: true })).toBeOnTheScreen();
-    expect(StyleSheet.flatten(screen.getByTestId('header-session').props.style)).toMatchObject({
-      flexDirection: 'row',
-      alignItems: 'center',
-    });
+    const marker = screen.getByTestId('header-session-live-dot', { includeHiddenElements: true });
+    expect(marker).toBeOnTheScreen();
+    const ink = StyleSheet.flatten(marker.props.style);
+    expect(ink.backgroundColor).toBeTruthy();
+    expect(ink.backgroundColor).not.toBe('transparent');
+    expect(ink.backgroundColor).not.toBe(StyleSheet.flatten(screen.getByTestId('shell-top-header').props.style).backgroundColor);
+    expect(ink.opacity ?? 1).toBeGreaterThan(0);
+    // 145 × 41 physical pixels at 2× density and 1.5× text, rounded up.
+    const size = { width: 73, height: 21 };
+    const layout = measureShellLayout(screen.getByTestId('shell-root'), { width: 360, height: 640 }, { WORKOUT: size });
+    const dot = layout['header-session-live-dot'];
+    const button = layout['header-session'];
+    const label = layout.WORKOUT;
+    expect(label.width).toBeGreaterThanOrEqual(size.width);
+    expect(dot.width).toBeGreaterThan(0);
+    expect(dot.height).toBeGreaterThan(0);
+    expect(dot.top).toBeGreaterThanOrEqual(label.top + label.height);
+    expect(dot.top + dot.height).toBeLessThanOrEqual(button.top + button.height);
+    expect(dot.left).toBeGreaterThanOrEqual(label.left);
+    expect(dot.left + dot.width).toBeLessThanOrEqual(label.left + label.width);
     expect(screen.getByText('WORKOUT')).toBeOnTheScreen();
     fireEvent.press(screen.getByTestId('header-session'));
     expect(screen.getByTestId('session-screen-shown')).toBeOnTheScreen();

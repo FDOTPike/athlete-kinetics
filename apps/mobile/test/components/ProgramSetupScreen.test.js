@@ -19,6 +19,7 @@
  * which is what the "without deleting capabilities" clause of §2 requires.
  */
 import React from 'react';
+import { measureShellLayout } from '../measureShellLayout';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import ProgramSetupScreen, { offersGrapplingDays } from '../../src/screens/ProgramSetupScreen';
 import { RECOMMENDED_BLOCK_COUNT, recommendedProgramDefaults } from '../../src/state/programDefaults';
@@ -91,6 +92,23 @@ test('Create program and Cancel stay on screen below the plan, never at the end 
   // Both actions live in the fixed bar, outside the scrolling plan.
   expect(within(actions).getByText('Create program')).toBeOnTheScreen();
   expect(within(actions).getByText('Cancel')).toBeOnTheScreen();
+  // 360 dp Android fixture at 1.5× text. The rounded intrinsic width can
+  // lose the last glyph, so the label needs room beyond its measured text.
+  const size = { width: 70, height: 24 };
+  const layout = measureShellLayout(actions, { width: 360 }, { Cancel: size });
+  const cancel = layout['control:Cancel'];
+  const create = layout['control:Create program'];
+  expect(cancel.left).toBe(layout['program-setup-actions'].contentLeft);
+  expect(cancel.width).toBe(layout['program-setup-actions'].contentWidth);
+  expect(cancel.left).toBe(create.left);
+  expect(cancel.width).toBe(create.width);
+  expect(layout.Cancel.width).toBeGreaterThan(size.width);
+  expect(layout.Cancel.height).toBeGreaterThanOrEqual(size.height);
+  expect(layout.Cancel.top).toBeGreaterThanOrEqual(cancel.top);
+  expect(layout.Cancel.top + layout.Cancel.height).toBeLessThanOrEqual(cancel.top + cancel.height);
+  expect(layout.Cancel.left).toBeGreaterThanOrEqual(cancel.left);
+  expect(layout.Cancel.left + layout.Cancel.width).toBeLessThanOrEqual(cancel.left + cancel.width);
+  expect(within(actions).getByText('Cancel')).toHaveStyle({ textAlign: 'center' });
   expect(within(scroll).queryByText('Create program')).toBeNull();
   expect(within(scroll).queryByText('Cancel')).toBeNull();
   // The plan itself still scrolls above them.

@@ -1128,7 +1128,7 @@ export default function ProgramSetupScreen({
       <PrimaryButton label={editing ? 'Save future preferences' : 'Create program'} onPress={confirm}
         disabled={input === null || previewResult.preview === null
           || (sessionTime !== null && sessionTime.conflicts.length > 0)} />
-      {onCancel !== undefined && <SecondaryButton label="Cancel" onPress={onCancel} />}
+      {onCancel !== undefined && <SecondaryButton label="Cancel" fullWidth onPress={onCancel} />}
     </View>
     </View>
   );
