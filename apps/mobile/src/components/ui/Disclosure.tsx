@@ -7,7 +7,7 @@
  *
  * Law: zero hex literals. No chalk.
  */
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Pressable,
@@ -24,6 +24,7 @@ import { motionDuration } from './motionDuration';
 export interface DisclosureProps {
   label: string;
   hint?: string;
+  hintTestID?: string;
   compact?: boolean;
   heading?: React.ReactNode;
   defaultOpen?: boolean;
@@ -38,6 +39,7 @@ export interface DisclosureProps {
 export function Disclosure({
   label,
   hint,
+  hintTestID,
   compact = false,
   heading,
   defaultOpen = false,
@@ -52,14 +54,21 @@ export function Disclosure({
   const expanded = open ?? uncontrolledOpen;
 
   const rotation = useRef(new Animated.Value(expanded ? 1 : 0)).current;
-
-  const toggle = (): void => {
-    const next = !expanded;
+  const didMount = useRef(false);
+  useEffect(() => {
+    if (!didMount.current) {
+      didMount.current = true;
+      return;
+    }
     Animated.timing(rotation, {
-      toValue: next ? 1 : 0,
+      toValue: expanded ? 1 : 0,
       duration: motionDuration(theme.motion.state.duration),
       useNativeDriver: false,
     }).start();
+  }, [expanded, rotation]);
+
+  const toggle = (): void => {
+    const next = !expanded;
     if (open === undefined) setUncontrolledOpen(next);
     onOpenChange?.(next);
   };
@@ -114,7 +123,7 @@ export function Disclosure({
         <View style={styles.triggerCopy}>
           <Text style={styles.triggerLabel}>{label}</Text>
           {hint !== undefined && !expanded && (
-            <Text style={styles.triggerHint}>{hint}</Text>
+            <Text style={styles.triggerHint} testID={hintTestID}>{hint}</Text>
           )}
         </View>
         {chevron}

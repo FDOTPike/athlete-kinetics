@@ -9,7 +9,7 @@
  *   - Touch targets >= 56pt, Dynamic Type wrap-friendly flex layout.
  *   - Copy strictly from WARMUP_COPY (WP-01..WP-20) and ratified @ak/inference exports.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   CUE_NOTE_MAX_LEN,
@@ -82,7 +82,11 @@ function clampInt(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-export function WarmupPresetsPanel(): React.JSX.Element | null {
+export interface WarmupPresetsPanelProps {
+  readonly onDirtyChange?: (dirty: boolean) => void;
+}
+
+export function WarmupPresetsPanel({ onDirtyChange }: WarmupPresetsPanelProps = {}): React.JSX.Element | null {
   const ready = useStore((s) => s.status === 'ready');
   const activeAthleteId = useStore((s) => s.activeAthleteId) ?? 'default';
   const athleteContextRevision = useStore((s) => s.athleteContextRevision) ?? 0;
@@ -91,11 +95,18 @@ export function WarmupPresetsPanel(): React.JSX.Element | null {
     <WarmupPresetsPanelBody
       key={`${activeAthleteId}|${athleteContextRevision}`}
       contextRevision={athleteContextRevision}
+      onDirtyChange={onDirtyChange}
     />
   );
 }
 
-function WarmupPresetsPanelBody({ contextRevision }: { readonly contextRevision: number }): React.JSX.Element | null {
+function WarmupPresetsPanelBody({
+  contextRevision,
+  onDirtyChange,
+}: {
+  readonly contextRevision: number;
+  readonly onDirtyChange?: (dirty: boolean) => void;
+}): React.JSX.Element | null {
   const ready = useStore((s) => s.status === 'ready');
   const warmupPresets = useStore((s) => s.warmupPresets);
   const warmupSessionTypeAssignments = useStore((s) => s.warmupSessionTypeAssignments) ?? {};
@@ -136,10 +147,32 @@ function WarmupPresetsPanelBody({ contextRevision }: { readonly contextRevision:
   const [itemDoseAmount, setItemDoseAmount] = useState<number>(DEFAULT_PRESET_DOSE_REPS);
   const [itemPerSide, setItemPerSide] = useState<boolean>(false);
   const [itemCueNote, setItemCueNote] = useState<string>('');
+  const [editorSnapshot, setEditorSnapshot] = useState<string | null>(null);
+
+  const currentEditorSnapshot = JSON.stringify({
+    presetName,
+    purpose,
+    weaknessTarget,
+    includeRampSets,
+    draftItems,
+    sourceTab,
+    selectedBuiltIn,
+    selectedMovementId,
+    customName,
+    itemSets,
+    itemDoseKind,
+    itemDoseAmount,
+    itemPerSide,
+    itemCueNote,
+  });
+  const editorDirty = editorOpen && editorSnapshot !== null && currentEditorSnapshot !== editorSnapshot;
+  useEffect(() => { onDirtyChange?.(editorDirty); }, [editorDirty, onDirtyChange]);
+  useEffect(() => () => { onDirtyChange?.(false); }, [onDirtyChange]);
 
   const cancelEditor = (): void => {
     setEditorOpen(false);
     setEditingPresetId(null);
+    setEditorSnapshot(null);
     setEditorError(null);
   };
 
@@ -204,19 +237,45 @@ function WarmupPresetsPanelBody({ contextRevision }: { readonly contextRevision:
     setCustomName('');
   };
 
+  const drillDoseDefaults = (drillId: string): {
+    itemSets: number;
+    itemDoseKind: WarmupDoseKind;
+    itemDoseAmount: number;
+    itemPerSide: boolean;
+  } => {
+    const drill = PREPARATION_CATALOG_DRILLS.find((d) => d.itemId === drillId);
+    if (drill?.dose.kind === 'time') {
+      return {
+        itemSets: DEFAULT_PRESET_ITEM_SETS,
+        itemDoseKind: 'time',
+        itemDoseAmount: clampInt(drill.dose.seconds, PRESET_DOSE_SECONDS_MIN, PRESET_DOSE_SECONDS_MAX),
+        itemPerSide: drill.dose.perSide,
+      };
+    }
+    if (drill?.dose.kind === 'reps') {
+      return {
+        itemSets: DEFAULT_PRESET_ITEM_SETS,
+        itemDoseKind: 'reps',
+        itemDoseAmount: clampInt(drill.dose.reps, PRESET_DOSE_REPS_MIN, PRESET_DOSE_REPS_MAX),
+        itemPerSide: drill.dose.perSide,
+      };
+    }
+    return {
+      itemSets: DEFAULT_PRESET_ITEM_SETS,
+      itemDoseKind: 'reps',
+      itemDoseAmount: DEFAULT_PRESET_DOSE_REPS,
+      itemPerSide: false,
+    };
+  };
+
   const applyDrillDoseDefaults = (drillId: string): void => {
     const drill = PREPARATION_CATALOG_DRILLS.find((d) => d.itemId === drillId);
     if (drill === undefined) return;
-    setItemSets(DEFAULT_PRESET_ITEM_SETS);
-    if (drill.dose.kind === 'time') {
-      setItemDoseKind('time');
-      setItemDoseAmount(clampInt(drill.dose.seconds, PRESET_DOSE_SECONDS_MIN, PRESET_DOSE_SECONDS_MAX));
-      setItemPerSide(drill.dose.perSide);
-    } else if (drill.dose.kind === 'reps') {
-      setItemDoseKind('reps');
-      setItemDoseAmount(clampInt(drill.dose.reps, PRESET_DOSE_REPS_MIN, PRESET_DOSE_REPS_MAX));
-      setItemPerSide(drill.dose.perSide);
-    }
+    const defaults = drillDoseDefaults(drillId);
+    setItemSets(defaults.itemSets);
+    setItemDoseKind(defaults.itemDoseKind);
+    setItemDoseAmount(defaults.itemDoseAmount);
+    setItemPerSide(defaults.itemPerSide);
   };
 
   const openNewPreset = (): void => {
@@ -234,18 +293,33 @@ function WarmupPresetsPanelBody({ contextRevision }: { readonly contextRevision:
     setSelectedPattern(null);
     setSelectedMovementId(null);
     resetItemBuilder();
+    const initialDose = drillDoseDefaults(firstDrill.itemId);
     applyDrillDoseDefaults(firstDrill.itemId);
+    setEditorSnapshot(JSON.stringify({
+      presetName: '',
+      purpose: 'gpp',
+      weaknessTarget: null,
+      includeRampSets: DEFAULT_INCLUDE_RAMP_SETS,
+      draftItems: [],
+      sourceTab: 'built_in',
+      selectedBuiltIn: { kind: 'drill', drillId: firstDrill.itemId },
+      selectedMovementId: null,
+      customName: '',
+      ...initialDose,
+      itemCueNote: '',
+    }));
     setEditorOpen(true);
   };
 
   const openEditPreset = (preset: WarmupPreset): void => {
+    const initialItems = preset.items.map((it, index) => ({ ...it, itemOrder: index }));
     setConfirmDeleteId(null);
     setEditingPresetId(preset.presetId);
     setPresetName(preset.name);
     setPurpose(preset.purpose);
     setWeaknessTarget(preset.weaknessTarget);
     setIncludeRampSets(preset.includeRampSets);
-    setDraftItems(preset.items.map((it, index) => ({ ...it, itemOrder: index })));
+    setDraftItems(initialItems);
     setEditorError(null);
     setSourceTab('built_in');
     const firstDrill = PREPARATION_CATALOG_DRILLS[0]!;
@@ -253,7 +327,21 @@ function WarmupPresetsPanelBody({ contextRevision }: { readonly contextRevision:
     setSelectedPattern(null);
     setSelectedMovementId(null);
     resetItemBuilder();
+    const initialDose = drillDoseDefaults(firstDrill.itemId);
     applyDrillDoseDefaults(firstDrill.itemId);
+    setEditorSnapshot(JSON.stringify({
+      presetName: preset.name,
+      purpose: preset.purpose,
+      weaknessTarget: preset.weaknessTarget,
+      includeRampSets: preset.includeRampSets,
+      draftItems: initialItems,
+      sourceTab: 'built_in',
+      selectedBuiltIn: { kind: 'drill', drillId: firstDrill.itemId },
+      selectedMovementId: null,
+      customName: '',
+      ...initialDose,
+      itemCueNote: '',
+    }));
     setEditorOpen(true);
   };
 

@@ -88,11 +88,14 @@ describe('profile headings shrink before they push an info button off screen', (
 
   test.each([
     ['1 · OBJECTIVE', 'GPP'],
-    ['7 · TARGET ENERGY SYSTEM', 'ATP-PC'],
+    ['ONE-REP MAXES (KG)', '1RM'],
   ])('the label "%s" may shrink beside its %s info button, and the button may not', (labelText, term) => {
     render(<ProfileScreen />);
-    // #210: the energy system sits behind a collapsed heading.
-    if (labelText.startsWith('7 ')) fireEvent.press(screen.getByLabelText('Energy system focus (optional)'));
+    // UI-07 A*: one-rep maxes sit inside the collapsed Training group.
+    if (labelText === 'ONE-REP MAXES (KG)') {
+      fireEvent.press(screen.getByLabelText('Training'));
+      fireEvent.press(screen.getByLabelText('One-rep maxes (optional)'));
+    }
     const label = screen.getByText(labelText);
     const tip = screen.getByLabelText(`What does ${term} mean?`);
     // Both sit in the same row: walk up from the label to the first row and

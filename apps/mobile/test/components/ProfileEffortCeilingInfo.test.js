@@ -4,7 +4,7 @@
  * not on its own row above the duration stepper's label.
  */
 import React from 'react';
-import { render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import { useStore } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot, resetDataMaintenanceLockForTests } from '../../src/state/dataMaintenanceLock';
 import { NavigationProvider } from '../../src/navigation/navigation';
@@ -67,6 +67,7 @@ describe('#161 Profile: the effort-ceiling info sits on its label row', () => {
         <ProfileScreen />
       </NavigationProvider>,
     );
+    fireEvent.press(screen.getByLabelText('Training'));
 
     const label = screen.getByText('6 · EFFORT CEILING');
     const info = screen.getByLabelText('What does RPE mean?');

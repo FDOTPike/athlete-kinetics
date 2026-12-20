@@ -2,6 +2,7 @@ import React from 'react';
 import { Linking, Platform, StyleSheet } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import LibraryScreen from '../../src/screens/LibraryScreen';
+import * as previewManifestModule from '../../src/components/movementPreview/manifest';
 import { theme } from '../../src/theme/theme';
 
 let mockState;
@@ -30,7 +31,7 @@ const sampleMovements = [
       assetKey: 'movement/goblet-squat/demo/v1',
       status: 'external_fallback',
       revision: 1,
-      fallbackUrl: 'https://example.com/video1',
+      fallbackUrl: 'https://www.youtube.com/watch?v=TESTVIDEO01',
     },
     targetMuscles: ['quadriceps', 'glutes'],
     coachingIntent: 'Learn the squat pattern.',
@@ -57,7 +58,7 @@ const sampleMovements = [
       assetKey: 'movement/barbell-back-squat/demo/v1',
       status: 'external_fallback',
       revision: 1,
-      fallbackUrl: 'https://example.com/video2',
+      fallbackUrl: 'https://www.youtube.com/watch?v=TESTVIDEO02',
     },
     targetMuscles: ['quadriceps', 'spinal_erectors'],
     coachingIntent: 'Build squat strength.',
@@ -219,7 +220,7 @@ describe('LibraryScreen Phase 2a', () => {
     const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue();
     render(<LibraryScreen initialMovementId={1} />);
     fireEvent.press(screen.getByLabelText('Watch movement demonstration video'));
-    expect(openUrlSpy).toHaveBeenCalledWith('https://example.com/video1');
+    expect(openUrlSpy).toHaveBeenCalledWith('https://www.youtube.com/watch?v=TESTVIDEO01');
     openUrlSpy.mockRestore();
   });
 
@@ -249,5 +250,81 @@ describe('LibraryScreen Phase 2a', () => {
     expect(screen.getByText('No matching movements')).toBeOnTheScreen();
     fireEvent.press(screen.getAllByLabelText('Clear search and filters')[0]);
     expect(screen.getByText('3 of 3 movements')).toBeOnTheScreen();
+  });
+
+  test('curated fallback video URL renders independently of media.status', () => {
+    const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue();
+    mockState.movements = [
+      {
+        ...sampleMovements[0],
+        media: {
+          ...sampleMovements[0].media,
+          status: 'ready',
+          fallbackUrl: 'https://www.youtube.com/watch?v=CURATEDRDY1',
+        },
+      },
+      ...sampleMovements.slice(1),
+    ];
+    render(<LibraryScreen initialMovementId={1} />);
+    fireEvent.press(screen.getByLabelText('Watch movement demonstration video'));
+    expect(openUrlSpy).toHaveBeenCalledWith('https://www.youtube.com/watch?v=CURATEDRDY1');
+    openUrlSpy.mockRestore();
+  });
+
+  test('resolved preview appears after teaching-only restrictions, before coaching cues, and suppresses planned stub', () => {
+    const resolvedEntry = previewManifestModule.previewEntries().find((e) => e.movementId === 28);
+    const spy = jest.spyOn(previewManifestModule, 'resolveMovementPreview').mockReturnValue(resolvedEntry);
+    mockState.getMovementAvailabilityVerdicts = () => [
+      availableVerdicts[0],
+      availableVerdicts[1],
+      { ...availableVerdicts[2], state: 'teaching_only', reasons: ['tier'] },
+    ];
+    const view = render(<LibraryScreen initialMovementId={3} />);
+    expect(screen.queryByText('Demonstration planned')).toBeNull();
+    const json = JSON.stringify(view.toJSON());
+    const teachingIdx = json.indexOf('Teaching only — tier');
+    const previewIdx = json.indexOf('movement-preview-figure');
+    const cuesIdx = json.indexOf('Coaching Cues');
+    expect(teachingIdx).toBeGreaterThan(-1);
+    expect(previewIdx).toBeGreaterThan(teachingIdx);
+    expect(cuesIdx).toBeGreaterThan(previewIdx);
+    spy.mockRestore();
+  });
+
+  test('passive metadata tags wrap naturally without 56pt touch-target inflation', () => {
+    render(<LibraryScreen initialMovementId={1} />);
+    const compoundLabel = screen.getByText('COMPOUND');
+    expect(compoundLabel.props.numberOfLines).toBeUndefined();
+    const tagStyle = StyleSheet.flatten(compoundLabel.parent.props.style);
+    expect(tagStyle.minHeight).toBeUndefined();
+  });
+
+  test('rejects unapproved fallback video URIs regardless of media status', () => {
+    const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue();
+    const untrustedCases = [
+      { status: 'planned', fallbackUrl: 'javascript:alert(1)' },
+      { status: 'ready', fallbackUrl: 'tel:+15551234567' },
+      { status: 'external_fallback', fallbackUrl: 'http://www.youtube.com/watch?v=TESTVIDEO01' },
+      { status: 'ready', fallbackUrl: 'https://evil.example/watch?v=TESTVIDEO01' },
+      { status: 'planned', fallbackUrl: 'https://www.youtube.com/redirect?q=https://evil.example' },
+    ];
+    for (const tc of untrustedCases) {
+      mockState.movements = [
+        {
+          ...sampleMovements[0],
+          media: {
+            ...sampleMovements[0].media,
+            status: tc.status,
+            fallbackUrl: tc.fallbackUrl,
+          },
+        },
+        ...sampleMovements.slice(1),
+      ];
+      const view = render(<LibraryScreen initialMovementId={1} />);
+      expect(screen.queryByLabelText('Watch movement demonstration video')).toBeNull();
+      view.unmount();
+    }
+    expect(openUrlSpy).not.toHaveBeenCalled();
+    openUrlSpy.mockRestore();
   });
 });

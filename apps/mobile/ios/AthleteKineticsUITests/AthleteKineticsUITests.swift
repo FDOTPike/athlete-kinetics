@@ -406,6 +406,16 @@ final class AthleteKineticsUITests: XCTestCase {
     wait(title, "the Apple Health section after opening its heading")
   }
 
+  /// UI-07 A*: Profile's backup and restore controls live inside the
+  /// "History and data" section, which starts collapsed. Opens it unless the
+  /// backup transfer section is already shown.
+  private func openHistoryAndDataSection() {
+    let section = element("backup-transfer-section")
+    if (try? section.snapshot()) != nil { return }
+    tap("History and data", "the History and data heading")
+    wait(section, "the backup section after opening History and data")
+  }
+
   private func unlockAdvancedTools() {
     if (try? element("advanced-athlete-manager").snapshot()) != nil { return }
     let build = element(labelBeginsWith: "Build ")
@@ -715,19 +725,29 @@ final class AthleteKineticsUITests: XCTestCase {
       ("header-session", "Workout", "session-screen-shown"), ("header-library", "Library", "library-list"),
       ("header-athlete", "Profile", "athlete-screen-shown"),
     ]
+    // XCTest exposes the fixed controls as direct children of shell-root.
+    // In both attempts of 50281024379 the app-wide lookup after an audit
+    // took over 30 s and the previous screen stayed selected after the tap.
+    // Use the same scoped control for the gesture and the selection check.
+    let controls = element("shell-root").children(matching: .any)
     for (key, screen, marker) in destinations {
-      tap(key, screen)
+      let control = controls
+        .matching(NSPredicate(format: "identifier == %@", key)).firstMatch
+      wait(control, "\(screen) navigation control")
+      XCTAssertTrue(control.isHittable, "\(screen) navigation control is not hittable")
+      control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
       wait(element(marker), "the \(screen) screen marker (\(marker))")
       // Today and Plan share a screen marker, so the marker alone does not
       // prove the switch has rendered; the selected state must follow.
-      // One lookup on the 300-movement Library took 9.5 s on a loaded runner
-      // (CI evidence 31e8bc4), so a 10 s bound allowed a single reading.
       let selected = XCTWaiter.wait(for: [XCTNSPredicateExpectation(
-        predicate: NSPredicate(format: "isSelected == true"), object: element(key))], timeout: 30)
+        predicate: NSPredicate(format: "isSelected == true"), object: control)], timeout: 30)
       XCTAssertEqual(selected, .completed, "\(screen) control is not marked selected within 30 s of tapping it")
       log("visited \(screen)")
       issues += audit(screen)
     }
+    openHistoryAndDataSection()
+    reveal(element("Backup password, at least 12 characters"), "Backup password")
+    issues += audit("Profile, History and data")
     let openGlossary = element("Open terminology glossary")
     reveal(openGlossary, "Open terminology glossary")
     bringClear(openGlossary, "Open terminology glossary")
@@ -1070,6 +1090,7 @@ final class AthleteKineticsUITests: XCTestCase {
     launch()
     completeOnboarding("backup athlete")
     openProfile()
+    openHistoryAndDataSection()
     let password = "correct horse battery staple"
     enterText(into: "Backup password, at least 12 characters", password)
     enterText(into: "Confirm backup password", password)
@@ -1088,6 +1109,7 @@ final class AthleteKineticsUITests: XCTestCase {
     XCTAssertTrue(expandCoachMode().hasPrefix("Coach mode, 2 athletes"), "the post-backup athlete was not added")
 
     // Restore. First the person backs out of the Files sheet: nothing changes.
+    openHistoryAndDataSection()
     enterText(into: "Backup password, at least 12 characters", password)
     tap("choose-restore-button", "RESTORE ENCRYPTED BACKUP")
     let cancelled = cancelFilesSheet()
@@ -1121,6 +1143,7 @@ final class AthleteKineticsUITests: XCTestCase {
         element("Cancel").tap()
         restoreOfferHandled = true
         openProfile()
+        openHistoryAndDataSection()
         continue
       }
       let now = currentLabel(restoreStatus) ?? "<absent>"
@@ -1143,6 +1166,7 @@ final class AthleteKineticsUITests: XCTestCase {
         dismissSetUpOfferIfShown("after the restore")
         restoreOfferHandled = true
         openProfile()
+        openHistoryAndDataSection()
         continue
       }
       if restoreOfferHandled, let now = currentLabel(restoreStatus), now.hasPrefix("Restore complete.") { break }

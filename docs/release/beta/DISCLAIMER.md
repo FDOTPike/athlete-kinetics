@@ -8,10 +8,10 @@
 
 > Stop training for today.
 
-`apps/mobile/src/screens/SessionScreen.tsx:1741`
+`apps/mobile/src/screens/SessionScreen.tsx:1739`
 
 > pikeMethods provides training guidance, not medical advice. It is not a medical device. Stop if something feels unsafe and seek qualified professional advice when needed.
 
-`apps/mobile/src/screens/ProfileScreen.tsx:518-519`
+`apps/mobile/src/screens/ProfileScreen.tsx:769-770`
 
 The proposed wording preserves a halt for the day and does not imply a restriction is medical clearance. It is draft copy; it has not been inserted in onboarding or the listing.
