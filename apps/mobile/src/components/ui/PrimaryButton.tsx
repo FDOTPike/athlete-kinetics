@@ -32,6 +32,8 @@ export interface PrimaryButtonProps {
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  /** Stretch label across the available button width (prevents Android rounding clips). */
+  fullWidth?: boolean;
   /** Use 'log' for the 72pt LOG SET action. Default is 56pt. */
   size?: 'default' | 'log';
   accessibilityLabel?: string;
@@ -43,6 +45,7 @@ export function PrimaryButton({
   label,
   onPress,
   disabled = false,
+  fullWidth = false,
   size = 'default',
   accessibilityLabel,
   style,
@@ -68,7 +71,7 @@ export function PrimaryButton({
   const minHeight = size === 'log' ? theme.touch.log : theme.touch.min;
 
   return (
-    <Animated.View style={[{ opacity }, style]}>
+    <Animated.View style={[{ opacity }, fullWidth && styles.fullWidthContainer, style]}>
       <Pressable
         onPress={onPress}
         onPressIn={animateIn}
@@ -81,11 +84,12 @@ export function PrimaryButton({
         style={({ pressed }) => [
           styles.base,
           { minHeight },
+          fullWidth && styles.fullWidth,
           pressed && !disabled && styles.pressed,
           disabled && styles.disabled,
         ]}
       >
-        <Text style={[styles.label, disabled && styles.labelDisabled]}>
+        <Text style={[styles.label, fullWidth && styles.fullWidthLabel, disabled && styles.labelDisabled]}>
           {label}
         </Text>
       </Pressable>
@@ -94,12 +98,23 @@ export function PrimaryButton({
 }
 
 const styles = StyleSheet.create({
+  fullWidthContainer: {
+    alignSelf: 'stretch',
+  },
   base: {
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: theme.space[5], // 24
+    paddingVertical: theme.space[2], // 8
     borderRadius: theme.radius.control,
     backgroundColor: theme.color.textHi,
+  },
+  fullWidth: {
+    alignSelf: 'stretch',
+  },
+  fullWidthLabel: {
+    alignSelf: 'stretch',
+    textAlign: 'center',
   },
   pressed: {
     backgroundColor: theme.color.pressed,
@@ -113,6 +128,8 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.family,
     color: theme.color.ink0,
     letterSpacing: 0.4,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   labelDisabled: {
     color: theme.color.textLow,

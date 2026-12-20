@@ -116,7 +116,7 @@ export default function App(): React.JSX.Element {
 export function AppShell(): React.JSX.Element {
   const keyboardShown = useKeyboardShown();
   const keyboardAvoidance = shellKeyboardAvoidance(Platform.OS, keyboardShown);
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, fontScale: _fontScale } = useWindowDimensions();
   // Android 15+ may draw under the gesture bar. Credit any space the OS
   // already withheld from the window below the reported status bar.
   const androidGestureClearance = Platform.OS === 'android' && Number(Platform.Version) >= 35 && !keyboardShown
@@ -431,12 +431,14 @@ const styles = StyleSheet.create({
     minHeight: 64,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 4,
+    paddingVertical: 6,
     gap: 6,
   },
   tabBtnPressed: {
     opacity: 0.7,
   },
-  tabText: { color: palette.faint, fontSize: 11, fontWeight: '700', letterSpacing: 0, textAlign: 'center' },
+  tabText: { flexShrink: 1, color: palette.faint, fontSize: 11, fontWeight: '700', letterSpacing: 0, textAlign: 'center' },
   tabTextActive: { color: palette.text, fontWeight: '800' },
   tabIndicator: { height: 3, width: 32, backgroundColor: 'transparent' },
   tabIndicatorActive: { backgroundColor: palette.chalk },
