@@ -517,6 +517,11 @@ describe('Real SQLite useStore — manual pins athlete isolation & dated last-se
 
     // Without per-set recorded prefix on a mixed-implement movement, historical basis stays unknown -> null comparison.
     expect(useStore.getState().loadLatestComparableChange()).toBeNull();
+
+    // Condition-only set_prefix (e.g. ["Banded"]) on a mixed DB+BB movement must ALSO stay unknown (never total kg).
+    d.executeSync('INSERT INTO set_prefix (set_id, applied_prefixes, cns_load_modifier, stability_requirement_modifier, difficulty_modifier, effective_load_kg) VALUES (9701, \'["Banded"]\', 1.0, 1.0, 1.0, 40)');
+    d.executeSync('INSERT INTO set_prefix (set_id, applied_prefixes, cns_load_modifier, stability_requirement_modifier, difficulty_modifier, effective_load_kg) VALUES (9702, \'["Banded"]\', 1.0, 1.0, 1.0, 45)');
+    expect(useStore.getState().loadLatestComparableChange()).toBeNull();
   });
 
   test('deleteSet and editSet still update session.sets and invalidate stale detail when optional detail refresh throws', () => {

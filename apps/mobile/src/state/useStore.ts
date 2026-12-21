@@ -11391,7 +11391,7 @@ const historicalPerDumbbellForSet = (
       const parsed = JSON.parse(appliedPrefixesJson);
       if (Array.isArray(parsed) && parsed.length > 0) {
         if (parsed.includes('DB')) return true;
-        return false;
+        return null;
       }
     } catch { /* fall through */ }
   }
