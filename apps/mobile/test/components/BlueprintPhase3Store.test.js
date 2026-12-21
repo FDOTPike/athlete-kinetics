@@ -360,17 +360,22 @@ describe('Real SQLite useStore — manual pins athlete isolation & dated last-se
     useStore.getState().logSet(mB.movement_id, 5, 68, 7.5, undefined, undefined, undefined, undefined, slotB.sessionPlanSlotId);
     expect(useStore.getState().error).toBeNull();
 
-    // Pre-reduction baseline stayed intact during logSet on an eased day.
+    // Pre-reduction baseline stayed intact during logSet on an eased day,
+    // while display history lastLoggedSetDetails reflects the actually logged set.
     expect(useStore.getState().lastLoggedLoads[mA.movement_id]).toBe(100);
     expect(useStore.getState().lastLoggedLoads[mB.movement_id]).toBe(80);
+    expect(useStore.getState().lastLoggedSetDetails[mA.movement_id]?.loadKg).toBe(85);
+    expect(useStore.getState().lastLoggedSetDetails[mB.movement_id]?.loadKg).toBe(68);
 
     const setToDelete = useStore.getState().session.sets.find((row) => row.movement_id === mA.movement_id);
     expect(setToDelete).toBeDefined();
     useStore.getState().deleteSet(setToDelete.set_id);
 
-    // Deleting a set on an eased day MUST NOT overwrite lastLoggedLoads with eased 68 kg / 85 kg.
+    // Deleting a set on an eased day MUST NOT overwrite lastLoggedLoads with eased 68 kg / 85 kg,
+    // while lastLoggedSetDetails refreshes mA back to its prior logged set (100 kg).
     expect(useStore.getState().lastLoggedLoads[mA.movement_id]).toBe(100);
     expect(useStore.getState().lastLoggedLoads[mB.movement_id]).toBe(80);
+    expect(useStore.getState().lastLoggedSetDetails[mA.movement_id]?.loadKg).toBe(100);
 
     // End this session (and keep today's eased prescription) so resolveSlotLoad
     // seeds the NEXT same-day workout from lastLoggedLoads.
@@ -512,5 +517,61 @@ describe('Real SQLite useStore — manual pins athlete isolation & dated last-se
 
     // Without per-set recorded prefix on a mixed-implement movement, historical basis stays unknown -> null comparison.
     expect(useStore.getState().loadLatestComparableChange()).toBeNull();
+  });
+
+  test('deleteSet and editSet still update session.sets and invalidate stale detail when optional detail refresh throws', () => {
+    const { STANDARD_EQUIPMENT_ITEMS } = require('@ak/inference');
+    useStore.getState().saveProfile({
+      training_age: 'intermediate',
+      equipment_inventory: [...STANDARD_EQUIPMENT_ITEMS],
+    });
+    useStore.getState().saveUiPreferences({ sessionModeOverride: 'self_directed', restTimerEnabled: false });
+    const availableIds = new Set(
+      useStore.getState()
+        .getMovementAvailabilityVerdicts('weight_room')
+        .filter((v) => v.state === 'available')
+        .map((v) => v.movementId),
+    );
+    const mv = useStore.getState().movements.find(
+      (m) => availableIds.has(m.movement_id) && m.loggingMode === 'reps' && m.supportedPrefixes[0] !== 'Bodyweight' && m.supportedPrefixes[0] !== 'Banded',
+    );
+    expect(mv).toBeDefined();
+    const d = mockDrivers.get('athlete_kinetics.db');
+    d.executeSync("INSERT INTO session (session_id, session_date, started_at_ms, duration_min) VALUES (980, '2026-12-10', 1000, 40)");
+    d.executeSync('INSERT INTO set_record (set_id, session_id, movement_id, set_index, reps, load_kg, rpe, logged_at_ms) VALUES (9801, 980, ?, 1, 5, 100, 8.0, 1500)', [mv.movement_id]);
+    useStore.getState().startSession();
+    const prep = useStore.getState().preparation;
+    if (prep !== null) useStore.getState().finishPreparation('already_warm', prep.revision);
+    const slot = useStore.getState().sessionPlan.find((s) => s.movementId === mv.movement_id);
+    expect(slot).toBeDefined();
+    useStore.getState().logSet(mv.movement_id, 5, 102.5, 8.0, undefined, undefined, undefined, undefined, slot.sessionPlanSlotId);
+    const logged = useStore.getState().session.sets[0];
+    expect(logged).toBeDefined();
+    expect(useStore.getState().lastLoggedSetDetails[mv.movement_id]?.loadKg).toBe(102.5);
+
+    // Poison ONLY the detail-refresh SELECT (contains 'LEFT JOIN set_metric tm').
+    const origExec = d.executeSync;
+    d.executeSync = (sql, params) => {
+      if (typeof sql === 'string' && sql.includes('LEFT JOIN set_metric tm')) {
+        throw new Error('synthetic detail read failure');
+      }
+      return origExec.call(d, sql, params);
+    };
+    try {
+      // editSet must still update session.sets and invalidate stale detail.
+      useStore.getState().editSet(logged.set_id, 6, 105, 8.5);
+      expect(useStore.getState().session.sets[0].load_kg).toBe(105);
+      expect(useStore.getState().lastLoggedSetDetails[mv.movement_id]).toBeUndefined();
+
+      // Re-seed a stale detail entry, then verify deleteSet still removes from session.sets and invalidates detail.
+      useStore.setState({
+        lastLoggedSetDetails: { [mv.movement_id]: { loadKg: 105, reps: 6, date: '2026-12-21', timeS: null, perDumbbell: false } },
+      });
+      useStore.getState().deleteSet(logged.set_id);
+      expect(useStore.getState().session.sets.find((row) => row.set_id === logged.set_id)).toBeUndefined();
+      expect(useStore.getState().lastLoggedSetDetails[mv.movement_id]).toBeUndefined();
+    } finally {
+      d.executeSync = origExec;
+    }
   });
 });

@@ -556,10 +556,11 @@ describe('Area 1 — Plan dated weekly rows, full names, rest days, Review week 
     expect(panel).toBeOnTheScreen();
     expect(mockState.archiveTrainingProgram).not.toHaveBeenCalled();
     expect(mockState.continueTrainingProgram).not.toHaveBeenCalled();
-    // For a review_due program, the weekly review action routes to the program editor ("Manage program"), not the hidden Manage block section.
+    // For a review_due program, the weekly review panel omits Manage block / Manage program
+    // so the athlete uses the explicit "Reassess goal" card instead of hitting a blocked create form.
     expect(within(panel).queryByText('Manage block')).toBeNull();
-    fireEvent.press(within(panel).getByText('Manage program'));
-    expect(screen.getByTestId('program-presave-scope')).toBeOnTheScreen();
+    expect(within(panel).queryByText('Manage program')).toBeNull();
+    expect(within(panel).getByText('Close review')).toBeOnTheScreen();
   });
 });
 

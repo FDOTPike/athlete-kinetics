@@ -10234,18 +10234,18 @@ export const useStore = create<KineticsStore>()((set, get) => {
       lastLoggedLoads: hasLoadReduction
         ? state.lastLoggedLoads
         : { ...state.lastLoggedLoads, [movementId]: safeLoad },
-      lastLoggedSetDetails: hasLoadReduction
-        ? state.lastLoggedSetDetails
-        : {
-            ...state.lastLoggedSetDetails,
-            [movementId]: {
-              loadKg: safeLoad,
-              reps: safeReps,
-              date: s.date,
-              timeS: logged.timeS,
-              perDumbbell: loggedPerDumbbell,
-            },
-          },
+      // Display history always reflects the latest logged set, independent of
+      // the pre-reduction prescription baseline safeguard on lastLoggedLoads.
+      lastLoggedSetDetails: {
+        ...state.lastLoggedSetDetails,
+        [movementId]: {
+          loadKg: safeLoad,
+          reps: safeReps,
+          date: s.date,
+          timeS: logged.timeS,
+          perDumbbell: loggedPerDumbbell,
+        },
+      },
       ...(nextRunner !== null ? runnerSelection(nextRunner) : {}),
     });
   },
@@ -10258,16 +10258,18 @@ export const useStore = create<KineticsStore>()((set, get) => {
     // exact contribution, so no re-aggregation is needed. Mirrors logSet —
     // state_vector re-materializes at endSession, not per row mutation.
     getDb().executeSync('DELETE FROM set_record WHERE set_id = ?', [setId]);
-    const todaysVector = state.prescription !== null && state.prescription.forDate === state.today
-      ? state.prescription.vector
-      : null;
-    const hasLoadReduction = todaysVector !== null && todaysVector.load_modifier < 1;
     let nextDetails = state.lastLoggedSetDetails;
-    if (!hasLoadReduction && deletedSet !== undefined) {
-      const refreshed = latestSetDetailForMovement(getDb(), deletedSet.movement_id, state.movements);
+    if (deletedSet !== undefined) {
       nextDetails = { ...state.lastLoggedSetDetails };
-      if (refreshed === null) delete nextDetails[deletedSet.movement_id];
-      else nextDetails[deletedSet.movement_id] = refreshed;
+      try {
+        const refreshed = latestSetDetailForMovement(getDb(), deletedSet.movement_id, state.movements);
+        if (refreshed === null) delete nextDetails[deletedSet.movement_id];
+        else nextDetails[deletedSet.movement_id] = refreshed;
+      } catch {
+        // Optional display-history read failure must never block committing the
+        // deletion to session state; invalidate the stale entry instead.
+        delete nextDetails[deletedSet.movement_id];
+      }
     }
     set({
       session: { ...s, sets: s.sets.filter((x) => x.set_id !== setId) },
@@ -10346,6 +10348,14 @@ export const useStore = create<KineticsStore>()((set, get) => {
         [cnsMod, eff.stabilityDemand, diffMod, eff.effectiveLoad, setId],
       );
     }
+    const nextEditedDetails = { ...get().lastLoggedSetDetails };
+    try {
+      const refreshed = latestSetDetailForMovement(dEdit, existing.movement_id, get().movements);
+      if (refreshed === null) delete nextEditedDetails[existing.movement_id];
+      else nextEditedDetails[existing.movement_id] = refreshed;
+    } catch {
+      delete nextEditedDetails[existing.movement_id];
+    }
     set({
       session: {
         ...s,
@@ -10363,7 +10373,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
             : x),
       },
       lastLoggedLoads: latestLoadMap(dEdit),
-      lastLoggedSetDetails: latestSetDetailMap(dEdit, get().movements),
+      lastLoggedSetDetails: nextEditedDetails,
     });
   },
 
