@@ -272,8 +272,7 @@ export default function ProgressScreen({ onOpenPlan }: ProgressScreenProps = {})
   const [openSessionId, setOpenSessionId] = useState<number | null>(null);
   const [recentMeasures, setRecentMeasures] = useState<ReturnType<typeof loadMeasuredHistory>>([]);
   const [comparableChange, setComparableChange] = useState<LatestComparableChange | null>(null);
-  const activeAthleteName = athletes.find((entry) => entry.id === activeAthleteId)?.name ?? '';
-  const isDemoAthlete = activeAthleteName.trim().toLowerCase() === 'demo athlete';
+  const hasDemoHistory = useStore((s) => s.hasDemoHistory) === true;
 
   useEffect(() => {
     setRecentOutcomes(loadRecentOutcomes(20)?.slice(0, 20) ?? []);
@@ -490,11 +489,11 @@ export default function ProgressScreen({ onOpenPlan }: ProgressScreenProps = {})
         </Text>
       </CompactDescription>
 
-      {isDemoAthlete && (
+      {hasDemoHistory && (
         <View style={styles.card} testID="progress-demo-provenance">
           <Text style={styles.sectionTitle}>DEMO DATA</Text>
           <Text style={styles.caption}>
-            Sample history loaded for exploration, kept separate from real training logs.
+            180-day demo athlete history is loaded in this profile.
           </Text>
         </View>
       )}

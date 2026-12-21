@@ -23,16 +23,25 @@ export interface LibrarySearchContext {
   patternLabel?: (pattern: string) => string;
 }
 
-const escapeRegex = (value: string): string =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const isAlphaNum = (ch: string): boolean => {
+  const code = ch.charCodeAt(0);
+  return (code >= 48 && code <= 57) || (code >= 97 && code <= 122);
+};
 
 const wordTokens = (value: string): string[] =>
   value.toLocaleLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length > 0);
 
 const hasWholeWordMatch = (text: string, query: string): boolean => {
   if (text.length === 0 || query.length === 0) return false;
-  const pattern = new RegExp(`(^|[^a-z0-9])${escapeRegex(query)}([^a-z0-9]|$)`);
-  return pattern.test(text);
+  let idx = text.indexOf(query);
+  while (idx !== -1) {
+    const beforeOk = idx === 0 || !isAlphaNum(text[idx - 1]!);
+    const afterIdx = idx + query.length;
+    const afterOk = afterIdx === text.length || !isAlphaNum(text[afterIdx]!);
+    if (beforeOk && afterOk) return true;
+    idx = text.indexOf(query, idx + 1);
+  }
+  return false;
 };
 
 const matchTier = (

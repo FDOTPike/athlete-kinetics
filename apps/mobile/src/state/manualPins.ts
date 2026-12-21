@@ -26,6 +26,15 @@ export interface LastLoggedSetDetail {
   loadKg: number;
   reps: number;
   date: string;
+  /** Non-null when the logged set recorded time_s (must never display as a rep count). */
+  timeS?: number | null;
+  /**
+   * Verified historical unit basis for this set:
+   * - true: verified per-dumbbell (DB-only movement or recorded DB prefix/slot intent)
+   * - false: verified non-dumbbell (non-DB movement or recorded non-DB prefix/slot intent)
+   * - null: ambiguous mixed-implement movement with no per-set implement recorded
+   */
+  perDumbbell?: boolean | null;
 }
 
 const pinsByAthlete = new Map<string, ManualPins>();

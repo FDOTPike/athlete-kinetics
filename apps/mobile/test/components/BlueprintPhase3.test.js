@@ -255,7 +255,8 @@ function makeBaseState(overrides = {}) {
     oneRepMaxes: { 2: 120 },
     saveOneRepMax: jest.fn(() => true),
     lastLoggedLoads: { 4: 100 },
-    lastLoggedSetDetails: { 4: { loadKg: 100, reps: 5, date: '2026-12-12' } },
+    lastLoggedSetDetails: { 4: { loadKg: 100, reps: 5, date: '2026-12-12', timeS: null, perDumbbell: false } },
+    hasDemoHistory: false,
     biometricsStatus: 'idle',
     syncBiometrics: jest.fn(),
     requestBiometricsAccess: jest.fn(),
@@ -531,6 +532,30 @@ describe('Area 1 — Plan dated weekly rows, full names, rest days, Review week 
     expect(within(scopeCard).getByText(/Affected dates/i)).toBeOnTheScreen();
     expect(within(scopeCard).getByText(/Unchanged work/i)).toBeOnTheScreen();
   });
+
+  test('does not present an expired block final week as "This week"', () => {
+    mockState = makeBaseState({
+      today: '2027-01-11',
+      block: { blockId: 1, startDate: '2026-12-14', objective: 'strength', createdAtMs: 1 },
+      todayPlan: null,
+    });
+    render(<BlockScreen />);
+    expect(screen.queryByTestId('plan-this-week')).toBeNull();
+  });
+
+  test('"Review week" opens the weekly review panel instead of silently archiving a review_due program', () => {
+    mockState = makeBaseState({
+      program: {
+        ...makeBaseState().program,
+        status: 'review_due',
+      },
+    });
+    render(<BlockScreen />);
+    fireEvent.press(screen.getByTestId('plan-review-week-button'));
+    expect(screen.getByTestId('plan-week-review-panel')).toBeOnTheScreen();
+    expect(mockState.archiveTrainingProgram).not.toHaveBeenCalled();
+    expect(mockState.continueTrainingProgram).not.toHaveBeenCalled();
+  });
 });
 
 describe('Area 2 — Ready schedule-first, stale/missing signals, one-time vs persistent detail', () => {
@@ -595,6 +620,47 @@ describe('Area 2 — Ready schedule-first, stale/missing signals, one-time vs pe
     fireEvent.press(screen.getByTestId('readiness-keep-view'));
     expect(mockState.saveUiPreferences).toHaveBeenCalledWith({ readinessDetail: 'full' });
   });
+
+  test('never infers a missing HRV baseline from null HRV and never references absent CONNECT/TRY AGAIN controls', () => {
+    const { Platform } = require('react-native');
+    const originalOs = Platform.OS;
+    try {
+      // 1. Android: null HRV states unavailable (never "no scored baseline yet"), and idle/denied never mention CONNECT or TRY AGAIN.
+      Platform.OS = 'android';
+      mockState = makeBaseState({
+        vector: { ...makeBaseState().vector, hrv_z: null, sleep_efficiency_pct: 87 },
+        biometricsStatus: 'idle',
+      });
+      const view = render(<ReadinessScreen onOpenCoach={jest.fn()} />);
+      fireEvent.press(screen.getByLabelText('Why this recommendation'));
+      let statusTexts = textsInOrder(screen.getByTestId('readiness-signal-status')).join(' ');
+      expect(statusTexts).not.toMatch(/no scored baseline yet/i);
+      expect(statusTexts).not.toContain('CONNECT');
+      expect(statusTexts).not.toContain('TRY AGAIN');
+
+      mockState = makeBaseState({
+        vector: { ...makeBaseState().vector, hrv_z: null, sleep_efficiency_pct: 87 },
+        biometricsStatus: 'denied',
+      });
+      view.rerender(<ReadinessScreen onOpenCoach={jest.fn()} />);
+      statusTexts = textsInOrder(screen.getByTestId('readiness-signal-status')).join(' ');
+      expect(statusTexts).not.toContain('TRY AGAIN');
+      expect(statusTexts).not.toContain('CONNECT');
+
+      // 2. iOS: HRV is not read on iPhone (never "no scored baseline yet").
+      Platform.OS = 'ios';
+      mockState = makeBaseState({
+        vector: { ...makeBaseState().vector, hrv_z: null, sleep_efficiency_pct: 87 },
+        biometricsStatus: 'ready',
+      });
+      view.rerender(<ReadinessScreen onOpenCoach={jest.fn()} />);
+      statusTexts = textsInOrder(screen.getByTestId('readiness-signal-status')).join(' ');
+      expect(statusTexts).not.toMatch(/no scored baseline yet/i);
+      expect(statusTexts).toMatch(/HRV is not read on iPhone/i);
+    } finally {
+      Platform.OS = originalOs;
+    }
+  });
 });
 
 describe('Area 3 — Progress comparable change, sparse-data honesty, separation, empty route & demo provenance', () => {
@@ -609,9 +675,10 @@ describe('Area 3 — Progress comparable change, sparse-data honesty, separation
     expect(onOpenPlan).toHaveBeenCalledTimes(1);
   });
 
-  test('renders one genuine comparable change with units, dates, and source, separates records/measures/trends, and marks demo provenance', () => {
+  test('renders one genuine comparable change with units, dates, and source, separates records/measures/trends, and marks demo provenance only from DB demo state', () => {
     mockState = makeBaseState({
-      athletes: [{ id: 'default', name: 'Demo Athlete', dbName: 'athlete_kinetics.db' }],
+      athletes: [{ id: 'default', name: 'Alex', dbName: 'athlete_kinetics.db' }],
+      hasDemoHistory: true,
       loadRecentOutcomes: jest.fn(() => [
         { sessionId: 12, outcomeKind: 'followed_plan', finalizedAtMs: Date.UTC(2026, 11, 16, 10, 0), focus: 'lower', originKind: 'planned', exerciseCount: 2, loggedSetCount: 6 },
         { sessionId: 11, outcomeKind: 'followed_plan', finalizedAtMs: Date.UTC(2026, 11, 12, 10, 0), focus: 'lower', originKind: 'planned', exerciseCount: 2, loggedSetCount: 6 },
@@ -630,7 +697,7 @@ describe('Area 3 — Progress comparable change, sparse-data honesty, separation
         source: 'From your training log',
       })),
     });
-    render(<ProgressScreen />);
+    const view = render(<ProgressScreen />);
 
     expect(screen.getByTestId('progress-demo-provenance')).toBeOnTheScreen();
     const changeCard = screen.getByTestId('progress-comparable-change');
@@ -643,6 +710,17 @@ describe('Area 3 — Progress comparable change, sparse-data honesty, separation
     expect(screen.getByTestId('progress-records-disclosure')).toBeOnTheScreen();
     expect(screen.getByTestId('progress-measured-days-disclosure')).toBeOnTheScreen();
     expect(screen.getByTestId('progress-trend-window-disclosure')).toBeOnTheScreen();
+
+    // Name alone ("Demo Athlete") without verified DB demo provenance must NOT render the demo banner.
+    mockState = makeBaseState({
+      athletes: [{ id: 'default', name: 'Demo Athlete', dbName: 'athlete_kinetics.db' }],
+      hasDemoHistory: false,
+      loadRecentOutcomes: jest.fn(() => [
+        { sessionId: 12, outcomeKind: 'followed_plan', finalizedAtMs: Date.UTC(2026, 11, 16, 10, 0), focus: 'lower', originKind: 'planned', exerciseCount: 1, loggedSetCount: 3 },
+      ]),
+    });
+    view.rerender(<ProgressScreen />);
+    expect(screen.queryByTestId('progress-demo-provenance')).toBeNull();
   });
 
   test('sparse single session shows honest absence with zero fabricated comparison', () => {
@@ -681,6 +759,10 @@ describe('Area 4 — Library name-first search, planned/recent sections, detail 
   test('empty search highlights planned movements and recent eligible movements while excluding teaching-only from Recent movements', () => {
     mockState = makeBaseState({
       lastLoggedLoads: { 4: 100, 1: 20 }, // 1 is poisoned as teaching_only below
+      lastLoggedSetDetails: {
+        4: { loadKg: 100, reps: 5, date: '2026-12-12', timeS: null, perDumbbell: false },
+        1: { loadKg: 20, reps: 8, date: '2026-12-12', timeS: null, perDumbbell: true },
+      },
       getMovementAvailabilityVerdicts: jest.fn(() => [
         { movementId: 1, state: 'teaching_only', reasons: ['tier'] },
         { movementId: 2, state: 'available', reasons: [] },
@@ -724,6 +806,37 @@ describe('Area 4 — Library name-first search, planned/recent sections, detail 
     // Unreviewed movement (planned) must never render an animation preview.
     expect(screen.queryByTestId('movement-preview-figure')).toBeNull();
   });
+
+  test('excludes teaching-only planned movements from "In your plan" and years-old logs from "Recent movements"', () => {
+    mockState = makeBaseState({
+      lastLoggedLoads: { 3: 60, 4: 100 },
+      lastLoggedSetDetails: {
+        3: { loadKg: 60, reps: 5, date: '2024-01-05', timeS: null, perDumbbell: false }, // years old
+        4: { loadKg: 100, reps: 5, date: '2026-12-12', timeS: null, perDumbbell: false }, // within 21-day window
+      },
+      // Movement 2 is in todayPlan, but poisoned as teaching_only under All / Learn.
+      getMovementAvailabilityVerdicts: jest.fn(() => [
+        { movementId: 1, state: 'available', reasons: [] },
+        { movementId: 2, state: 'teaching_only', reasons: ['equipment'] },
+        { movementId: 3, state: 'available', reasons: [] },
+        { movementId: 4, state: 'available', reasons: [] },
+      ]),
+    });
+    render(<LibraryScreenV2 />);
+    const listTexts = textsInOrder(screen.getByTestId('library-list'));
+
+    // Planned but teaching_only movement 2 must NOT create or appear in "In your plan".
+    expect(listTexts).not.toContain('In your plan');
+    // Recent movement 4 (Dec 12) IS in "Recent movements", while 2024 Box Squat stays in Squat Pattern.
+    const recentIdx = listTexts.indexOf('Recent movements');
+    const squatIdx = listTexts.indexOf('Squat Pattern');
+    expect(recentIdx).toBeGreaterThan(-1);
+    expect(squatIdx).toBeGreaterThan(recentIdx);
+    expect(listTexts.indexOf('Deadlift')).toBeGreaterThan(recentIdx);
+    expect(listTexts.indexOf('Deadlift')).toBeLessThan(squatIdx);
+    expect(listTexts.indexOf('Box Squat')).toBeGreaterThan(squatIdx);
+    expect(listTexts.indexOf('Barbell Back Squat')).toBeGreaterThan(squatIdx);
+  });
 });
 
 describe('Area 5 — Profile compact index, 4 manual day-one pins (zero automatic learning) & SessionScreen wiring', () => {
@@ -760,6 +873,30 @@ describe('Area 5 — Profile compact index, 4 manual day-one pins (zero automati
     // Toggling Rest controls calls setManualPin('restControls', true).
     fireEvent.press(screen.getByTestId('manual-pin-rest-controls'));
     expect(mockState.setManualPin).toHaveBeenCalledWith('restControls', true);
+  });
+
+  test('Profile index preserves unknown Apple Health permission on iOS and anchors Training edit before Objective controls', () => {
+    const { Platform } = require('react-native');
+    const originalOs = Platform.OS;
+    try {
+      Platform.OS = 'ios';
+      mockState = makeBaseState({ biometricsStatus: 'ready' });
+      const view = render(<ProfileScreen />);
+      const indexTexts = textsInOrder(screen.getByTestId('profile-compact-index')).join(' ');
+      expect(indexTexts).toContain('Access requested');
+      expect(indexTexts).not.toContain('Active');
+
+      // Training scroll anchor wraps the core training settings (1 · OBJECTIVE) before EQUIPMENT INVENTORY.
+      const trainingAnchor = screen.getByTestId('profile-training-controls-anchor');
+      expect(within(trainingAnchor).getByText('1 · OBJECTIVE')).toBeOnTheScreen();
+
+      // Android ready still shows Connected.
+      Platform.OS = 'android';
+      view.rerender(<ProfileScreen />);
+      expect(textsInOrder(screen.getByTestId('profile-compact-index')).join(' ')).toContain('Connected');
+    } finally {
+      Platform.OS = originalOs;
+    }
   });
 
   test('SessionScreen honors manual pins for form cues, dated load history, direct effort, and rest controls without altering rest duration', () => {
@@ -837,5 +974,127 @@ describe('Area 5 — Profile compact index, 4 manual day-one pins (zero automati
 
     expect(screen.getByTestId('session-pinned-rest-controls')).toBeOnTheScreen();
     expect(screen.getByTestId('session-rest-between')).toHaveTextContent('Rest between sets: 2:00');
+  });
+
+  test('SessionScreen Load History never labels a timed set as "1 rep" and never mislabels barbell history as "per dumbbell"', () => {
+    const mixedMovement = {
+      ...sampleMovements[1],
+      movement_id: 5,
+      name: 'Split Lunge Press',
+      baseName: 'Split Lunge Press',
+      supportedPrefixes: ['BB', 'DB'],
+    };
+    const timedMovement = {
+      ...sampleMovements[3],
+      movement_id: 6,
+      name: 'Plank Hold',
+      baseName: 'Plank Hold',
+      loggingMode: 'time',
+      supportedPrefixes: ['Bodyweight'],
+      timePolicy: { kind: 'hold', defaultSeconds: 45, minSeconds: 15, maxSeconds: 120, incrementSeconds: 5 },
+    };
+
+    // 1. Timed slot with timed last set: must NOT show "1 rep".
+    const timedSlot = {
+      sessionPlanSlotId: 20,
+      movementId: 6,
+      plannedSets: 3,
+      plannedReps: 1,
+      target: { kind: 'time', seconds: 45 },
+      provenanceKind: 'planned',
+      targetRpe: 7.5,
+      sourcePlannedSlotId: 20,
+      originalMovementId: null,
+      originalSessionDate: null,
+      overrideLoadKg: null,
+      overrideReason: null,
+    };
+    mockState = makeBaseState({
+      movements: [...sampleMovements, mixedMovement, timedMovement],
+      manualPins: { restControls: false, formCues: false, loadHistory: true, directEffort: false },
+      lastLoggedLoads: { 6: 0 },
+      lastLoggedSetDetails: { 6: { loadKg: 0, reps: 1, date: '2026-12-12', timeS: 45, perDumbbell: false } },
+      session: { sessionId: 5, date: TODAY, startedAtMs: 1000, sets: [] },
+      sessionPlan: [timedSlot],
+      runner: {
+        phase: 'working',
+        slotIndex: 0,
+        slots: [{ sessionPlanSlotId: 20, movementId: 6, movementName: 'Plank Hold', sets: 3, target: { kind: 'time', seconds: 45 }, targetRpe: 7.5 }],
+        slotSetCounts: [0],
+        skippedSessionPlanSlotIds: [],
+        restSecondsTarget: null,
+        restStartedAtMs: null,
+        restSecondsOverride: null,
+      },
+    });
+    const view = render(<SessionScreen />);
+    const timedHistory = screen.queryByTestId('session-pinned-load-history');
+    if (timedHistory !== null) {
+      expect(timedHistory).not.toHaveTextContent(/1 rep/i);
+    }
+
+    // 2. Ambiguous BB+DB movement switched to DB while earlier set was BB (perDumbbell: false):
+    // must show verified barbell unit ("80.0 kg"), NEVER "80.0 kg per dumbbell".
+    const mixedSlot = {
+      sessionPlanSlotId: 21,
+      movementId: 5,
+      plannedSets: 3,
+      plannedReps: 8,
+      target: { kind: 'reps', reps: 8 },
+      provenanceKind: 'planned',
+      targetRpe: 8,
+      sourcePlannedSlotId: 21,
+      originalMovementId: null,
+      originalSessionDate: null,
+      overrideLoadKg: null,
+      overrideReason: null,
+    };
+    mockState = makeBaseState({
+      movements: [...sampleMovements, mixedMovement, timedMovement],
+      loadIntents: { 5: 'DB' },
+      manualPins: { restControls: false, formCues: false, loadHistory: true, directEffort: false },
+      lastLoggedLoads: { 5: 80 },
+      lastLoggedSetDetails: { 5: { loadKg: 80, reps: 8, date: '2026-12-12', timeS: null, perDumbbell: false } },
+      session: { sessionId: 5, date: TODAY, startedAtMs: 1000, sets: [] },
+      sessionPlan: [mixedSlot],
+      runner: {
+        phase: 'working',
+        slotIndex: 0,
+        slots: [{ sessionPlanSlotId: 21, movementId: 5, movementName: 'Split Lunge Press', sets: 3, target: { kind: 'reps', reps: 8 }, targetRpe: 8 }],
+        slotSetCounts: [0],
+        skippedSessionPlanSlotIds: [],
+        restSecondsTarget: null,
+        restStartedAtMs: null,
+        restSecondsOverride: null,
+      },
+    });
+    view.rerender(<SessionScreen />);
+    const mixedHistory = screen.getByTestId('session-pinned-load-history');
+    expect(mixedHistory).toHaveTextContent(/80\.0 kg/);
+    expect(mixedHistory).not.toHaveTextContent(/per dumbbell/i);
+
+    // 3. Ambiguous BB+DB movement with unverified historical implement (perDumbbell: null):
+    // omits load history rather than guessing a unit.
+    mockState = makeBaseState({
+      movements: [...sampleMovements, mixedMovement, timedMovement],
+      loadIntents: { 5: 'DB' },
+      manualPins: { restControls: false, formCues: false, loadHistory: true, directEffort: false },
+      lastLoggedLoads: { 5: 80 },
+      lastLoggedSetDetails: { 5: { loadKg: 80, reps: 8, date: '2026-12-12', timeS: null, perDumbbell: null } },
+      session: { sessionId: 5, date: TODAY, startedAtMs: 1000, sets: [] },
+      sessionPlan: [mixedSlot],
+      runner: {
+        phase: 'working',
+        slotIndex: 0,
+        slots: [{ sessionPlanSlotId: 21, movementId: 5, movementName: 'Split Lunge Press', sets: 3, target: { kind: 'reps', reps: 8 }, targetRpe: 8 }],
+        slotSetCounts: [0],
+        skippedSessionPlanSlotIds: [],
+        restSecondsTarget: null,
+        restStartedAtMs: null,
+        restSecondsOverride: null,
+      },
+    });
+    view.rerender(<SessionScreen />);
+    expect(screen.queryByTestId('session-pinned-load-history')).toBeNull();
   });
 });

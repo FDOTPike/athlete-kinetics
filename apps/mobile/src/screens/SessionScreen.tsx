@@ -2195,18 +2195,37 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                         {/* #182: no "pick a weight" on a slot a report holds back. */}
                         {!heldByReport(slot.sessionPlanSlotId) && (
                           <View style={styles.loadSourceGroup}>
-                            {manualPins.loadHistory && !bandOnly && (() => {
+                            {manualPins.loadHistory && !bandOnly && target?.kind !== 'time' && (() => {
                               const dated = lastLoggedSetDetails[slot.movementId];
                               const fallbackLoad = state.lastLoggedLoads?.[slot.movementId];
-                              const unitSuffix = dumbbellMode ? ' per dumbbell' : '';
-                              const historyText = dated !== undefined
-                                ? `Last set: ${dated.reps} ${dated.reps === 1 ? 'rep' : 'reps'} at ${formatLoadKg(dated.loadKg)} kg${unitSuffix} · ${formatAthleteDate(dated.date)}`
-                                : fallbackLoad !== undefined && Number.isFinite(fallbackLoad)
-                                  ? `Last logged load: ${formatLoadKg(fallbackLoad)} kg${unitSuffix}`
-                                  : 'No earlier logged set for this movement yet.';
+                              const prefixes = currentMovement?.supportedPrefixes ?? [];
+                              const hasAmbiguousDumbbellBasis = prefixes.includes('DB') && prefixes.length > 1;
+                              const unambiguousPerDumbbell = prefixes.length === 1 && prefixes[0] === 'DB';
+                              if (dated !== undefined) {
+                                if (dated.timeS != null) return null;
+                                const historicalPerDumbbell = dated.perDumbbell !== undefined
+                                  ? dated.perDumbbell
+                                  : (hasAmbiguousDumbbellBasis ? null : unambiguousPerDumbbell);
+                                if (historicalPerDumbbell === null) return null;
+                                const unitSuffix = historicalPerDumbbell ? ' per dumbbell' : '';
+                                return (
+                                  <Text style={styles.pinnedHistoryText} testID="session-pinned-load-history">
+                                    {`Last set: ${dated.reps} ${dated.reps === 1 ? 'rep' : 'reps'} at ${formatLoadKg(dated.loadKg)} kg${unitSuffix} · ${formatAthleteDate(dated.date)}`}
+                                  </Text>
+                                );
+                              }
+                              if (fallbackLoad !== undefined && Number.isFinite(fallbackLoad)) {
+                                if (hasAmbiguousDumbbellBasis) return null;
+                                const unitSuffix = unambiguousPerDumbbell ? ' per dumbbell' : '';
+                                return (
+                                  <Text style={styles.pinnedHistoryText} testID="session-pinned-load-history">
+                                    {`Last logged load: ${formatLoadKg(fallbackLoad)} kg${unitSuffix}`}
+                                  </Text>
+                                );
+                              }
                               return (
                                 <Text style={styles.pinnedHistoryText} testID="session-pinned-load-history">
-                                  {historyText}
+                                  No earlier logged set for this movement yet.
                                 </Text>
                               );
                             })()}

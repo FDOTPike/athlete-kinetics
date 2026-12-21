@@ -808,7 +808,7 @@ export default function ProfileScreen(): React.JSX.Element {
             key: 'health',
             title: 'Health data',
             summary: biometricsStatus === 'ready'
-              ? 'Active'
+              ? (providerForPlatform(Platform.OS) === 'apple_health' ? 'Access requested' : 'Connected')
               : biometricsStatus === 'denied'
                 ? 'Not granted'
                 : biometricsStatus === 'unavailable'
@@ -840,6 +840,10 @@ export default function ProfileScreen(): React.JSX.Element {
           </View>
         ))}
       </View>
+      <View
+        testID="profile-training-controls-anchor"
+        onLayout={(e) => { sectionOffsetsY.current.training = e.nativeEvent.layout.y; }}
+      >
       <ChipRow
         label="1 · OBJECTIVE"
         tip={OBJECTIVE_TIP[profile.objective]}
@@ -892,6 +896,7 @@ export default function ProfileScreen(): React.JSX.Element {
         onDec={() => saveProfile({ session_duration_cap_min: profile.session_duration_cap_min - 15 })}
         onInc={() => saveProfile({ session_duration_cap_min: profile.session_duration_cap_min + 15 })}
       />
+      </View>
       <View style={styles.field} onLayout={(e) => { sectionOffsetsY.current.equipment = e.nativeEvent.layout.y; }}>
         <CompactDescription label="EQUIPMENT INVENTORY" heading={<Text style={styles.fieldLabel}>EQUIPMENT INVENTORY</Text>}>
           <Text style={styles.fieldHint}>
@@ -970,7 +975,7 @@ export default function ProfileScreen(): React.JSX.Element {
         </Disclosure>
       </View>
 
-      <View onLayout={(e) => { sectionOffsetsY.current.training = e.nativeEvent.layout.y; }}>
+      <View>
       <Disclosure
         label="Training"
         hint={effectiveEffortSummary}

@@ -424,7 +424,7 @@ export const formatTeachingOnlyReason = (verdict: MovementAvailability | undefin
 // Codebase + pre-embedded vectors ride in the JS bundle (~1 MB total);
 // relative imports resolve via metro watchFolders / tsc include.
 import type { BiometricsBridge } from '@ak/biometrics';
-import { groupSummaryExercises, markPerDumbbell, type SessionReportFact, type SkippedExercise } from './sessionSummary';
+import { groupSummaryExercises, type LoadBasis, type SessionReportFact, type SkippedExercise } from './sessionSummary';
 import { SESSION_REPORT_STOP_ENTRY, sessionReportStopText } from './sessionReportStop';
 import {
   priorExperienceWouldClear,
@@ -1492,7 +1492,7 @@ interface KineticsStore {
     context: MovementAccessContext,
   ) => readonly MovementAvailability[];
   getRoutineRoleEligibleMovementIds: () => Record<RoutineRole, readonly number[]>;
-  getRoutinePlanningContract: () => RoutinePlanningContract; lastLoggedSetDetails: Record<number, LastLoggedSetDetail>; manualPins: ManualPins; setManualPin: (key: ManualPinKey, pinned: boolean) => void; resetManualPins: () => void; loadLatestComparableChange: () => LatestComparableChange | null;
+  getRoutinePlanningContract: () => RoutinePlanningContract; lastLoggedSetDetails: Record<number, LastLoggedSetDetail>; manualPins: ManualPins; hasDemoHistory: boolean; setManualPin: (key: ManualPinKey, pinned: boolean) => void; resetManualPins: () => void; loadLatestComparableChange: () => LatestComparableChange | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1535,8 +1535,8 @@ export function closeStoreDatabaseForRestore(): void {
 }
 
 /** Re-open and rehydrate after either replacement or deterministic rollback. */
-export function restartStoreAfterRestore(): void {
-  clearAllManualPins(); bootInFlight = false;
+export function restartStoreAfterRestore(options?: { clearSessionPins?: boolean }): void {
+  if (options?.clearSessionPins === true) clearAllManualPins(); bootInFlight = false;
   useStore.setState({ status: 'booting' });
   useStore.getState().boot();
 }
@@ -3888,7 +3888,7 @@ const PER_ATHLETE_RESET: Partial<KineticsStore> = {
   // athlete resident. Clearing here makes the failure mode "no suspension"
   // rather than "athlete B wearing athlete A's episode".
   suspension: null,
-  oneRepMaxes: {}, lastLoggedLoads: {}, lastLoggedSetDetails: {}, manualPins: { ...DEFAULT_MANUAL_PINS }, lastEndedSessionId: null, profileSlots: [], uiPreferences: defaultUiPreferences(DEFAULT_PROFILE), loadPreference: 'auto', loadPreferenceExplicit: false, loadIntents: {}, bandLadder: [], onboarded: true,
+  oneRepMaxes: {}, lastLoggedLoads: {}, lastLoggedSetDetails: {}, manualPins: { ...DEFAULT_MANUAL_PINS }, hasDemoHistory: false, lastEndedSessionId: null, profileSlots: [], uiPreferences: defaultUiPreferences(DEFAULT_PROFILE), loadPreference: 'auto', loadPreferenceExplicit: false, loadIntents: {}, bandLadder: [], onboarded: true,
 };
 
 // ---------------------------------------------------------------------------
@@ -4389,7 +4389,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
   routineTemplates: [],
   pendingAutopilotAdjustments: [],
   oneRepMaxes: {},
-  lastLoggedLoads: {}, lastLoggedSetDetails: {}, manualPins: { ...DEFAULT_MANUAL_PINS },
+  lastLoggedLoads: {}, lastLoggedSetDetails: {}, manualPins: { ...DEFAULT_MANUAL_PINS }, hasDemoHistory: false,
   lastEndedSessionId: null,
   earlierOpenSessions: [],
   biometricsStatus: 'off',
@@ -4498,7 +4498,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       const rms = rowsOf<{ movement_id: number; load_kg: number }>(
         getDb().executeSync('SELECT movement_id, load_kg FROM one_rep_max'),
       );
-      const lastLoggedLoads = latestLoadMap(getDb()); const lastLoggedSetDetails = latestSetDetailMap(getDb());
+      const lastLoggedLoads = latestLoadMap(getDb()); const lastLoggedSetDetails = latestSetDetailMap(getDb(), movements); const hasDemoHistory = dbHasDemoHistory(getDb());
       const capabilityFacts = loadCapabilityFacts(getDb());
       const prefixRows = rowsOf<{
         prefix_name: string; cns_load_modifier: number;
@@ -4514,7 +4514,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       )[0];
       set({
         oneRepMaxes: Object.fromEntries(rms.map((r) => [r.movement_id, r.load_kg])),
-        lastLoggedLoads, lastLoggedSetDetails, manualPins: getAthleteManualPins(get().activeAthleteId),
+        lastLoggedLoads, lastLoggedSetDetails, manualPins: getAthleteManualPins(get().activeAthleteId), hasDemoHistory,
         status: 'ready',
         athleteContextRevision,
         error: null,
@@ -10225,6 +10225,15 @@ export const useStore = create<KineticsStore>()((set, get) => {
       ? state.prescription.vector
       : null;
     const hasLoadReduction = todaysVector !== null && todaysVector.load_modifier < 1;
+    const loggedPerDumbbell = historicalPerDumbbellForSet(
+      movement,
+      applied.length > 0 ? JSON.stringify(applied) : null,
+      provSlotId !== null
+        ? (rowsOf<{ planned_implement: string }>(
+            d.executeSync('SELECT planned_implement FROM planned_slot_load_intent WHERE planned_slot_id = ?', [provSlotId]),
+          )[0]?.planned_implement ?? null)
+        : null,
+    );
     set({
       session: { ...s, sets: [logged, ...s.sets] },
       lastLoggedLoads: hasLoadReduction
@@ -10232,21 +10241,42 @@ export const useStore = create<KineticsStore>()((set, get) => {
         : { ...state.lastLoggedLoads, [movementId]: safeLoad },
       lastLoggedSetDetails: hasLoadReduction
         ? state.lastLoggedSetDetails
-        : { ...state.lastLoggedSetDetails, [movementId]: { loadKg: safeLoad, reps: safeReps, date: s.date } },
+        : {
+            ...state.lastLoggedSetDetails,
+            [movementId]: {
+              loadKg: safeLoad,
+              reps: safeReps,
+              date: s.date,
+              timeS: logged.timeS,
+              perDumbbell: loggedPerDumbbell,
+            },
+          },
       ...(nextRunner !== null ? runnerSelection(nextRunner) : {}),
     });
   },
   deleteSet: (setId) => {
-    const s = get().session;
+    const state = get();
+    const s = state.session;
     if (s === null) return;
+    const deletedSet = s.sets.find((x) => x.set_id === setId);
     // Hard delete: trg_set_record_ad (001) drains mech_daily by this row's
     // exact contribution, so no re-aggregation is needed. Mirrors logSet —
     // state_vector re-materializes at endSession, not per row mutation.
     getDb().executeSync('DELETE FROM set_record WHERE set_id = ?', [setId]);
+    const todaysVector = state.prescription !== null && state.prescription.forDate === state.today
+      ? state.prescription.vector
+      : null;
+    const hasLoadReduction = todaysVector !== null && todaysVector.load_modifier < 1;
+    let nextDetails = state.lastLoggedSetDetails;
+    if (!hasLoadReduction && deletedSet !== undefined) {
+      const refreshed = latestSetDetailForMovement(getDb(), deletedSet.movement_id, state.movements);
+      nextDetails = { ...state.lastLoggedSetDetails };
+      if (refreshed === null) delete nextDetails[deletedSet.movement_id];
+      else nextDetails[deletedSet.movement_id] = refreshed;
+    }
     set({
       session: { ...s, sets: s.sets.filter((x) => x.set_id !== setId) },
-      lastLoggedLoads: latestLoadMap(getDb()),
-      lastLoggedSetDetails: latestSetDetailMap(getDb()),
+      lastLoggedSetDetails: nextDetails,
     });
   },
 
@@ -10338,7 +10368,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
             : x),
       },
       lastLoggedLoads: latestLoadMap(dEdit),
-      lastLoggedSetDetails: latestSetDetailMap(dEdit),
+      lastLoggedSetDetails: latestSetDetailMap(dEdit, get().movements),
     });
   },
 
@@ -11009,7 +11039,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     set({
       athleteContextRevision,
       oneRepMaxes: {},
-      lastLoggedLoads: {}, lastLoggedSetDetails: {},
+      lastLoggedLoads: {}, lastLoggedSetDetails: {}, hasDemoHistory: false,
       session: null, sessionPlan: [], activeSessionPlanSlotId: null, activeMovementId: null, runner: null, sessionMode: null,
       preparation: null,
       freeFormWarmupOverride: null,
@@ -11074,7 +11104,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     const movements = rowsOf<MovementRow>(
       d.executeSync(MOVEMENT_LIBRARY_SQL),
     ).map(movementFromRow);
-    set({ movements, lastLoggedLoads: latestLoadMap(d), lastLoggedSetDetails: latestSetDetailMap(d) });
+    set({ movements, lastLoggedLoads: latestLoadMap(d), lastLoggedSetDetails: latestSetDetailMap(d, movements), hasDemoHistory: dbHasDemoHistory(d) });
     get().refreshVector();
     get().computePrescription([]);
     return 'loaded';
@@ -11249,13 +11279,19 @@ export const useStore = create<KineticsStore>()((set, get) => {
           LIMIT 1`,
       ))[0];
       if (latest === undefined) return null;
+      const movementById = new Map(get().movements.map((m) => [m.movement_id, m]));
       const currentRows = rowsOf<{
-        movement_id: number; movement_name: string; reps: number; load_kg: number; time_s: number | null;
+        movement_id: number; movement_name: string; reps: number; load_kg: number;
+        time_s: number | null; applied_prefixes: string | null; planned_implement: string | null;
       }>(d.executeSync(
-        `SELECT sr.movement_id, m.name AS movement_name, sr.reps, sr.load_kg, tm.value AS time_s
+        `SELECT sr.movement_id, m.name AS movement_name, sr.reps, sr.load_kg,
+                tm.value AS time_s, sp.applied_prefixes, psli.planned_implement
            FROM set_record sr
            JOIN movement m ON m.movement_id = sr.movement_id
            LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
+           LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
+           LEFT JOIN set_target st ON st.set_id = sr.set_id
+           LEFT JOIN planned_slot_load_intent psli ON psli.planned_slot_id = st.source_planned_slot_id
           WHERE sr.session_id = ?
           ORDER BY sr.set_id`,
         [latest.session_id],
@@ -11263,11 +11299,17 @@ export const useStore = create<KineticsStore>()((set, get) => {
       if (currentRows.length === 0) return null;
       const previousRows = rowsOf<{
         movement_id: number; reps: number; load_kg: number; session_id: number; session_date: string;
+        time_s: number | null; applied_prefixes: string | null; planned_implement: string | null;
       }>(d.executeSync(
-        `SELECT sr.movement_id, sr.reps, sr.load_kg, sr.session_id, s.session_date
+        `SELECT sr.movement_id, sr.reps, sr.load_kg, sr.session_id, s.session_date,
+                tm.value AS time_s, sp.applied_prefixes, psli.planned_implement
            FROM set_record sr
            JOIN session s ON s.session_id = sr.session_id
            JOIN session_outcome prev_so ON prev_so.session_id = sr.session_id
+           LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
+           LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
+           LEFT JOIN set_target st ON st.set_id = sr.set_id
+           LEFT JOIN planned_slot_load_intent psli ON psli.planned_slot_id = st.source_planned_slot_id
           WHERE sr.session_id < ?
             AND sr.movement_id IN (SELECT movement_id FROM set_record WHERE session_id = ?)
           ORDER BY sr.session_id, sr.set_index`,
@@ -11283,6 +11325,27 @@ export const useStore = create<KineticsStore>()((set, get) => {
         sessionPlanSlotId: null,
         plannedSets: null,
       })));
+      const currentBasesByMovement = new Map<number, Set<LoadBasis>>();
+      for (const row of currentRows) {
+        const basis = loadBasisFromHistoricalSet(movementById.get(row.movement_id), row.applied_prefixes, row.planned_implement);
+        let bases = currentBasesByMovement.get(row.movement_id);
+        if (bases === undefined) {
+          bases = new Set<LoadBasis>();
+          currentBasesByMovement.set(row.movement_id, bases);
+        }
+        bases.add(basis);
+      }
+      const exercises = grouped.map((exercise) => {
+        const bases = currentBasesByMovement.get(exercise.movementId);
+        const loadBasis: LoadBasis = bases !== undefined && bases.size === 1
+          ? [...bases][0]!
+          : 'unknown';
+        return {
+          ...exercise,
+          perDumbbell: loadBasis === 'kg_per_dumbbell',
+          loadBasis,
+        };
+      });
       const priorSessionDates: Record<number, string> = {};
       const previousSets = previousRows.map((row) => {
         priorSessionDates[row.session_id] = row.session_date;
@@ -11291,9 +11354,10 @@ export const useStore = create<KineticsStore>()((set, get) => {
           reps: row.reps,
           loadKg: row.load_kg,
           sessionId: row.session_id,
+          timeS: row.time_s,
+          loadBasis: loadBasisFromHistoricalSet(movementById.get(row.movement_id), row.applied_prefixes, row.planned_implement),
         };
       });
-      const exercises = markPerDumbbell(grouped, get().movements, get().loadIntents);
       return computeLatestComparableChange({
         sessionId: latest.session_id,
         sessionDate: latest.session_date,
@@ -11308,16 +11372,119 @@ export const useStore = create<KineticsStore>()((set, get) => {
 };
 });
 
-/** Latest dated set per movement for optional manual Load History pin (Blueprint Phase 3). */
-const latestSetDetailMap = (d: DB): Record<number, LastLoggedSetDetail> => {
-  const rows = rowsOf<{ movement_id: number; load_kg: number; reps: number; session_date: string }>(d.executeSync(
-    `SELECT sr.movement_id, sr.load_kg, sr.reps, s.session_date
+/** Verified historical per-dumbbell determination for a single logged set.
+ *  Never reads mutable current movement_load_intent; relies solely on immutable
+ *  catalog support or the set's own recorded prefix / frozen planned slot intent. */
+const historicalPerDumbbellForSet = (
+  movement: { readonly supportedPrefixes: readonly string[] } | undefined,
+  appliedPrefixesJson: string | null,
+  plannedImplement: string | null,
+): boolean | null => {
+  if (movement !== undefined) {
+    const prefixes = movement.supportedPrefixes ?? [];
+    if (!prefixes.includes('DB')) return false;
+    if (prefixes.length === 1 && prefixes[0] === 'DB') return true;
+  }
+  if (appliedPrefixesJson !== null) {
+    try {
+      const parsed = JSON.parse(appliedPrefixesJson);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        if (parsed.includes('DB')) return true;
+        return false;
+      }
+    } catch { /* fall through */ }
+  }
+  if (plannedImplement !== null && plannedImplement.length > 0) {
+    return plannedImplement === 'DB';
+  }
+  return null;
+};
+
+const loadBasisFromHistoricalSet = (
+  movement: { readonly supportedPrefixes: readonly string[] } | undefined,
+  appliedPrefixesJson: string | null,
+  plannedImplement: string | null,
+): LoadBasis => {
+  const perDb = historicalPerDumbbellForSet(movement, appliedPrefixesJson, plannedImplement);
+  if (perDb === true) return 'kg_per_dumbbell';
+  if (perDb === false) return 'kg';
+  return 'unknown';
+};
+
+/** Verified DB provenance for demo athlete history (only generateDemoHistory writes these macro_cycle rows). */
+const dbHasDemoHistory = (d: DB): boolean => {
+  try {
+    const row = rowsOf<{ has_demo: number }>(d.executeSync(
+      "SELECT EXISTS(SELECT 1 FROM macro_cycle WHERE name IN ('Block A: Base + Comp Camp', 'Block B: Rebuild + Second Camp')) AS has_demo",
+    ))[0];
+    return row !== undefined && row.has_demo === 1;
+  } catch {
+    return false;
+  }
+};
+
+/** Latest dated set for one movement (used on single-set deletion without touching unrelated movements). */
+const latestSetDetailForMovement = (
+  d: DB,
+  movementId: number,
+  movements: readonly Movement[],
+): LastLoggedSetDetail | null => {
+  const row = rowsOf<{
+    load_kg: number; reps: number; session_date: string;
+    time_s: number | null; applied_prefixes: string | null; planned_implement: string | null;
+  }>(d.executeSync(
+    `SELECT sr.load_kg, sr.reps, s.session_date,
+            tm.value AS time_s, sp.applied_prefixes, psli.planned_implement
        FROM set_record sr
        JOIN session s ON s.session_id = sr.session_id
+       LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
+       LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
+       LEFT JOIN set_target st ON st.set_id = sr.set_id
+       LEFT JOIN planned_slot_load_intent psli ON psli.planned_slot_id = st.source_planned_slot_id
+      WHERE sr.movement_id = ?
+      ORDER BY sr.set_id DESC
+      LIMIT 1`,
+    [movementId],
+  ))[0];
+  if (row === undefined) return null;
+  const movement = movements.find((m) => m.movement_id === movementId);
+  return {
+    loadKg: row.load_kg,
+    reps: row.reps,
+    date: row.session_date,
+    timeS: row.time_s,
+    perDumbbell: historicalPerDumbbellForSet(movement, row.applied_prefixes, row.planned_implement),
+  };
+};
+
+/** Latest dated set per movement for optional manual Load History pin (Blueprint Phase 3). */
+const latestSetDetailMap = (d: DB, movements: readonly Movement[] = []): Record<number, LastLoggedSetDetail> => {
+  const movementById = new Map(movements.map((m) => [m.movement_id, m]));
+  const rows = rowsOf<{
+    movement_id: number; load_kg: number; reps: number; session_date: string;
+    time_s: number | null; applied_prefixes: string | null; planned_implement: string | null;
+  }>(d.executeSync(
+    `SELECT sr.movement_id, sr.load_kg, sr.reps, s.session_date,
+            tm.value AS time_s, sp.applied_prefixes, psli.planned_implement
+       FROM set_record sr
+       JOIN session s ON s.session_id = sr.session_id
+       LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
+       LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
+       LEFT JOIN set_target st ON st.set_id = sr.set_id
+       LEFT JOIN planned_slot_load_intent psli ON psli.planned_slot_id = st.source_planned_slot_id
       WHERE sr.set_id IN (SELECT MAX(set_id) FROM set_record GROUP BY movement_id)`,
   ));
   return Object.fromEntries(
-    rows.map((row) => [row.movement_id, { loadKg: row.load_kg, reps: row.reps, date: row.session_date }]),
+    rows.map((row) => [
+      row.movement_id,
+      {
+        loadKg: row.load_kg,
+        reps: row.reps,
+        date: row.session_date,
+        timeS: row.time_s,
+        perDumbbell: historicalPerDumbbellForSet(movementById.get(row.movement_id), row.applied_prefixes, row.planned_implement),
+      },
+    ]),
   );
 };
 

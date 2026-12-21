@@ -526,6 +526,7 @@ function AvailableReadinessScreen({
   };
 
   const renderSignalStatus = (): React.JSX.Element => {
+    const biometricsProvider = providerForPlatform(Platform.OS);
     const hasDate = typeof vector.date === 'string' && vector.date.length > 0;
     const stale = hasDate && vector.date < today;
     const recencyText = !hasDate
@@ -533,16 +534,24 @@ function AvailableReadinessScreen({
       : stale
         ? `Latest signals are from ${formatAthleteDate(vector.date)} (earlier than today — stale).`
         : `Signals recorded for today (${formatAthleteDate(vector.date)}).`;
-    const missingText = vector.hrv_z === null && vector.sleep_efficiency_pct === null
-      ? 'Missing signals: overnight HRV and sleep efficiency are not available.'
-      : vector.hrv_z === null
-        ? 'Missing signal: overnight HRV has no scored baseline yet.'
-        : vector.sleep_efficiency_pct === null
-          ? 'Missing signal: sleep efficiency is not available.'
-          : 'Both overnight HRV and sleep efficiency are included.';
-    const healthHint = biometricsStatus === 'denied' || biometricsStatus === 'unavailable' || biometricsStatus === 'idle'
-      ? biometricsCopy(providerForPlatform(Platform.OS), biometricsStatus).hint
-      : null;
+    const missingText = biometricsProvider === 'apple_health'
+      ? vector.sleep_efficiency_pct === null
+        ? 'Sleep efficiency is not available. HRV is not read on iPhone.'
+        : 'Sleep efficiency is included. HRV is not read on iPhone.'
+      : vector.hrv_z === null && vector.sleep_efficiency_pct === null
+        ? 'Missing signals: overnight HRV and sleep efficiency are not available.'
+        : vector.hrv_z === null
+          ? 'Missing signal: overnight HRV is not available.'
+          : vector.sleep_efficiency_pct === null
+            ? 'Missing signal: sleep efficiency is not available.'
+            : 'Both overnight HRV and sleep efficiency are included.';
+    const healthHint = biometricsStatus === 'unavailable'
+      ? biometricsCopy(biometricsProvider, 'unavailable').hint
+      : biometricsStatus === 'denied'
+        ? 'Health data permission is not granted. You can change that in Profile.'
+        : biometricsStatus === 'idle'
+          ? 'Connecting health data is optional. You can change that in Profile.'
+          : null;
     return (
       <View style={styles.signalStatusBlock} testID="readiness-signal-status">
         <Text style={styles.caption}>{recencyText}</Text>

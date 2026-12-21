@@ -4,7 +4,7 @@
  *   - Pure comparable-change derivation obeying D3 History-Match Law (progressComparison.ts)
  *   - Real SQLite useStore multi-athlete manual-pin isolation + dated last-set history + comparable change
  */
-import { useStore } from '../../src/state/useStore';
+import { restartStoreAfterRestore, useStore } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot, resetDataMaintenanceLockForTests } from '../../src/state/dataMaintenanceLock';
 import { makeNodeSqliteDriver } from '../helpers/nodeSqliteOpDriver';
 
@@ -101,6 +101,105 @@ describe('Pure progressComparison (D3 History-Match Law)', () => {
       delta: 5,
       source: 'From your training log',
     });
+  });
+
+  test('rejects timed bodyweight comparisons, rejects unverified/mismatched implement bases, and preserves rep-based bodyweight comparisons', () => {
+    const { computeLatestComparableChange } = require('../../src/state/progressComparison');
+
+    // Timed-only bodyweight sets (placeholder reps = 1, timeS > 0) must return null.
+    expect(computeLatestComparableChange({
+      sessionId: 11,
+      sessionDate: '2026-12-16',
+      exercises: [{
+        movementId: 6,
+        movementName: 'Plank Hold',
+        plannedSets: 3,
+        sets: [{ reps: 1, loadKg: 0, timeS: 60 }],
+      }],
+      previousSets: [
+        { movementId: 6, reps: 1, loadKg: 0, timeS: 45, sessionId: 10 },
+      ],
+      priorSessionDates: { 10: '2026-12-12' },
+    })).toBeNull();
+
+    // Timed prior vs rep-based current must also return null.
+    expect(computeLatestComparableChange({
+      sessionId: 11,
+      sessionDate: '2026-12-16',
+      exercises: [{
+        movementId: 6,
+        movementName: 'Push-Up',
+        plannedSets: 3,
+        sets: [{ reps: 15, loadKg: 0, timeS: null }],
+      }],
+      previousSets: [
+        { movementId: 6, reps: 1, loadKg: 0, timeS: 45, sessionId: 10 },
+      ],
+      priorSessionDates: { 10: '2026-12-12' },
+    })).toBeNull();
+
+    // Pure rep-based bodyweight comparison still succeeds.
+    expect(computeLatestComparableChange({
+      sessionId: 11,
+      sessionDate: '2026-12-16',
+      exercises: [{
+        movementId: 7,
+        movementName: 'Push-Up',
+        plannedSets: 3,
+        sets: [{ reps: 14, loadKg: 0, timeS: null }],
+      }],
+      previousSets: [
+        { movementId: 7, reps: 12, loadKg: 0, timeS: null, sessionId: 10 },
+      ],
+      priorSessionDates: { 10: '2026-12-12' },
+    })).toEqual({
+      sessionId: 11,
+      sessionDate: '2026-12-16',
+      priorSessionDate: '2026-12-12',
+      movementId: 7,
+      movementName: 'Push-Up',
+      metric: 'reps',
+      unit: 'reps',
+      currentValue: 14,
+      priorValue: 12,
+      delta: 2,
+      source: 'From your training log',
+    });
+
+    // Loaded comparison with mismatched or unknown implement basis must return null.
+    expect(computeLatestComparableChange({
+      sessionId: 12,
+      sessionDate: '2026-12-16',
+      exercises: [{
+        movementId: 5,
+        movementName: 'Split Lunge Press',
+        plannedSets: 3,
+        perDumbbell: true,
+        loadBasis: 'kg_per_dumbbell',
+        sets: [{ reps: 8, loadKg: 24, timeS: null }],
+      }],
+      previousSets: [
+        { movementId: 5, reps: 8, loadKg: 60, timeS: null, loadBasis: 'kg', sessionId: 10 },
+      ],
+      priorSessionDates: { 10: '2026-12-12' },
+    })).toBeNull();
+
+    expect(computeLatestComparableChange({
+      sessionId: 12,
+      sessionDate: '2026-12-16',
+      exercises: [{
+        movementId: 5,
+        movementName: 'Split Lunge Press',
+        plannedSets: 3,
+        perDumbbell: true,
+        loadBasis: 'unknown',
+        sets: [{ reps: 8, loadKg: 24, timeS: null }],
+      }],
+      previousSets: [
+        { movementId: 5, reps: 8, loadKg: 22, timeS: null, loadBasis: 'unknown', sessionId: 10 },
+      ],
+      priorSessionDates: { 10: '2026-12-12' },
+    })).toBeNull();
   });
 });
 
@@ -211,5 +310,160 @@ describe('Real SQLite useStore — manual pins athlete isolation & dated last-se
     expect(change.delta).toBe(10);
     expect(change.sessionDate).toBe('2026-12-15');
     expect(change.priorSessionDate).toBe('2026-12-10');
+  });
+
+  test('deleting a set on an eased day preserves pre-reduction lastLoggedLoads baseline and prevents double reduction', () => {
+    const { STANDARD_EQUIPMENT_ITEMS } = require('@ak/inference');
+    useStore.getState().saveProfile({
+      training_age: 'intermediate',
+      equipment_inventory: [...STANDARD_EQUIPMENT_ITEMS],
+    });
+    const availableIds = new Set(
+      useStore.getState()
+        .getMovementAvailabilityVerdicts('weight_room')
+        .filter((v) => v.state === 'available')
+        .map((v) => v.movementId),
+    );
+    const loadedAvailable = useStore.getState().movements.filter(
+      (m) => availableIds.has(m.movement_id) && m.loggingMode === 'reps' && m.supportedPrefixes[0] !== 'Bodyweight' && m.supportedPrefixes[0] !== 'Banded',
+    );
+    expect(loadedAvailable.length).toBeGreaterThanOrEqual(2);
+    const mA = loadedAvailable[0];
+    const mB = loadedAvailable[1];
+    const today = useStore.getState().today;
+
+    useStore.getState().saveUiPreferences({ sessionModeOverride: 'self_directed', restTimerEnabled: false });
+    const d = mockDrivers.get('athlete_kinetics.db');
+    d.executeSync("INSERT INTO session (session_id, session_date, started_at_ms, duration_min) VALUES (960, '2026-12-10', 1000, 40)");
+    d.executeSync('INSERT INTO set_record (set_id, session_id, movement_id, set_index, reps, load_kg, rpe, logged_at_ms) VALUES (9601, 960, ?, 1, 5, 100, 8.0, 1500)', [mA.movement_id]);
+    d.executeSync('INSERT INTO set_record (set_id, session_id, movement_id, set_index, reps, load_kg, rpe, logged_at_ms) VALUES (9602, 960, ?, 1, 5, 80, 8.0, 1600)', [mB.movement_id]);
+    useStore.setState({
+      lastLoggedLoads: { [mA.movement_id]: 100, [mB.movement_id]: 80 },
+      prescription: {
+        forDate: today,
+        source: 'policy',
+        vector: { load_modifier: 0.85, set_modifier: 0, rpe_cap: 7.5 },
+        report: null,
+      },
+    });
+    useStore.getState().startSession();
+    const prep = useStore.getState().preparation;
+    if (prep !== null) {
+      useStore.getState().finishPreparation('already_warm', prep.revision);
+    }
+    const slotA = useStore.getState().sessionPlan.find((s) => s.movementId === mA.movement_id);
+    const slotB = useStore.getState().sessionPlan.find((s) => s.movementId === mB.movement_id);
+    expect(slotA).toBeDefined();
+    expect(slotB).toBeDefined();
+    useStore.getState().logSet(mA.movement_id, 5, 85, 7.5, undefined, undefined, undefined, undefined, slotA.sessionPlanSlotId);
+    useStore.getState().selectMovementSlot(slotB.sessionPlanSlotId);
+    useStore.getState().logSet(mB.movement_id, 5, 68, 7.5, undefined, undefined, undefined, undefined, slotB.sessionPlanSlotId);
+    expect(useStore.getState().error).toBeNull();
+
+    // Pre-reduction baseline stayed intact during logSet on an eased day.
+    expect(useStore.getState().lastLoggedLoads[mA.movement_id]).toBe(100);
+    expect(useStore.getState().lastLoggedLoads[mB.movement_id]).toBe(80);
+
+    const setToDelete = useStore.getState().session.sets.find((row) => row.movement_id === mA.movement_id);
+    expect(setToDelete).toBeDefined();
+    useStore.getState().deleteSet(setToDelete.set_id);
+
+    // Deleting a set on an eased day MUST NOT overwrite lastLoggedLoads with eased 68 kg / 85 kg.
+    expect(useStore.getState().lastLoggedLoads[mA.movement_id]).toBe(100);
+    expect(useStore.getState().lastLoggedLoads[mB.movement_id]).toBe(80);
+
+    // End this session (and keep today's eased prescription) so resolveSlotLoad
+    // seeds the NEXT same-day workout from lastLoggedLoads.
+    const r = useStore.getState().runner;
+    if (r !== null && r.phase !== 'complete' && r.phase !== 'halted') {
+      useStore.getState().runnerHalt('manual');
+    }
+    useStore.getState().endSession();
+    expect(useStore.getState().session).toBeNull();
+    useStore.setState({
+      prescription: {
+        forDate: today,
+        source: 'policy',
+        vector: { load_modifier: 0.85, set_modifier: 0, rpe_cap: 7.5 },
+        report: null,
+      },
+    });
+    const { applyLoadModifier } = require('@ak/inference');
+    const expectedOnceEased = applyLoadModifier(80, { load_modifier: 0.85 });
+    const doubleReduced = applyLoadModifier(68, { load_modifier: 0.85 });
+    expect(expectedOnceEased).toBe(67.5);
+    expect(doubleReduced).toBe(57.5);
+    const resolvedB = useStore.getState().resolveSlotLoad({
+      movementId: mB.movement_id,
+      bodyweightMode: false,
+      targetReps: 5,
+      targetRpe: 7.5,
+      overrideLoadKg: null,
+    });
+    expect(resolvedB.initialLoadKg).toBe(expectedOnceEased);
+    expect(resolvedB.initialLoadKg).not.toBe(doubleReduced);
+  });
+
+  test('ordinary backup restart preserves manual pins while data-replacing restore clears stale session pins', async () => {
+    useStore.getState().setManualPin('restControls', true);
+    await useStore.getState().switchAthlete('ath-2');
+    await settle();
+    useStore.getState().setManualPin('directEffort', true);
+
+    // Ordinary backup cleanup calls restartStoreAfterRestore() without clearSessionPins: pins survive!
+    restartStoreAfterRestore();
+    await settle();
+    expect(useStore.getState().manualPins.directEffort).toBe(true);
+    await useStore.getState().switchAthlete('default');
+    await settle();
+    expect(useStore.getState().manualPins.restControls).toBe(true);
+
+    // Committed data-replacing restore clears stale session pins cleanly.
+    restartStoreAfterRestore({ clearSessionPins: true });
+    await settle();
+    expect(useStore.getState().manualPins.restControls).toBe(false);
+    await useStore.getState().switchAthlete('ath-2');
+    await settle();
+    expect(useStore.getState().manualPins.directEffort).toBe(false);
+  });
+
+  test('hasDemoHistory reflects verified SQLite demo history rather than athlete display name, and timed sets return null from loadLatestComparableChange', () => {
+    expect(useStore.getState().hasDemoHistory).toBe(false);
+
+    const loaded = useStore.getState().loadDemoAthlete();
+    expect(loaded).toBe('loaded');
+    expect(useStore.getState().hasDemoHistory).toBe(true);
+
+    useStore.getState().resetTrainingData();
+    expect(useStore.getState().hasDemoHistory).toBe(false);
+
+    // Finalized timed bodyweight sessions must NOT produce a rep comparison.
+    const d = mockDrivers.get('athlete_kinetics.db');
+    const movement = useStore.getState().movements[0];
+    d.executeSync("INSERT INTO session (session_id, session_date, started_at_ms, duration_min) VALUES (951, '2026-12-10', 1000, 15)");
+    d.executeSync('INSERT INTO set_record (set_id, session_id, movement_id, set_index, reps, load_kg, rpe, logged_at_ms) VALUES (9501, 951, ?, 1, 1, 0, 7.0, 1500)', [movement.movement_id]);
+    d.executeSync("INSERT INTO set_metric (set_id, metric, value) VALUES (9501, 'time_s', 45)");
+    d.executeSync(
+      `INSERT INTO session_outcome (
+         session_id, outcome_kind, terminal_phase, origin_kind, session_mode, training_age,
+         slot_count, planned_set_count, logged_set_count, exact_dose_count, under_dose_count,
+         over_dose_count, unknown_dose_count, unmapped_set_count, missing_set_count,
+         missing_unskipped_set_count, extra_set_count, adapted_slot_count, skipped_slot_count,
+         off_plan_slot_count, finalized_at_ms, engine_version
+       ) VALUES (951, 'followed_plan', 'complete', 'planned', 'guided', 'beginner', 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2000, 1)`,
+    );
+    d.executeSync("INSERT INTO session (session_id, session_date, started_at_ms, duration_min) VALUES (952, '2026-12-15', 3000, 15)");
+    d.executeSync('INSERT INTO set_record (set_id, session_id, movement_id, set_index, reps, load_kg, rpe, logged_at_ms) VALUES (9502, 952, ?, 1, 1, 0, 7.5, 3500)', [movement.movement_id]);
+    d.executeSync("INSERT INTO set_metric (set_id, metric, value) VALUES (9502, 'time_s', 60)");
+    d.executeSync(
+      `INSERT INTO session_outcome (
+         session_id, outcome_kind, terminal_phase, origin_kind, session_mode, training_age,
+         slot_count, planned_set_count, logged_set_count, exact_dose_count, under_dose_count,
+         over_dose_count, unknown_dose_count, unmapped_set_count, missing_set_count,
+         missing_unskipped_set_count, extra_set_count, adapted_slot_count, skipped_slot_count,
+         off_plan_slot_count, finalized_at_ms, engine_version
+       ) VALUES (952, 'followed_plan', 'complete', 'planned', 'guided', 'beginner', 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4000, 1)`,
+    );
+    expect(useStore.getState().loadLatestComparableChange()).toBeNull();
   });
 });

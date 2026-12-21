@@ -23,6 +23,7 @@ import {
 } from '../state/useStore';
 import { theme } from '../theme/theme';
 import { KEYBOARD_DISMISS_MODE, KEYBOARD_TAP_BEHAVIOR } from '../components/KeyboardAwareScrollView';
+import { addDaysIso, LAYOFF_GAP_DAYS } from '@ak/inference';
 import { rankLibrarySearch } from '../state/librarySearch';
 
 const PATTERN_LABELS: Record<string, string> = {
@@ -130,7 +131,8 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
   const todayPlan = useStore((state) => state.todayPlan) ?? null;
   const blockSessions = useStore((state) => state.blockSessions) ?? [];
   const loadSessionSlots = useStore((state) => state.loadSessionSlots);
-  const lastLoggedLoads = useStore((state) => state.lastLoggedLoads) ?? {};
+  const lastLoggedSetDetails = useStore((state) => state.lastLoggedSetDetails) ?? {};
+  const today = useStore((state) => state.today) ?? localToday();
 
   const availabilityMap = useMemo(() => {
     const map = new Map<number, MovementAvailability>();
@@ -170,14 +172,21 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
 
   const recentEligibleIds = useMemo(() => {
     const ids = new Set<number>();
-    for (const key of Object.keys(lastLoggedLoads)) {
+    // Bound "Recent movements" locally to the existing ratified 21-day training
+    // evidence window (LAYOFF_GAP_DAYS) without altering latestLoadMap, so
+    // years-old logs never appear as recent while prescription seeds stay intact.
+    const cutoffDate = typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today)
+      ? addDaysIso(today, -LAYOFF_GAP_DAYS)
+      : null;
+    for (const [key, detail] of Object.entries(lastLoggedSetDetails)) {
       const id = Number(key);
-      if (Number.isFinite(id) && availableIds.has(id) && !plannedIds.has(id)) {
-        ids.add(id);
-      }
+      if (!Number.isFinite(id) || !availableIds.has(id) || plannedIds.has(id)) continue;
+      if (detail == null || typeof detail.date !== 'string') continue;
+      if (cutoffDate !== null && (detail.date < cutoffDate || detail.date > today)) continue;
+      ids.add(id);
     }
     return ids;
-  }, [lastLoggedLoads, availableIds, plannedIds]);
+  }, [lastLoggedSetDetails, availableIds, plannedIds, today]);
 
   const [search, setSearch] = useState('');
   const [availabilityView, setAvailabilityView] = useState<AvailabilityView>(
@@ -272,7 +281,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
     const recentList: Movement[] = [];
     const grouped = new Map<string, Movement[]>();
     for (const movement of filteredMovements) {
-      if (plannedIds.has(movement.movement_id)) {
+      if (plannedIds.has(movement.movement_id) && availableIds.has(movement.movement_id)) {
         plannedList.push(movement);
         continue;
       }
@@ -295,7 +304,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
       result.push({ pattern, title: humanPattern(pattern), data });
     }
     return result;
-  }, [filteredMovements, plannedIds, recentEligibleIds, search]);
+  }, [availableIds, filteredMovements, plannedIds, recentEligibleIds, search]);
 
   const progressionLadder = useMemo(() => {
     if (selectedMovement?.progressionGroup === null || selectedMovement === null) return [];

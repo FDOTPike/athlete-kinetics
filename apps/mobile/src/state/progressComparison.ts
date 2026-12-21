@@ -10,6 +10,7 @@
  */
 import {
   matchPreviousFacts,
+  type LoadBasis,
   type PreviousSetFact,
   type SummaryExercise,
 } from './sessionSummary';
@@ -54,6 +55,14 @@ export function computeLatestComparableChange(
 
     if (prev.implementClass === 'loaded') {
       if (prev.heaviestLoadKg === null || !Number.isFinite(prev.heaviestLoadKg)) continue;
+      const currentBasis: LoadBasis = exercise.loadBasis ?? (exercise.perDumbbell ? 'kg_per_dumbbell' : 'kg');
+      if (currentBasis === 'unknown') continue;
+      const priorSourceSets = input.previousSets.filter(
+        (p) => p.movementId === exercise.movementId && p.sessionId === prev.sourceSessionId,
+      );
+      if (priorSourceSets.some((p) => p.loadBasis === 'unknown' || (p.loadBasis !== undefined && p.loadBasis !== currentBasis))) {
+        continue;
+      }
       const currentHeaviest = Math.max(...exercise.sets.map((set) => set.loadKg));
       if (!Number.isFinite(currentHeaviest) || currentHeaviest <= 0) continue;
       const currentValue = roundTwo(currentHeaviest);
@@ -65,7 +74,7 @@ export function computeLatestComparableChange(
         movementId: exercise.movementId,
         movementName: exercise.movementName,
         metric: 'load_kg',
-        unit: exercise.perDumbbell ? 'kg per dumbbell' : 'kg',
+        unit: currentBasis === 'kg_per_dumbbell' ? 'kg per dumbbell' : 'kg',
         currentValue,
         priorValue,
         delta: roundTwo(currentValue - priorValue),
@@ -73,9 +82,12 @@ export function computeLatestComparableChange(
       };
     }
 
-    // Bodyweight: compare only when reps were logged in both sessions (never timed-only).
+    // Bodyweight: compare only when non-timed reps were logged in both sessions.
+    if (exercise.sets.some((set) => set.timeS != null)) continue;
     if (prev.mostRepsInOneSet === null || prev.mostRepsInOneSet <= 0) continue;
-    const currentMostReps = Math.max(...exercise.sets.map((set) => set.reps));
+    const repSets = exercise.sets.filter((set) => set.timeS == null);
+    if (repSets.length === 0) continue;
+    const currentMostReps = Math.max(...repSets.map((set) => set.reps));
     if (!Number.isFinite(currentMostReps) || currentMostReps <= 0) continue;
     return {
       sessionId: input.sessionId,

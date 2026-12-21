@@ -652,16 +652,14 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
     setDetail({ summary, slots: loadSessionSlots(summary.plannedSessionId) });
   };
 
-  const activeWeekIndex = block === null
+  const inBlockWindow = block !== null && today >= block.startDate && today < addDaysIso(block.startDate, 28);
+  const activeWeekIndex = block === null || !inBlockWindow
     ? 1
-    : today < block.startDate
-      ? 1
-      : [1, 2, 3].find((week) => today < addDaysIso(block.startDate, week * 7)) ?? 4;
+    : [1, 2, 3].find((week) => today < addDaysIso(block.startDate, week * 7)) ?? 4;
   const activeWeekRow = rows.find((row) => row.week === activeWeekIndex) ?? rows[0];
   const activeWeekSessions = safeBlockSessions.filter((s) => s.weekIndex === activeWeekIndex);
-  const weekReviewDue = !halted && block !== null && (
-    programBlockExpired
-    || program?.status === 'review_due'
+  const weekReviewDue = !halted && inBlockWindow && (
+    program?.status === 'review_due'
     || (activeWeekSessions.length > 0 && activeWeekSessions.every((s) => s.completionStatus !== null || s.sessionDate < today))
   );
 
@@ -709,19 +707,11 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
   );
 
   const renderThisWeekSection = (): React.JSX.Element | null => {
-    if (block === null || activeWeekRow === undefined) return null;
+    if (!inBlockWindow || block === null || activeWeekRow === undefined) return null;
     const completedCount = activeWeekSessions.filter((s) => s.completionStatus === 'complete').length;
     const stoppedCount = activeWeekSessions.filter((s) => s.completionStatus === 'halted').length;
     const missedCount = activeWeekSessions.filter((s) => isMissedSession(s, today)).length;
     const handleReviewWeek = (): void => {
-      if (program?.status === 'review_due') {
-        archiveTrainingProgram();
-        return;
-      }
-      if (programBlockExpired) {
-        reviewContinuation();
-        return;
-      }
       setWeekReviewOpen((open) => !open);
     };
     return (
