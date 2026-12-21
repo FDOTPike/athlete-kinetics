@@ -23,6 +23,7 @@ import {
 } from '../state/useStore';
 import { theme } from '../theme/theme';
 import { KEYBOARD_DISMISS_MODE, KEYBOARD_TAP_BEHAVIOR } from '../components/KeyboardAwareScrollView';
+import { rankLibrarySearch } from '../state/librarySearch';
 
 const PATTERN_LABELS: Record<string, string> = {
   push_h: 'Horizontal Press',
@@ -126,6 +127,10 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
   const resolveGoalRung = useStore((state) => state.resolveGoalRung);
   const getMovementAvailabilityVerdicts = useStore((state) => state.getMovementAvailabilityVerdicts);
   const movementAvailabilityRevision = useStore((state) => state.movementAvailabilityRevision);
+  const todayPlan = useStore((state) => state.todayPlan) ?? null;
+  const blockSessions = useStore((state) => state.blockSessions) ?? [];
+  const loadSessionSlots = useStore((state) => state.loadSessionSlots);
+  const lastLoggedLoads = useStore((state) => state.lastLoggedLoads) ?? {};
 
   const availabilityMap = useMemo(() => {
     const map = new Map<number, MovementAvailability>();
@@ -134,6 +139,45 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
     }
     return map;
   }, [getMovementAvailabilityVerdicts, movementAvailabilityRevision, movements, niggles, profile]);
+
+  const availableIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const [movementId, verdict] of availabilityMap.entries()) {
+      if (verdict.state === 'available') ids.add(movementId);
+    }
+    return ids;
+  }, [availabilityMap]);
+
+  const plannedIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const slot of todayPlan?.slots ?? []) {
+      ids.add(slot.movementId);
+    }
+    if (typeof loadSessionSlots === 'function') {
+      for (const summary of blockSessions) {
+        try {
+          const slots = loadSessionSlots(summary.plannedSessionId);
+          if (Array.isArray(slots)) {
+            for (const slot of slots) ids.add(slot.movementId);
+          }
+        } catch {
+          // Skip unreadable session slots without disrupting Library browse.
+        }
+      }
+    }
+    return ids;
+  }, [todayPlan, blockSessions, loadSessionSlots]);
+
+  const recentEligibleIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const key of Object.keys(lastLoggedLoads)) {
+      const id = Number(key);
+      if (Number.isFinite(id) && availableIds.has(id) && !plannedIds.has(id)) {
+        ids.add(id);
+      }
+    }
+    return ids;
+  }, [lastLoggedLoads, availableIds, plannedIds]);
 
   const [search, setSearch] = useState('');
   const [availabilityView, setAvailabilityView] = useState<AvailabilityView>(
@@ -187,8 +231,8 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
   }, [movements]);
 
   const filteredMovements = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase();
-    return movements.filter((movement) => {
+    const query = search.trim();
+    const facetFiltered = movements.filter((movement) => {
       const availability = availabilityMap.get(movement.movement_id);
       if (availabilityView === 'available' && availability?.state !== 'available') return false;
       if (patternFilter !== null && movement.pattern !== patternFilter) return false;
@@ -197,38 +241,61 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
       if (kindFilter === 'compound' && !movement.is_compound) return false;
       if (kindFilter === 'isolation' && movement.is_compound) return false;
       if (scopeFilter === 'full_body' && movement.scope !== 'full_body') return false;
-      if (query.length === 0) return true;
-      return [
-        movement.name,
-        movement.baseName,
-        movement.pattern,
-        movement.cues,
-        ...movement.targetMuscles,
-      ].some((value) => value.toLocaleLowerCase().includes(query));
+      return true;
+    });
+    if (query.length === 0) return facetFiltered;
+    return rankLibrarySearch(facetFiltered, query, {
+      plannedIds,
+      availableIds,
+      patternLabel: humanPattern,
     });
   }, [
     availabilityMap,
     availabilityView,
+    availableIds,
     difficultyFilter,
     equipmentFilter,
     kindFilter,
     movements,
     patternFilter,
+    plannedIds,
     scopeFilter,
     search,
   ]);
 
   const sections = useMemo(() => {
+    if (search.trim().length > 0) {
+      if (filteredMovements.length === 0) return [];
+      return [{ pattern: 'search', title: 'Matches', data: filteredMovements }];
+    }
+    const plannedList: Movement[] = [];
+    const recentList: Movement[] = [];
     const grouped = new Map<string, Movement[]>();
     for (const movement of filteredMovements) {
+      if (plannedIds.has(movement.movement_id)) {
+        plannedList.push(movement);
+        continue;
+      }
+      if (recentEligibleIds.has(movement.movement_id)) {
+        recentList.push(movement);
+        continue;
+      }
       const list = grouped.get(movement.pattern) ?? [];
       list.push(movement);
       grouped.set(movement.pattern, list);
     }
-    return [...grouped.entries()]
-      .sort(([a], [b]) => humanPattern(a).localeCompare(humanPattern(b)))
-      .map(([pattern, data]) => ({ pattern, title: humanPattern(pattern), data }));
-  }, [filteredMovements]);
+    const result: Array<{ pattern: string; title: string; data: Movement[] }> = [];
+    if (plannedList.length > 0) {
+      result.push({ pattern: '_planned', title: 'In your plan', data: plannedList });
+    }
+    if (recentList.length > 0) {
+      result.push({ pattern: '_recent', title: 'Recent movements', data: recentList });
+    }
+    for (const [pattern, data] of [...grouped.entries()].sort(([a], [b]) => humanPattern(a).localeCompare(humanPattern(b)))) {
+      result.push({ pattern, title: humanPattern(pattern), data });
+    }
+    return result;
+  }, [filteredMovements, plannedIds, recentEligibleIds, search]);
 
   const progressionLadder = useMemo(() => {
     if (selectedMovement?.progressionGroup === null || selectedMovement === null) return [];
@@ -269,13 +336,36 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
                 <Text style={styles.detailBase}>{selectedMovement.baseName}</Text>
               )}
             </View>
-            {availability?.state !== 'available' && (
-              <View style={styles.teachingOnlyBanner}>
+            {availability?.state !== 'available' ? (
+              <View style={styles.teachingOnlyBanner} testID="library-eligibility-status">
                 <Text style={styles.teachingOnlyBannerText}>
                   {formatTeachingOnlyReason(availability)}
                 </Text>
               </View>
+            ) : (
+              <View style={styles.eligibleBanner} testID="library-eligibility-status">
+                <Text style={styles.eligibleBannerText}>Eligible for your plan</Text>
+              </View>
             )}
+            <MovementPreview movement={selectedMovement} />
+            <View style={styles.sectionBlock}>
+              <Text style={styles.sectionTitle}>Coaching Cues</Text>
+              <View style={styles.cueBox}>
+                <Text style={selectedMovement.cues.trim().length > 0 ? styles.cueText : styles.emptyText}>
+                  {selectedMovement.cues.trim().length > 0
+                    ? selectedMovement.cues
+                    : 'Curated coaching cues are not yet recorded.'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.sectionBlock}>
+              <Text style={styles.sectionTitle}>Execution Instructions</Text>
+              <Text style={selectedMovement.instructions.trim().length > 0 ? styles.bodyText : styles.emptyText}>
+                {selectedMovement.instructions.trim().length > 0
+                  ? selectedMovement.instructions
+                  : 'Curated execution instructions are not yet recorded.'}
+              </Text>
+            </View>
             <View style={styles.chipRow}>
               <View style={styles.detailTag} accessibilityRole="text">
                 <Text style={styles.detailTagLabel}>
@@ -321,25 +411,6 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
                 {`Targets: ${selectedMovement.targetMuscles.map((muscle) => muscle.replace(/_/g, ' ')).join(', ')}`}
               </Text>
             )}
-            <MovementPreview movement={selectedMovement} />
-            <View style={styles.sectionBlock}>
-              <Text style={styles.sectionTitle}>Coaching Cues</Text>
-              <View style={styles.cueBox}>
-                <Text style={selectedMovement.cues.trim().length > 0 ? styles.cueText : styles.emptyText}>
-                  {selectedMovement.cues.trim().length > 0
-                    ? selectedMovement.cues
-                    : 'Curated coaching cues are not yet recorded.'}
-                </Text>
-              </View>
-            </View>
-            <View style={styles.sectionBlock}>
-              <Text style={styles.sectionTitle}>Execution Instructions</Text>
-              <Text style={selectedMovement.instructions.trim().length > 0 ? styles.bodyText : styles.emptyText}>
-                {selectedMovement.instructions.trim().length > 0
-                  ? selectedMovement.instructions
-                  : 'Curated execution instructions are not yet recorded.'}
-              </Text>
-            </View>
             {externalFallback !== null ? (
               <SecondaryButton
                 label="Watch movement demonstration ↗"
@@ -620,6 +691,8 @@ const styles = StyleSheet.create({
   detailBase: { ...theme.font.label, color: theme.color.textMid },
   teachingOnlyBanner: { borderLeftWidth: 4, borderLeftColor: theme.color.textMid, paddingLeft: theme.space[3] },
   teachingOnlyBannerText: { ...theme.font.body, color: theme.color.textMid },
+  eligibleBanner: { borderLeftWidth: 4, borderLeftColor: theme.color.chalk, paddingLeft: theme.space[3] },
+  eligibleBannerText: { ...theme.font.label, color: theme.color.chalk },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space[2] },
   detailTag: {
     alignItems: 'center',

@@ -377,6 +377,8 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
   const reportInFlightKeyCounts = useRef<Map<string, number>>(new Map());
   const [schema, setSchema] = useState<SchemaType>('LINEAR');
   const [detail, setDetail] = useState<SessionDetail | null>(null);
+  const [detailSource, setDetailSource] = useState<'this_week' | 'four_week'>('four_week');
+  const [weekReviewOpen, setWeekReviewOpen] = useState(false);
   const [attributionSlotId, setAttributionSlotId] = useState<number | null>(null);
   const [macroBudgetOpen, setMacroBudgetOpen] = useState(false);
   const [trajectoryOverflows, setTrajectoryOverflows] = useState(false);
@@ -468,6 +470,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
     editingProgram ||
     nextProgramPreview !== null ||
     detail !== null ||
+    weekReviewOpen ||
     reportOpen ||
     reportViewOpen ||
     confirmPauseReason !== null ||
@@ -483,6 +486,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
     else if (editingTemplate !== null) setEditingTemplate(null);
     else if (confirmRoutineAction !== null) setConfirmRoutineAction(null);
     else if (detail !== null) setDetail(null);
+    else if (weekReviewOpen) setWeekReviewOpen(false);
     else if (reportViewOpen) setReportViewOpen(false);
     else if (reportOpen) setReportOpen(false);
     else if (confirmPauseReason !== null) setConfirmPauseReason(null);
@@ -639,12 +643,183 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
   const rows = weekRowsFor(safeBlockSessions, block?.startDate);
   const nextPlanned = safeBlockSessions.find((planned) => planned.sessionDate > today);
 
-  const openDetail = (summary: BlockSessionSummary): void => {
-    if (detail?.summary.plannedSessionId === summary.plannedSessionId) {
+  const openDetail = (summary: BlockSessionSummary, source: 'this_week' | 'four_week' = 'four_week'): void => {
+    if (detail?.summary.plannedSessionId === summary.plannedSessionId && detailSource === source) {
       setDetail(null);
       return;
     }
+    setDetailSource(source);
     setDetail({ summary, slots: loadSessionSlots(summary.plannedSessionId) });
+  };
+
+  const activeWeekIndex = block === null
+    ? 1
+    : today < block.startDate
+      ? 1
+      : [1, 2, 3].find((week) => today < addDaysIso(block.startDate, week * 7)) ?? 4;
+  const activeWeekRow = rows.find((row) => row.week === activeWeekIndex) ?? rows[0];
+  const activeWeekSessions = safeBlockSessions.filter((s) => s.weekIndex === activeWeekIndex);
+  const weekReviewDue = !halted && block !== null && (
+    programBlockExpired
+    || program?.status === 'review_due'
+    || (activeWeekSessions.length > 0 && activeWeekSessions.every((s) => s.completionStatus !== null || s.sessionDate < today))
+  );
+
+  const renderSessionDetailCard = (selected: SessionDetail): React.JSX.Element => (
+    <View style={styles.sessionDetail}>
+      <Text style={styles.sessionDetailTitle}>
+        {selected.summary.sessionDate} - {focusName(selected.summary.focus)}
+        {selected.summary.completionStatus === 'complete'
+          ? ' - completed'
+          : selected.summary.completionStatus === 'halted'
+            ? ' - stopped'
+            : isMissedSession(selected.summary, today)
+              ? ' - not done'
+              : ''}
+      </Text>
+      {selected.slots.map((slot) => {
+        const plannedLoad = slotLoadKg(slot, oneRepMaxes);
+        return (
+          <View key={slot.slotIndex} style={styles.slotRow}>
+            <View style={styles.slotMain}>
+              <Text style={styles.slotName}>{slot.movementName}</Text>
+              <View style={styles.slotDetails}>
+                <Text style={styles.slotValue}>{targetLabel(slot)}</Text>
+                <Text style={styles.slotTarget}>RPE {slot.targetRpe.toFixed(1)}</Text>
+                {plannedLoad !== null && (
+                  <Text style={styles.slotTarget}>about {plannedLoad.toFixed(1)} kg</Text>
+                )}
+              </View>
+              <AutopilotAttribution
+                slot={slot}
+                expanded={attributionSlotId === slot.plannedSlotId}
+                onPress={() => setAttributionSlotId((currentId) => currentId === slot.plannedSlotId ? null : slot.plannedSlotId)}
+              />
+            </View>
+            {slot.overrideReason != null && slot.overrideReason.trim() !== '' && (
+              <View style={styles.overrideBadge} accessibilityRole="text">
+                <Text style={styles.overrideBadgeText}>{slot.overrideReason}</Text>
+              </View>
+            )}
+          </View>
+        );
+      })}
+      <SecondaryButton label="Close session preview" onPress={() => setDetail(null)} accessibilityLabel="Close session preview" />
+    </View>
+  );
+
+  const renderThisWeekSection = (): React.JSX.Element | null => {
+    if (block === null || activeWeekRow === undefined) return null;
+    const completedCount = activeWeekSessions.filter((s) => s.completionStatus === 'complete').length;
+    const stoppedCount = activeWeekSessions.filter((s) => s.completionStatus === 'halted').length;
+    const missedCount = activeWeekSessions.filter((s) => isMissedSession(s, today)).length;
+    const handleReviewWeek = (): void => {
+      if (program?.status === 'review_due') {
+        archiveTrainingProgram();
+        return;
+      }
+      if (programBlockExpired) {
+        reviewContinuation();
+        return;
+      }
+      setWeekReviewOpen((open) => !open);
+    };
+    return (
+      <View style={styles.section} testID="plan-this-week">
+        <View style={styles.trajectoryHeaderRow}>
+          <View style={styles.thisWeekHeadingGroup}>
+            <Text style={styles.sectionTitle}>This week</Text>
+            <Text style={styles.captionText}>{`Week ${activeWeekRow.week} · ${phaseLabel(activeWeekRow.phase)}`}</Text>
+          </View>
+          {weekReviewDue && (
+            <SecondaryButton
+              label="Review week"
+              onPress={handleReviewWeek}
+              accessibilityLabel="Review week"
+              testID="plan-review-week-button"
+            />
+          )}
+        </View>
+        {weekReviewOpen && (
+          <View style={styles.card} testID="plan-week-review-panel">
+            <Text style={styles.eyebrow}>WEEK REVIEW</Text>
+            <Text style={styles.cardTitle}>{`Week ${activeWeekRow.week} summary`}</Text>
+            <Text style={styles.bodyText}>
+              {`${completedCount} completed · ${stoppedCount} stopped · ${missedCount} not done of ${activeWeekSessions.length} planned.`}
+            </Text>
+            {appliedLines.map((line) => (
+              <Text key={line.key} style={styles.captionText}>{line.text}</Text>
+            ))}
+            <SecondaryButton
+              label={program?.status === 'active' ? 'Change future blocks' : 'Manage block'}
+              onPress={program?.status === 'active' ? openProgramPlanning : openManageBlock}
+              accessibilityLabel={program?.status === 'active' ? 'Manage future program preferences' : 'Manage current block'}
+            />
+            <QuietAction label="Close review" onPress={() => setWeekReviewOpen(false)} accessibilityLabel="Close week review" />
+          </View>
+        )}
+        <View style={styles.thisWeekList}>
+          {activeWeekRow.cells.map((cell, dayIndex) => {
+            const cellDate = addDaysIso(block.startDate, (activeWeekRow.week - 1) * 7 + dayIndex);
+            const isToday = cellDate === today;
+            const dateLabel = formatAthleteDate(cellDate);
+            if (cell === null) {
+              return (
+                <View
+                  key={`this-week-${cellDate}`}
+                  testID={isToday ? 'plan-week-today-row' : `plan-week-day-${cellDate}`}
+                  style={[styles.weekDayCard, styles.weekDayCardRest, isToday && styles.weekDayCardToday]}
+                >
+                  <View style={styles.weekDayMain}>
+                    <Text style={[styles.weekDayDate, isToday && styles.weekDayTodayBadgeText]}>
+                      {isToday ? `${dateLabel} · Today` : dateLabel}
+                    </Text>
+                    <Text style={styles.weekDayRestName}>Rest day</Text>
+                  </View>
+                </View>
+              );
+            }
+            const isExpanded = detail !== null && detailSource === 'this_week' && detail.summary.plannedSessionId === cell.plannedSessionId;
+            const isMissed = isMissedSession(cell, today);
+            const statusText = cell.completionStatus === 'complete'
+              ? 'Completed'
+              : cell.completionStatus === 'halted'
+                ? 'Stopped early'
+                : isMissed
+                  ? 'Not done'
+                  : `${cell.slotCount} ${cell.slotCount === 1 ? 'exercise' : 'exercises'}`;
+            return (
+              <View key={`this-week-${cell.plannedSessionId}`} testID={isToday ? 'plan-week-today-row' : undefined}>
+                <Pressable
+                  onPress={() => openDetail(cell, 'this_week')}
+                  testID={`plan-week-day-${cellDate}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${dateLabel}, ${focusName(cell.focus)}, ${statusText}${isToday ? ', Today' : ''}`}
+                  accessibilityState={{ expanded: isExpanded, selected: isToday }}
+                  style={({ pressed }) => [
+                    styles.weekDayCard,
+                    isToday && styles.weekDayCardToday,
+                    isExpanded && styles.weekDayCardExpanded,
+                    pressed && styles.dayMarkPressed,
+                  ]}
+                >
+                  <View style={styles.weekDayMain}>
+                    <Text style={[styles.weekDayDate, isToday && styles.weekDayTodayBadgeText]}>
+                      {isToday ? `${dateLabel} · Today` : dateLabel}
+                    </Text>
+                    <Text style={styles.weekDayName}>{focusName(cell.focus)}</Text>
+                  </View>
+                  <View style={styles.weekDayRight}>
+                    <Text style={styles.weekDayStatus}>{statusText}</Text>
+                  </View>
+                </Pressable>
+                {isExpanded && detail !== null && renderSessionDetailCard(detail)}
+              </View>
+            );
+          })}
+        </View>
+      </View>
+    );
   };
 
   const renderTrajectorySection = (): React.JSX.Element => {
@@ -663,6 +838,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
       && (blockMeetMeta !== null || sport.competitionDate !== null);
     return (
     <View style={styles.section}>
+      {renderThisWeekSection()}
       <View style={styles.trajectoryHeaderRow}>
         <Text style={styles.sectionTitle}>Four-week trajectory</Text>
         {block != null && blockEndDate != null && (
@@ -775,12 +951,12 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
                             </View>
                           );
                         }
-                        const isExpanded = detail?.summary.plannedSessionId === cell.plannedSessionId;
+                        const isExpanded = detailSource === 'four_week' && detail?.summary.plannedSessionId === cell.plannedSessionId;
                         const isMissed = isMissedSession(cell, today);
                         return (
                           <Pressable
                             key={cell.plannedSessionId}
-                            onPress={() => openDetail(cell)}
+                            onPress={() => openDetail(cell, 'four_week')}
                             accessibilityRole="button"
                             accessibilityLabel={`Week ${cell.weekIndex}, ${cell.focus} session on ${cell.sessionDate}${
                               cell.completionStatus === 'complete'
@@ -829,48 +1005,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
                     </ScrollView>
                   </View>
 
-                  {detail !== null && detail.summary.weekIndex === row.week && (
-                    <View style={styles.sessionDetail}>
-                      <Text style={styles.sessionDetailTitle}>
-                        {detail.summary.sessionDate} - {focusName(detail.summary.focus)}
-                        {detail.summary.completionStatus === 'complete'
-                          ? ' - completed'
-                          : detail.summary.completionStatus === 'halted'
-                            ? ' - stopped'
-                            : isMissedSession(detail.summary, today)
-                              ? ' - not done'
-                              : ''}
-                      </Text>
-                      {detail.slots.map((slot) => {
-                        const plannedLoad = slotLoadKg(slot, oneRepMaxes);
-                        return (
-                          <View key={slot.slotIndex} style={styles.slotRow}>
-                            <View style={styles.slotMain}>
-                              <Text style={styles.slotName}>{slot.movementName}</Text>
-                              <View style={styles.slotDetails}>
-                                <Text style={styles.slotValue}>{targetLabel(slot)}</Text>
-                                <Text style={styles.slotTarget}>RPE {slot.targetRpe.toFixed(1)}</Text>
-                                {plannedLoad !== null && (
-                                  <Text style={styles.slotTarget}>about {plannedLoad.toFixed(1)} kg</Text>
-                                )}
-                              </View>
-                              <AutopilotAttribution
-                                slot={slot}
-                                expanded={attributionSlotId === slot.plannedSlotId}
-                                onPress={() => setAttributionSlotId((currentId) => currentId === slot.plannedSlotId ? null : slot.plannedSlotId)}
-                              />
-                            </View>
-                            {slot.overrideReason != null && slot.overrideReason.trim() !== '' && (
-                              <View style={styles.overrideBadge} accessibilityRole="text">
-                                <Text style={styles.overrideBadgeText}>{slot.overrideReason}</Text>
-                              </View>
-                            )}
-                          </View>
-                        );
-                      })}
-                      <SecondaryButton label="Close session preview" onPress={() => setDetail(null)} accessibilityLabel="Close session preview" />
-                    </View>
-                  )}
+                  {detail !== null && detailSource === 'four_week' && detail.summary.weekIndex === row.week && renderSessionDetailCard(detail)}
                 </View>
               );
             });
@@ -1278,6 +1413,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
       else setEditingProgram(true);
       return;
     }
+    setDetailSource('four_week');
     setDetail({ summary: nextPlanned, slots: loadSessionSlots(nextPlanned.plannedSessionId) });
   };
 
@@ -2097,6 +2233,77 @@ const styles = StyleSheet.create({
     backgroundColor: theme.color.ink1,
     padding: theme.space[4],
     gap: theme.space[2],
+  },
+  thisWeekHeadingGroup: {
+    flex: 1,
+    gap: theme.space[1],
+  },
+  thisWeekList: {
+    gap: theme.space[2],
+  },
+  weekDayCard: {
+    minHeight: theme.touch.min,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.space[2],
+    paddingHorizontal: theme.space[3],
+    paddingVertical: theme.space[2],
+    backgroundColor: theme.color.ink1,
+    borderWidth: 1,
+    borderColor: theme.color.line,
+    borderRadius: theme.radius.control,
+  },
+  weekDayCardRest: {
+    backgroundColor: 'transparent',
+  },
+  weekDayCardToday: {
+    borderColor: theme.color.chalk,
+    borderLeftWidth: 4,
+    borderLeftColor: theme.color.chalk,
+  },
+  weekDayCardExpanded: {
+    borderColor: theme.color.textHi,
+  },
+  weekDayMain: {
+    flex: 1,
+    minWidth: 140,
+    gap: theme.space[1],
+  },
+  weekDayDate: {
+    ...theme.font.label,
+    color: theme.color.textMid,
+  },
+  weekDayName: {
+    ...theme.font.body,
+    fontWeight: '700',
+    color: theme.color.textHi,
+  },
+  weekDayRestName: {
+    ...theme.font.body,
+    color: theme.color.textMid,
+  },
+  weekDayRight: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: theme.space[2],
+  },
+  weekDayTodayBadge: {
+    borderWidth: 1,
+    borderColor: theme.color.chalk,
+    borderRadius: theme.radius.chip,
+    paddingHorizontal: theme.space[2],
+    paddingVertical: theme.space[1],
+  },
+  weekDayTodayBadgeText: {
+    ...theme.font.eyebrow,
+    color: theme.color.chalk,
+  },
+  weekDayStatus: {
+    ...theme.font.label,
+    color: theme.color.textMid,
   },
   weekContainer: {
     gap: theme.space[2],
