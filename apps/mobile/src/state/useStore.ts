@@ -10228,11 +10228,6 @@ export const useStore = create<KineticsStore>()((set, get) => {
     const loggedPerDumbbell = historicalPerDumbbellForSet(
       movement,
       applied.length > 0 ? JSON.stringify(applied) : null,
-      provSlotId !== null
-        ? (rowsOf<{ planned_implement: string }>(
-            d.executeSync('SELECT planned_implement FROM planned_slot_load_intent WHERE planned_slot_id = ?', [provSlotId]),
-          )[0]?.planned_implement ?? null)
-        : null,
     );
     set({
       session: { ...s, sets: [logged, ...s.sets] },
@@ -11282,16 +11277,14 @@ export const useStore = create<KineticsStore>()((set, get) => {
       const movementById = new Map(get().movements.map((m) => [m.movement_id, m]));
       const currentRows = rowsOf<{
         movement_id: number; movement_name: string; reps: number; load_kg: number;
-        time_s: number | null; applied_prefixes: string | null; planned_implement: string | null;
+        time_s: number | null; applied_prefixes: string | null;
       }>(d.executeSync(
         `SELECT sr.movement_id, m.name AS movement_name, sr.reps, sr.load_kg,
-                tm.value AS time_s, sp.applied_prefixes, psli.planned_implement
+                tm.value AS time_s, sp.applied_prefixes
            FROM set_record sr
            JOIN movement m ON m.movement_id = sr.movement_id
            LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
            LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
-           LEFT JOIN set_target st ON st.set_id = sr.set_id
-           LEFT JOIN planned_slot_load_intent psli ON psli.planned_slot_id = st.source_planned_slot_id
           WHERE sr.session_id = ?
           ORDER BY sr.set_id`,
         [latest.session_id],
@@ -11299,17 +11292,15 @@ export const useStore = create<KineticsStore>()((set, get) => {
       if (currentRows.length === 0) return null;
       const previousRows = rowsOf<{
         movement_id: number; reps: number; load_kg: number; session_id: number; session_date: string;
-        time_s: number | null; applied_prefixes: string | null; planned_implement: string | null;
+        time_s: number | null; applied_prefixes: string | null;
       }>(d.executeSync(
         `SELECT sr.movement_id, sr.reps, sr.load_kg, sr.session_id, s.session_date,
-                tm.value AS time_s, sp.applied_prefixes, psli.planned_implement
+                tm.value AS time_s, sp.applied_prefixes
            FROM set_record sr
            JOIN session s ON s.session_id = sr.session_id
            JOIN session_outcome prev_so ON prev_so.session_id = sr.session_id
            LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
            LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
-           LEFT JOIN set_target st ON st.set_id = sr.set_id
-           LEFT JOIN planned_slot_load_intent psli ON psli.planned_slot_id = st.source_planned_slot_id
           WHERE sr.session_id < ?
             AND sr.movement_id IN (SELECT movement_id FROM set_record WHERE session_id = ?)
           ORDER BY sr.session_id, sr.set_index`,
@@ -11327,7 +11318,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       })));
       const currentBasesByMovement = new Map<number, Set<LoadBasis>>();
       for (const row of currentRows) {
-        const basis = loadBasisFromHistoricalSet(movementById.get(row.movement_id), row.applied_prefixes, row.planned_implement);
+        const basis = loadBasisFromHistoricalSet(movementById.get(row.movement_id), row.applied_prefixes);
         let bases = currentBasesByMovement.get(row.movement_id);
         if (bases === undefined) {
           bases = new Set<LoadBasis>();
@@ -11355,7 +11346,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
           loadKg: row.load_kg,
           sessionId: row.session_id,
           timeS: row.time_s,
-          loadBasis: loadBasisFromHistoricalSet(movementById.get(row.movement_id), row.applied_prefixes, row.planned_implement),
+          loadBasis: loadBasisFromHistoricalSet(movementById.get(row.movement_id), row.applied_prefixes),
         };
       });
       return computeLatestComparableChange({
@@ -11373,12 +11364,12 @@ export const useStore = create<KineticsStore>()((set, get) => {
 });
 
 /** Verified historical per-dumbbell determination for a single logged set.
- *  Never reads mutable current movement_load_intent; relies solely on immutable
- *  catalog support or the set's own recorded prefix / frozen planned slot intent. */
+ *  Relies solely on immutable catalog support or the set's own recorded
+ *  set_prefix.applied_prefixes — never on mutable movement_load_intent or
+ *  planned_slot_load_intent, which can disagree with the logged entry. */
 const historicalPerDumbbellForSet = (
   movement: { readonly supportedPrefixes: readonly string[] } | undefined,
   appliedPrefixesJson: string | null,
-  plannedImplement: string | null,
 ): boolean | null => {
   if (movement !== undefined) {
     const prefixes = movement.supportedPrefixes ?? [];
@@ -11394,18 +11385,14 @@ const historicalPerDumbbellForSet = (
       }
     } catch { /* fall through */ }
   }
-  if (plannedImplement !== null && plannedImplement.length > 0) {
-    return plannedImplement === 'DB';
-  }
   return null;
 };
 
 const loadBasisFromHistoricalSet = (
   movement: { readonly supportedPrefixes: readonly string[] } | undefined,
   appliedPrefixesJson: string | null,
-  plannedImplement: string | null,
 ): LoadBasis => {
-  const perDb = historicalPerDumbbellForSet(movement, appliedPrefixesJson, plannedImplement);
+  const perDb = historicalPerDumbbellForSet(movement, appliedPrefixesJson);
   if (perDb === true) return 'kg_per_dumbbell';
   if (perDb === false) return 'kg';
   return 'unknown';
@@ -11431,16 +11418,14 @@ const latestSetDetailForMovement = (
 ): LastLoggedSetDetail | null => {
   const row = rowsOf<{
     load_kg: number; reps: number; session_date: string;
-    time_s: number | null; applied_prefixes: string | null; planned_implement: string | null;
+    time_s: number | null; applied_prefixes: string | null;
   }>(d.executeSync(
     `SELECT sr.load_kg, sr.reps, s.session_date,
-            tm.value AS time_s, sp.applied_prefixes, psli.planned_implement
+            tm.value AS time_s, sp.applied_prefixes
        FROM set_record sr
        JOIN session s ON s.session_id = sr.session_id
        LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
        LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
-       LEFT JOIN set_target st ON st.set_id = sr.set_id
-       LEFT JOIN planned_slot_load_intent psli ON psli.planned_slot_id = st.source_planned_slot_id
       WHERE sr.movement_id = ?
       ORDER BY sr.set_id DESC
       LIMIT 1`,
@@ -11453,7 +11438,7 @@ const latestSetDetailForMovement = (
     reps: row.reps,
     date: row.session_date,
     timeS: row.time_s,
-    perDumbbell: historicalPerDumbbellForSet(movement, row.applied_prefixes, row.planned_implement),
+    perDumbbell: historicalPerDumbbellForSet(movement, row.applied_prefixes),
   };
 };
 
@@ -11462,16 +11447,14 @@ const latestSetDetailMap = (d: DB, movements: readonly Movement[] = []): Record<
   const movementById = new Map(movements.map((m) => [m.movement_id, m]));
   const rows = rowsOf<{
     movement_id: number; load_kg: number; reps: number; session_date: string;
-    time_s: number | null; applied_prefixes: string | null; planned_implement: string | null;
+    time_s: number | null; applied_prefixes: string | null;
   }>(d.executeSync(
     `SELECT sr.movement_id, sr.load_kg, sr.reps, s.session_date,
-            tm.value AS time_s, sp.applied_prefixes, psli.planned_implement
+            tm.value AS time_s, sp.applied_prefixes
        FROM set_record sr
        JOIN session s ON s.session_id = sr.session_id
        LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
        LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
-       LEFT JOIN set_target st ON st.set_id = sr.set_id
-       LEFT JOIN planned_slot_load_intent psli ON psli.planned_slot_id = st.source_planned_slot_id
       WHERE sr.set_id IN (SELECT MAX(set_id) FROM set_record GROUP BY movement_id)`,
   ));
   return Object.fromEntries(
@@ -11482,7 +11465,7 @@ const latestSetDetailMap = (d: DB, movements: readonly Movement[] = []): Record<
         reps: row.reps,
         date: row.session_date,
         timeS: row.time_s,
-        perDumbbell: historicalPerDumbbellForSet(movementById.get(row.movement_id), row.applied_prefixes, row.planned_implement),
+        perDumbbell: historicalPerDumbbellForSet(movementById.get(row.movement_id), row.applied_prefixes),
       },
     ]),
   );

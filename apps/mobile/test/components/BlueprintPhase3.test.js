@@ -552,9 +552,14 @@ describe('Area 1 — Plan dated weekly rows, full names, rest days, Review week 
     });
     render(<BlockScreen />);
     fireEvent.press(screen.getByTestId('plan-review-week-button'));
-    expect(screen.getByTestId('plan-week-review-panel')).toBeOnTheScreen();
+    const panel = screen.getByTestId('plan-week-review-panel');
+    expect(panel).toBeOnTheScreen();
     expect(mockState.archiveTrainingProgram).not.toHaveBeenCalled();
     expect(mockState.continueTrainingProgram).not.toHaveBeenCalled();
+    // For a review_due program, the weekly review action routes to the program editor ("Manage program"), not the hidden Manage block section.
+    expect(within(panel).queryByText('Manage block')).toBeNull();
+    fireEvent.press(within(panel).getByText('Manage program'));
+    expect(screen.getByTestId('program-presave-scope')).toBeOnTheScreen();
   });
 });
 
@@ -647,16 +652,19 @@ describe('Area 2 — Ready schedule-first, stale/missing signals, one-time vs pe
       expect(statusTexts).not.toContain('TRY AGAIN');
       expect(statusTexts).not.toContain('CONNECT');
 
-      // 2. iOS: HRV is not read on iPhone (never "no scored baseline yet").
+      // 2. iOS: HRV is not read on iPhone (never "no scored baseline yet"), and denied must not claim permission was "not granted".
       Platform.OS = 'ios';
       mockState = makeBaseState({
         vector: { ...makeBaseState().vector, hrv_z: null, sleep_efficiency_pct: 87 },
-        biometricsStatus: 'ready',
+        biometricsStatus: 'denied',
       });
       view.rerender(<ReadinessScreen onOpenCoach={jest.fn()} />);
       statusTexts = textsInOrder(screen.getByTestId('readiness-signal-status')).join(' ');
       expect(statusTexts).not.toMatch(/no scored baseline yet/i);
       expect(statusTexts).toMatch(/HRV is not read on iPhone/i);
+      expect(statusTexts).not.toMatch(/not granted/i);
+      expect(statusTexts).not.toContain('TRY AGAIN');
+      expect(statusTexts).toMatch(/The Apple Health request did not complete/i);
     } finally {
       Platform.OS = originalOs;
     }

@@ -741,9 +741,9 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
               <Text key={line.key} style={styles.captionText}>{line.text}</Text>
             ))}
             <SecondaryButton
-              label={program?.status === 'active' ? 'Change future blocks' : 'Manage block'}
-              onPress={program?.status === 'active' ? openProgramPlanning : openManageBlock}
-              accessibilityLabel={program?.status === 'active' ? 'Manage future program preferences' : 'Manage current block'}
+              label={program == null ? 'Manage block' : program.status === 'active' ? 'Change future blocks' : 'Manage program'}
+              onPress={program == null ? openManageBlock : openProgramPlanning}
+              accessibilityLabel={program == null ? 'Manage current block' : 'Manage future program preferences'}
             />
             <QuietAction label="Close review" onPress={() => setWeekReviewOpen(false)} accessibilityLabel="Close week review" />
           </View>

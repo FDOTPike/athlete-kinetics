@@ -466,4 +466,51 @@ describe('Real SQLite useStore — manual pins athlete isolation & dated last-se
     );
     expect(useStore.getState().loadLatestComparableChange()).toBeNull();
   });
+
+  test('mixed-implement planned DB slot logged without set_prefix does not assign per-dumbbell basis from planned_slot_load_intent', () => {
+    const d = mockDrivers.get('athlete_kinetics.db');
+    // Find a movement supporting both DB and another implement (e.g. BB/KB).
+    const mixed = useStore.getState().movements.find(
+      (m) => m.supportedPrefixes.includes('DB') && m.supportedPrefixes.length > 1,
+    );
+    expect(mixed).toBeDefined();
+
+    // Seed a planned slot whose frozen planned_slot_load_intent is 'DB', then log
+    // two finalized sessions referencing that slot WITHOUT recording set_prefix.
+    // Even if the athlete switched movement_load_intent to BB, planned_slot_load_intent
+    // alone must NOT classify the logged sets as per-dumbbell.
+    d.executeSync("INSERT INTO training_block (block_id, start_date, objective, created_at_ms) VALUES (88, '2026-12-01', 'strength', 1000)");
+    d.executeSync("INSERT INTO planned_session (planned_session_id, block_id, week_index, day_index, focus, phase, session_date) VALUES (880, 88, 1, 1, 'full', 'accumulation', '2026-12-10')");
+    d.executeSync('INSERT INTO planned_slot (planned_slot_id, planned_session_id, slot_index, movement_id, sets, reps, target_rpe) VALUES (8800, 880, 1, ?, 3, 8, 8.0)', [mixed.movement_id]);
+    d.executeSync("INSERT INTO planned_slot_load_intent (planned_slot_id, planned_implement) VALUES (8800, 'DB')");
+
+    d.executeSync("INSERT INTO session (session_id, session_date, started_at_ms, duration_min) VALUES (971, '2026-12-10', 1000, 20)");
+    d.executeSync('INSERT INTO set_record (set_id, session_id, movement_id, set_index, reps, load_kg, rpe, logged_at_ms) VALUES (9701, 971, ?, 1, 8, 40, 8.0, 1500)', [mixed.movement_id]);
+    d.executeSync("INSERT INTO set_target (set_id, session_plan_slot_id, provenance_kind, target_rpe, source_planned_slot_id, created_at_ms) VALUES (9701, NULL, 'planned', 8.0, 8800, 1500)");
+    d.executeSync(
+      `INSERT INTO session_outcome (
+         session_id, outcome_kind, terminal_phase, origin_kind, session_mode, training_age,
+         slot_count, planned_set_count, logged_set_count, exact_dose_count, under_dose_count,
+         over_dose_count, unknown_dose_count, unmapped_set_count, missing_set_count,
+         missing_unskipped_set_count, extra_set_count, adapted_slot_count, skipped_slot_count,
+         off_plan_slot_count, finalized_at_ms, engine_version
+       ) VALUES (971, 'followed_plan', 'complete', 'planned', 'guided', 'beginner', 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2000, 1)`,
+    );
+
+    d.executeSync("INSERT INTO session (session_id, session_date, started_at_ms, duration_min) VALUES (972, '2026-12-15', 3000, 20)");
+    d.executeSync('INSERT INTO set_record (set_id, session_id, movement_id, set_index, reps, load_kg, rpe, logged_at_ms) VALUES (9702, 972, ?, 1, 8, 45, 8.0, 3500)', [mixed.movement_id]);
+    d.executeSync("INSERT INTO set_target (set_id, session_plan_slot_id, provenance_kind, target_rpe, source_planned_slot_id, created_at_ms) VALUES (9702, NULL, 'planned', 8.0, 8800, 3500)");
+    d.executeSync(
+      `INSERT INTO session_outcome (
+         session_id, outcome_kind, terminal_phase, origin_kind, session_mode, training_age,
+         slot_count, planned_set_count, logged_set_count, exact_dose_count, under_dose_count,
+         over_dose_count, unknown_dose_count, unmapped_set_count, missing_set_count,
+         missing_unskipped_set_count, extra_set_count, adapted_slot_count, skipped_slot_count,
+         off_plan_slot_count, finalized_at_ms, engine_version
+       ) VALUES (972, 'followed_plan', 'complete', 'planned', 'guided', 'beginner', 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4000, 1)`,
+    );
+
+    // Without per-set recorded prefix on a mixed-implement movement, historical basis stays unknown -> null comparison.
+    expect(useStore.getState().loadLatestComparableChange()).toBeNull();
+  });
 });

@@ -548,7 +548,9 @@ function AvailableReadinessScreen({
     const healthHint = biometricsStatus === 'unavailable'
       ? biometricsCopy(biometricsProvider, 'unavailable').hint
       : biometricsStatus === 'denied'
-        ? 'Health data permission is not granted. You can change that in Profile.'
+        ? biometricsProvider === 'apple_health'
+          ? 'The Apple Health request did not complete. The coach still works fully from training data and your reports. You can change that in Profile.'
+          : 'Permission not granted. The coach still works fully from training data and your reports. You can change that in Profile.'
         : biometricsStatus === 'idle'
           ? 'Connecting health data is optional. You can change that in Profile.'
           : null;
