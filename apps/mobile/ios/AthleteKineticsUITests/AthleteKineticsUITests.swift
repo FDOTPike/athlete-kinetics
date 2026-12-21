@@ -398,10 +398,15 @@ final class AthleteKineticsUITests: XCTestCase {
   /// UI-07 A*: Profile's backup and restore controls live inside the
   /// "History and data" section, which starts collapsed. Opens it unless the
   /// backup transfer section is already shown.
+  /// #411: the Profile index card above the form also shows a "History and
+  /// data" title, as plain text that does nothing when tapped. It comes first
+  /// in the element tree, so look the heading up among buttons only.
   private func openHistoryAndDataSection() {
     let section = element("backup-transfer-section")
     if (try? section.snapshot()) != nil { return }
-    tap("History and data", "the History and data heading")
+    let heading = app.buttons.matching(NSPredicate(format: "label == %@", "History and data")).firstMatch
+    reveal(heading, "the History and data heading")
+    heading.tap()
     wait(section, "the backup section after opening History and data")
   }
 
