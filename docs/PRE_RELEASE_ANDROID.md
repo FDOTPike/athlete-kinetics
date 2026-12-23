@@ -194,8 +194,13 @@ Check the permissions of the release build itself. `verify:qa-candidate` reads
 only the QA APK, so it does not cover this one. The release APK and the Play
 bundle above come from the same release variant.
 
+`aapt` is part of the Android SDK build tools and is not on `PATH`, so call it by
+its full path. `36.0.0` is `buildToolsVersion` in `apps/mobile/android/build.gradle`.
+`ANDROID_HOME` must point to the SDK folder; Android Studio installs it in
+`$env:LOCALAPPDATA\Android\Sdk` by default.
+
 ```powershell
-aapt dump permissions apps\mobile\android\app\build\outputs\apk\release\app-release.apk
+& "$env:ANDROID_HOME\build-tools\36.0.0\aapt.exe" dump permissions apps\mobile\android\app\build\outputs\apk\release\app-release.apk
 ```
 
 It must not list any permission in `REMOVED_ANDROID_PERMISSIONS`

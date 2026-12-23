@@ -86,14 +86,16 @@ Run at `681d825c` with Node 24.24.0. The commit that adds this text changes no c
 | The preflight and the 25 other gates in `verify:ci`, each run on its own | exit 0 |
 | `assembleQa` | built |
 
-GitHub's checks on the previous commit, `c0596a53` ([run 51254136860](https://github.com/FDOTPike/athlete-kinetics/actions/runs/51254136860)):
+GitHub's checks on `8be564c3` ([run 51317822074](https://github.com/FDOTPike/athlete-kinetics/actions/runs/51317822074)), which holds the same app code as `681d825c`:
 
 | Job | Result |
 | --- | --- |
 | Verification suite, `npm run verify:ci` as one command | success |
 | Android QA and debug APKs | success |
-| iOS, Xcode 26 | every step succeeded, with `test1`, `test2`, `test4` and `test5` at exit 0. The run was then marked cancelled |
-| iOS, Xcode 27 | cancelled during the UI tests. NOT VERIFIED — the reason is not in the logs |
+| iOS simulator, Xcode 26 | success, with `test1`, `test2`, `test4` and `test5` at exit 0 |
+| iOS simulator, Xcode 27 | success, with `test1`, `test2`, `test4` and `test5` at exit 0 |
+
+An earlier run on `c0596a53` was cancelled during the Xcode 27 tests. Its logs do not say why.
 
 ## 4. On-screen re-check
 
@@ -123,7 +125,7 @@ What was seen, each as `EVIDENCE CAPTURED`:
 ### Not checked
 
 - `NOT VERIFIED — no physical phone`: `verify:release`, memory, speed, TalkBack.
-- `NOT VERIFIED — no Mac here`: everything on iOS. B3 is limited to Android for this reason; iOS keeps its old behaviour.
+- `NOT VERIFIED — no iPhone or iPad`: iOS on a real device. The simulator jobs passed (section 3), but no iOS screen was re-checked by hand. B3 is limited to Android for this reason; iOS keeps its old behaviour.
 - `NOT VERIFIED — covered by tests only`: today's own stop staying after a restart with no readiness data, and a report saved across midnight.
 - `NOT VERIFIED — covered by tests only`: reject, clear and athlete-switch rules for bodyweight.
 - `NOT VERIFIED — too slow on this emulator`: backup with the shipping password setting.
