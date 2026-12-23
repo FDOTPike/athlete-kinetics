@@ -1,5 +1,6 @@
 // Verifies the off-phone beta backup reader against a SYNTHETIC encrypted backup
-// sealed with the package's own sealBackup. Local only: not part of verify:ci.
+// sealed with the package's own sealBackup. The reader is a local tool and is not
+// shipped; this check runs in verify:ci so a new migration cannot leave it stale.
 // Run with: npm run verify:beta-reader
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -100,11 +101,11 @@ try {
   const aggregate = JSON.parse(textOf(happy.aggregatePath));
   const priv = JSON.parse(textOf(happy.privatePath));
   assert.equal(aggregate.input.backupSha256, pmbakSha);
-  assert.equal(aggregate.input.sourceSchemaVersion, 80);
-  assert.equal(aggregate.input.sourceMigrationSlot, 81);
+  assert.equal(aggregate.input.sourceSchemaVersion, 82);
+  assert.equal(aggregate.input.sourceMigrationSlot, 83);
   assert.deepEqual(aggregate.athletes, { consented: 2, quarantined: 1, totalInBackup: 3 });
   assert.deepEqual(aggregate.integrity, { athletesChecked: 2, integrityOk: 2, foreignKeyViolationRows: 0, schemaMatchesDeclaredContract: 2 });
-  pass('input hash, slot 81 / version 80, consent counts and integrity checks as expected');
+  pass('input hash, slot 83 / version 82, consent counts and integrity checks as expected');
 
   const q = aggregate.queries;
   assert.equal(q.session_inventory.status, 'ok');

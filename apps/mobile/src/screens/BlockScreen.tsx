@@ -357,7 +357,11 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
   };
   const appliedAdjustments = useStore((s) => s.pendingAutopilotAdjustments) ?? [];
   const appliedLines = appliedAdjustmentLines(appliedAdjustments);
-  const blockEndDate = blockSessions.length > 0 ? blockSessions[blockSessions.length - 1].sessionDate : null;
+  // The list is ordered by week, then weekday number, so its last row is not
+  // always the latest date (a block that starts midweek).
+  const blockEndDate = blockSessions.reduce<string | null>(
+    (latest, s) => (latest === null || s.sessionDate > latest ? s.sessionDate : latest), null,
+  );
 
   const routineTemplates = useStore((s) => s.routineTemplates) ?? [];
   const freezeRoutineTemplateToPlannedSession = useStore(
