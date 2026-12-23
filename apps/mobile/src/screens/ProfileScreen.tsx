@@ -551,7 +551,7 @@ export default function ProfileScreen(): React.JSX.Element {
   useEffect(() => { bodyweightCommittedThisRender.current = false; });
   const commitTypedBodyweight = useRef(() => undefined as void);
   commitTypedBodyweight.current = () => {
-    if (bodyweightCommittedThisRender.current) return;
+    if (bodyweightText === savedBodyweightText.current || bodyweightCommittedThisRender.current) return;
     // During an athlete switch the store, or this text, belongs to someone else.
     if (bodyweightTextAthleteId.current !== activeAthleteId || useStore.getState().activeAthleteId !== activeAthleteId) return;
     bodyweightCommittedThisRender.current = true;
