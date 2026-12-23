@@ -33,9 +33,19 @@ No safety, stop or prescription wording changed. No new wording was added. No mi
 - **F-22 is withdrawn.** The known-issues entry for #140 should stay. On the PR 416 build, changing the text size to 200% with the app open cut off the header and a tab label until a restart.
 - **F-10.** Only the check's pinned numbers were stale. The reader takes its version from the shared schema contract and already handled version 82.
 
+### Changes after the first review
+
+The first automated review of PR 418 found one bug and four weaknesses. All five were checked and fixed in `681d825c`:
+
+1. **A reset could bring back the deleted bodyweight.** This was new in Part B. A training data reset can close Profile at once, and Profile then saved today's old bodyweight again. Now only text typed since the field was last loaded, saved or reset is saved.
+2. **The day-change test** moved by 24 hours, which is not always a calendar day. It now moves by calendar days.
+3. **The permission check** passed when the library's manifest was missing or empty. It now fails.
+4. **The built app was not checked** for the removed permissions, only the source. `verify:qa-candidate` now reads them from the APK. It names all five on the audited build and none on the fixed one.
+5. **The README** called the safety reader "under study" in one place and shipped in another. It now follows the owner's record of 2026-11-28.
+
 ## 2. Tests
 
-Each test was written first and failed on the unfixed code for the reason in the audit, except where noted.
+Each test was written first and failed on the unfixed code for the reason in the audit, except where noted. The output is in [`test-output/FAILING_RUNS.txt`](test-output/FAILING_RUNS.txt).
 
 | Item | Suite | Before the fix |
 | --- | --- | --- |
@@ -51,10 +61,11 @@ Each test was written first and failed on the unfixed code for the reason in the
 | D2 | `RoutineTemplateBuilder` | 2 failed |
 | D3 | `OnboardingFocusGoal`, `WarmupPresetsPanel` | 2 failed |
 | E4 | `verify:native-config` | exit 1: five permissions listed |
+| Review 1 | `ProfileScreenBodyweightAndOneRm` | 1 failed: 82.5 was saved again after the reset |
 
 **Not proved by a failing run.** The scroll tests in D1 to D3 failed because the scroll helper did not exist yet. Their real proof is on the emulator (section 4).
 
-**Guards checked by breaking them.** Each of these was broken on purpose, its test failed, and the code was restored:
+**Guards checked by breaking them.** Each of these was broken on purpose, its test failed, and the code was restored. The output is in [`test-output/DELIBERATE_BREAKS.txt`](test-output/DELIBERATE_BREAKS.txt).
 
 1. A1: ignore today's own stop when there is no readiness data (3 tests failed).
 2. A2: offer a start on Plan after a stop.
@@ -66,32 +77,40 @@ Each test was written first and failed on the unfixed code for the reason in the
 
 ## 3. Automated checks
 
-Run at `757c2945` with Node 24.24.0. The report itself was added afterwards and changes no code.
+Run at `681d825c` with Node 24.24.0. The commit that adds this text changes no code. The output is in [`test-output/GATES.txt`](test-output/GATES.txt).
 
 | Check | Result |
 | --- | --- |
 | `npm run typecheck` | exit 0 |
-| Component suite | 263 of 263 suites, 7,085 of 7,085 tests |
+| Component suite | 263 of 263 suites, 7,086 of 7,086 tests |
 | The preflight and the 25 other gates in `verify:ci`, each run on its own | exit 0 |
 | `assembleQa` | built |
 
-`npm run verify:ci` was not run as one command. Its gates were run separately and in parallel. NOT VERIFIED as a single run until CI reports on the pull request.
+GitHub's checks on the previous commit, `c0596a53` ([run 51254136860](https://github.com/FDOTPike/athlete-kinetics/actions/runs/51254136860)):
+
+| Job | Result |
+| --- | --- |
+| Verification suite, `npm run verify:ci` as one command | success |
+| Android QA and debug APKs | success |
+| iOS, Xcode 26 | every step succeeded, with `test1`, `test2`, `test4` and `test5` at exit 0. The run was then marked cancelled |
+| iOS, Xcode 27 | cancelled during the UI tests. NOT VERIFIED — the reason is not in the logs |
 
 ## 4. On-screen re-check
 
-Android 14 x86_64 emulator, software-emulated, airplane mode, over the audit's own data. The clock was moved by hand to 24, 26 and 28 December.
+Android 14 x86_64 emulator, software-emulated, airplane mode, over the audit's own data. The clock was moved by hand to 24, 26, 28 and 29 December.
 
 | Build | From | SHA-256 | Used for |
 | --- | --- | --- | --- |
 | A | `3816cae9` | `4ed2633aab471d79402ae933f0a6712b97603412ed2ed4e8f1150300d8e8df87` | F-03, F-04 (Plan, Ready), F-07, F-08, F-09, F-18 (goal) |
 | Final | `757c2945` | `f65224f7c311f09441435744280a774708f2dea8863e17152ddc1018af69acbe` | F-01, F-04 (workout screen), F-06, F-09 (full keyboard), F-17, F-18 (warm-up) |
 | Backup test only | `757c2945` with `BACKUP_KDF_N` lowered to 1,024, never committed | `132ab51117dfafe096daaf2d2529754a1255459bddb910cd656a8fadf187da60` | F-20 |
+| After the first review | `681d825c` | `9a8ce0299c3de4af956d527810694c15032ad9540c144580b049dfe5a4a8d017` | F-03 again, and the reset |
 | PR 416 | `c00e103c` | `2f89886d70fd8e95c99b45545c1022875587be535e647b55632742b1f24c9a3e` | F-15 |
 
 What was seen, each as `EVIDENCE CAPTURED`:
 
 - **F-01.** Chest pain reported on 26 December: training stopped. Two days later, in the same running process (5273), Today, Plan and Ready showed no stop. The report was still in the database.
-- **F-03.** 90 was typed and the keyboard closed with Back. The field showed 90.0 and the database had the row.
+- **F-03.** 90 was typed and the keyboard closed with Back. The field showed 90.0 and the database had the row. Repeated with 91 after the saving code was reworked. A training data reset then closed Profile, and no bodyweight was left in the database.
 - **F-04.** After a stopped session, Plan and Ready said it was closed, and no plain start was offered on Plan or the workout screen.
 - **F-06.** Set 1 was corrected from 72.5 to 75. Set 2 started at 75.0, and the suggestion still said 72.5.
 - **F-07.** "FIXED UNTIL MON, JAN 18, 2027".
@@ -170,3 +189,5 @@ Files are in `evidence-fixed/`, each as `.png` and `.xml`. A script confirmed th
 | F-20 | `324_fix_restored` | Restore from that file complete | Restore complete. All athlete data was replaced from the backup. | `3b1c5460c3879a29` |
 | F-15 | `327_pr416_header_200_restart` | PR 416 at 200% text after a restart: header whole | Resume workout | `2e3297ed13e4a622` |
 | F-22 | `326_pr416_plan_200` | PR 416 at 200% changed while open: header and tab label cut off (see image) | Resume workout | `f56df4f79fc646ec` |
+| F-03 | `330_r1_bw_back` | After the review fix: 91 typed, keyboard closed with Back, kept as 91.0 | 91.0 | `bd669bc80c9fe83e` |
+| F-03 | `331_r1_after_reset` | After a reset Profile closes into program setup; no bodyweight row was left | BUILD YOUR PROGRAM | `74e86746f1b978ce` |

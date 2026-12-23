@@ -1,0 +1,143 @@
+Captured results at 681d825c, Node 24.24.0 (WO-ASTRA-001).
+
+Every part of `npm run verify:ci`, each run on its own. For each: the command, its
+exit code and the last lines it printed. The full logs are not kept in the repository.
+
+$ node scripts/verify-preflight.mjs
+    PASS  fetch-safety-reader downloads strictly from the pinned GitHub Release asset ID
+  PREFLIGHT OK
+  exit 0
+
+$ npm run typecheck
+
+  exit 0
+
+$ npm run verify:db
+    PASS  every row in movement has exactly one movement_taxonomy row (missing count is 0)  [0 missing]
+  ALL CHECKS PASSED
+  exit 0
+
+$ npm run verify:demo
+    PASS  row count unchanged after catch-up
+  ALL CHECKS PASSED
+  exit 0
+
+$ npm run verify:migrations
+    PASS  a CRLF 082 table text is NOT canonicalized by the backup contract (normalization lives in the runner)
+  ALL LINEAGE CHECKS PASSED
+  exit 0
+
+$ npm run verify:policy
+  verify_activity_occurrences PASS — ratified log-only taxonomy, nullable effort, explicit identity, one-count accounting
+  verify_training_support PASS — unavailable fails closed, scopes follow identity, unresolved is athlete-wide, withdrawal is explicit, incompatible target kinds are disjoint
+  exit 0
+
+$ npm run verify:blocks
+    PASS  weekday scheduling keeps every meet session before competition
+  Phase 2 Inference Summary: 35 passed, 0 failed
+  exit 0
+
+$ npm run verify:autopilot
+    [OK]   deeply frozen inputs execute twice without mutation and yield deep-equal outputs
+  ALL 24 LONGITUDINAL AUTOPILOT CHECKS VERIFIED
+  exit 0
+
+$ npm run verify:autopilot-counterexamples
+  PASS  R2 shifted peak case settles identical to normal peak under Calibration Policy v1
+  ALL CHECKS PASSED (7 R2 conversions, 13 expected PASS)
+  exit 0
+
+$ npm run verify:biometrics
+    PASS  materializer accepts Health Connect-fed rows (state_vector row exists)
+  ALL CHECKS PASSED
+  exit 0
+
+$ npm run verify:semantic
+    PASS  live clean positive report ("feeling amazing, weights are flying up") normalizes no-op to null with inactive reader  [shipped=positive-strong, final=null, caution=-5.945]
+  ALL SAFETY READER INTEGRITY CHECKS PASSED
+  exit 0
+
+$ npm run verify:embedder
+    PASS  10. Structural runtime guard fails closed on invalid objects
+  ALL LIFECYCLE CHECKS PASSED
+  exit 0
+
+$ npm run verify:qa-artifact
+    NOTE  skipping macOS plutil/model CLI subprocess check (hasPlutil=false hasModel=true)
+  INSPECT_IOS_APP TESTS VERIFIED
+  exit 0
+
+$ npm run verify:native-config
+    PASS  inspectIosSafetyReader accepts a real .app bundle with suffix "\\"
+  NATIVE CONFIG VERIFIED (static contract; native build evidence comes from the macOS CI job)
+  exit 0
+
+$ npm run verify:store
+    PASS  the invariance gate: per role, the selectable movement set equals live role eligibility, minus only the production major exclusions
+  ALL CHECKS PASSED
+  exit 0
+
+$ npm run verify:coach
+    [14] PASS loadCoachMovementAccessContext is a read-only projection of the access sidecars
+  verify:coach — all 14 checks green
+  exit 0
+
+$ npm run verify:backup
+  verify:backup PASS — 147 durable tables at schema v82 (slot 083), v63-v81 forward-restore contracts, encryption and compatibility checks
+  exit 0
+
+$ npm run verify:memory-fixtures
+    PASS  SOL-03-R4: ACCEPTS packet when staged-new and untracked source files match worktree exactly
+  ALL MEMORY GATE FIXTURES PASSED
+  exit 0
+
+$ npm run verify:progression
+    [17] PASS rank gaps are legal ordinals
+  verify:progression — all 17 checks green
+  exit 0
+
+$ npm run verify:pipeline
+    PASS the routine picker derives its role sets from the database, not hardcoded names
+  pipeline verification: 55 checks passed
+  exit 0
+
+$ npm run verify:runner
+    [25] PASS replaceSlotAfterLoggedSets leaves a halted runner halted and unchanged
+  verify:runner - all 25 checks green
+  exit 0
+
+$ npm run verify:outcomes
+    [41] PASS after the fact: a manual halt is refused rather than recorded as halted
+  verify:outcomes - all 41 checks green
+  exit 0
+
+$ npm run verify:preparation
+    PASS  the no-exercise and no-day copy are unchanged
+  ALL CHECKS PASSED
+  exit 0
+
+$ npm run verify:library
+    PASS  movement delete cascades both 049 side-cars
+  ALL CHECKS PASSED
+  exit 0
+
+$ npm run verify:coaching-content-generator
+  ALL CHECKS PASSED
+  content correction v2: 115 corrections valid and generated output is current (pending_owner_review)
+  exit 0
+
+$ npx jest --config apps/mobile/jest.config.js --maxWorkers=2 --silent
+  Test Suites: 263 passed, 263 total
+  Tests:       7086 passed, 7086 total
+  Snapshots:   0 total
+  exit 0
+
+$ npm run verify:beta-reader
+  PASS the reading plan describes the shipped reader and its effort counts
+  verify:beta-reader PASS - 14 checks: synthetic backup sealed with the package's sealBackup, opened with openBackup, read-only analysis, de-identified outputs
+  exit 0
+
+$ npm run verify:beta-citations
+    PASS  WO04-R9: an escaped closing angle bracket keeps the link title hidden  [expected 57 total citations across 6 docs, found 56]
+  ALL BETA FILING CITATION TESTS PASSED
+  exit 0
