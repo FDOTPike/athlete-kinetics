@@ -96,13 +96,15 @@ export function resolveFocusedScrollTarget(event: FocusEvent): FocusedScrollTarg
  * Ensures the focused HostInstance fits within the ScrollView's actual layout
  * viewport (accounting for headers above and sticky footers below that native
  * ScrollView.scrollResponderScrollNativeHandleToKeyboard does not subtract).
+ * A field already inside the viewport does not move. Returns false when the
+ * field or the ScrollView cannot be measured, so the caller can fall back.
  */
 export function ensureFocusedInputInViewport(
   scrollResponder: ScrollResponder | null,
   target: FocusedScrollTarget,
   clearance: number = theme.space[4],
-): void {
-  if (scrollResponder === null || typeof target === 'number') return;
+): boolean {
+  if (scrollResponder === null || typeof target === 'number') return false;
   const nativeScroll = scrollResponder.getNativeScrollRef?.();
   const innerView = scrollResponder.getInnerViewRef?.();
   if (
@@ -113,7 +115,7 @@ export function ensureFocusedInputInViewport(
     || typeof innerView.measureInWindow !== 'function'
     || typeof target.measureLayout !== 'function'
   ) {
-    return;
+    return false;
   }
 
   nativeScroll.measureInWindow((_sx, sy, _sw, viewportHeight) => {
@@ -139,6 +141,7 @@ export function ensureFocusedInputInViewport(
       );
     });
   });
+  return true;
 }
 
 export function scrollFocusedInputIntoView(
@@ -214,9 +217,16 @@ const KeyboardAwareScrollView = forwardRef<ScrollView, KeyboardAwareScrollViewPr
         }),
       );
       const hideSubscription = Keyboard.addListener('keyboardDidHide', () => {
-        if (lastFocusedTarget.current !== null) {
-          scheduleFocusedScroll(lastFocusedTarget.current);
-        }
+        const target = lastFocusedTarget.current;
+        if (target === null) return;
+        // #141 brings a field left out of view back. With the keyboard gone the
+        // native scroll aims at the bottom of the window, which moved a field in
+        // plain view down there and hid what follows it (F-09, seen on Android).
+        // So on Android only a field that is out of view is scrolled.
+        requestAnimationFrame(() => {
+          if (Platform.OS === 'android' && ensureFocusedInputInViewport(scrollRef.current, target)) return;
+          scrollFocusedInputIntoView(scrollRef.current, target, extraScrollHeight);
+        });
       });
       return () => {
         for (const subscription of showSubscriptions) {
@@ -224,7 +234,7 @@ const KeyboardAwareScrollView = forwardRef<ScrollView, KeyboardAwareScrollViewPr
         }
         hideSubscription.remove();
       };
-    }, [scheduleFocusedScroll]);
+    }, [scheduleFocusedScroll, extraScrollHeight]);
 
     const handleFocus: NonNullable<ScrollViewProps['onFocus']> = (event) => {
       const target = resolveFocusedScrollTarget(event);

@@ -347,6 +347,7 @@ export default function ProfileScreen(): React.JSX.Element {
     const todayBw = measures.find((row) => row.date === today)?.bodyweightKg ?? null;
     const hydrated = todayBw !== null ? todayBw.toFixed(1) : '';
     savedBodyweightText.current = hydrated;
+    bodyweightTextAthleteId.current = activeAthleteId;
     setBodyweightText(hydrated);
   }, [activeAthleteId, today, loadMeasuredHistory, databaseReady]);
   // In-canvas double-confirm states (P2 & P5)
@@ -410,6 +411,8 @@ export default function ProfileScreen(): React.JSX.Element {
   const [recentMeasures, setRecentMeasures] = useState<ReturnType<typeof loadMeasuredHistory>>([]);
   const [bodyweightText, setBodyweightText] = useState('');
   const savedBodyweightText = useRef('');
+  /** The athlete the typed text belongs to: it is never saved to another. */
+  const bodyweightTextAthleteId = useRef(activeAthleteId);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [activitiesOpen, setActivitiesOpen] = useState(false);
   const [labOpen, setLabOpen] = useState(false);
@@ -542,6 +545,25 @@ export default function ProfileScreen(): React.JSX.Element {
     setBodyweightText(saved);
     setRecentMeasures(loadMeasuredHistory(14));
   }, [databaseReady, bodyweightText, saveBodyweight, today, loadMeasuredHistory]);
+  // F-03, as #224 for one-rep maxes: Android Back hides the keyboard without
+  // ending editing, so typed text is also saved then and when Profile closes.
+  const bodyweightCommittedThisRender = useRef(false);
+  useEffect(() => { bodyweightCommittedThisRender.current = false; });
+  const commitTypedBodyweight = useRef(() => undefined as void);
+  commitTypedBodyweight.current = () => {
+    if (bodyweightCommittedThisRender.current) return;
+    // During an athlete switch the store, or this text, belongs to someone else.
+    if (bodyweightTextAthleteId.current !== activeAthleteId || useStore.getState().activeAthleteId !== activeAthleteId) return;
+    bodyweightCommittedThisRender.current = true;
+    commitBodyweight();
+  };
+  useEffect(() => {
+    const hide = Keyboard.addListener('keyboardDidHide', () => commitTypedBodyweight.current());
+    return () => {
+      hide.remove();
+      commitTypedBodyweight.current();
+    };
+  }, []);
 
   const commitPendingBandDrafts = useCallback(() => {
     if (!databaseReady) return;

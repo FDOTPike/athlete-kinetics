@@ -132,6 +132,70 @@ describe('KeyboardAwareScrollView contract', () => {
       addListenerSpy.mockRestore();
     }
   });
+
+  /**
+   * Android audit 2026-12-22, finding F-09: closing the keyboard scrolled a
+   * field that was in plain view down to the bottom edge, hiding the fields
+   * and buttons after it. #141's case, a field left out of view, must still work.
+   */
+  test('F-09: when the Android keyboard hides, a field in view stays put and one out of view is brought back', () => {
+    const originalOs = Platform.OS;
+    Platform.OS = 'android';
+    const listeners = {};
+    const addListenerSpy = jest.spyOn(Keyboard, 'addListener').mockImplementation((event, handler) => {
+      listeners[event] = handler;
+      return { remove: jest.fn() };
+    });
+    const rafSpy = jest.spyOn(global, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 1; });
+    // Viewport 100..900. The field sits at 500 in the content, 60 high.
+    let contentY = 100;
+    const nativeScroll = { measureInWindow: (cb) => cb(0, 100, 400, 800) };
+    const innerView = { measureInWindow: (cb) => cb(0, contentY, 400, 3000) };
+    const focusedHost = {
+      measureLayout: (_relativeTo, onSuccess) => onSuccess(16, 500, 368, 60),
+      measureInWindow: (cb) => cb(16, contentY + 500, 368, 60),
+    };
+    const focusStateSpy = jest.spyOn(TextInput.State, 'currentlyFocusedInput').mockReturnValue(focusedHost);
+    const scrollToKeyboard = jest.fn();
+    const scrollTo = jest.fn();
+    try {
+      render(
+        <KeyboardAwareScrollView
+          ref={(node) => {
+            if (node !== null) {
+              node.scrollResponderScrollNativeHandleToKeyboard = scrollToKeyboard;
+              node.getNativeScrollRef = () => nativeScroll;
+              node.getInnerViewRef = () => innerView;
+              node.scrollTo = scrollTo;
+            }
+          }}
+        >
+          <TextInput disableFullscreenUI accessibilityLabel="Backup password" />
+        </KeyboardAwareScrollView>,
+      );
+      act(() => {
+        fireEvent(screen.getByTestId('keyboard-aware-scroll-view'), 'focus', { nativeEvent: { target: 0 } });
+      });
+      scrollToKeyboard.mockClear();
+      scrollTo.mockClear();
+
+      act(() => { listeners.keyboardDidHide(); });
+      expect(scrollToKeyboard).not.toHaveBeenCalled();
+      expect(scrollTo).not.toHaveBeenCalled();
+
+      // #141: the field was left above the top edge, behind the header.
+      contentY = -600;
+      act(() => { listeners.keyboardDidHide(); });
+      expect(scrollToKeyboard).not.toHaveBeenCalled();
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollTo).toHaveBeenLastCalledWith({ x: 0, y: 500 - theme.space[4], animated: true });
+    } finally {
+      Platform.OS = originalOs;
+      focusStateSpy.mockRestore();
+      rafSpy.mockRestore();
+      addListenerSpy.mockRestore();
+    }
+  });
 });
 
 // Android walk 2026-11-03 (fn-1): with behavior 'height' the shell resized

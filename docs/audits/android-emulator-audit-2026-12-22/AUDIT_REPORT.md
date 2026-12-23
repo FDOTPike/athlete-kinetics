@@ -91,7 +91,7 @@ EVIDENCE CAPTURED. All 13 text items on Progress had identical positions and siz
 #### F-06 · A corrected load does not carry to the next set
 
 EVIDENCE CAPTURED. Set 1 was corrected from 72.5 to 75 kg and saved, but set 2 still offered 72.5 (`30`, `32`). This contradicts closed issue #231.
-**Cause.** `apps/mobile/src/screens/SessionScreen.tsx:989-1010` fills the load once, when the set number changes. A correction can only come after that.
+**Cause (corrected 2026-12-23).** `apps/mobile/src/screens/SessionScreen.tsx:1037`. The app does refill the field after a correction, but passes no carried load, so a suggestion from a one-rep max wins over the corrected value. The first version of this report blamed the wrong lines.
 
 #### F-07 · Plan shows the wrong end date
 

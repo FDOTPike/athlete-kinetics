@@ -1034,7 +1034,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     if (currentSlot === null || target === null || bandOnly) return;
     const typed = unloggedLoadDrafts.get(loadDraftKey(state.activeAthleteId, session?.sessionId, session?.startedAtMs, currentSlot.sessionPlanSlotId, currentLogged, currentMovement?.movement_id));
     if (typed !== undefined) return;
-    const initial = seedLoadDraft(null);
+    const initial = seedLoadDraft(previousSlotLoadKg);
     setLoadText(initial === null ? '' : formatLoadKg(initial));
     setLoadInvalid(false);
   }, [correctableSet?.set_id, correctableSet?.load_kg]); // eslint-disable-line react-hooks/exhaustive-deps

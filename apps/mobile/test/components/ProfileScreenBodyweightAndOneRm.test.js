@@ -1,5 +1,6 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react-native';
+import { Keyboard } from 'react-native';
+import { act, render, screen, fireEvent } from '@testing-library/react-native';
 import { useStore } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot, resetDataMaintenanceLockForTests } from '../../src/state/dataMaintenanceLock';
 import { NavigationProvider } from '../../src/navigation/navigation';
@@ -115,6 +116,103 @@ describe('ProfileScreen OneRmRow and Bodyweight inputs preserve saved values and
     fireEvent(bwInput, 'endEditing');
     expect(useStore.getState().loadMeasuredHistory(14).find((r) => r.date === today)?.bodyweightKg).toBe(82.5);
     expect(screen.getByLabelText('Bodyweight today in kilograms').props.value).toBe('82.5');
+  });
+});
+
+/**
+ * Android audit 2026-12-22, finding F-03: Android Back hides the keyboard
+ * without ending editing, so a typed bodyweight stayed on screen but was never
+ * saved, and was gone after leaving Profile. #224 fixed this for one-rep maxes.
+ */
+describe('F-03: a typed bodyweight is saved when the keyboard closes without end of editing', () => {
+  let hideHandlers;
+  let saves;
+  const originalSave = useStore.getState().saveBodyweight;
+  beforeEach(() => {
+    hideHandlers = new Set();
+    jest.spyOn(Keyboard, 'addListener').mockImplementation((event, handler) => {
+      if (event === 'keyboardDidHide') hideHandlers.add(handler);
+      return { remove: () => { hideHandlers.delete(handler); } };
+    });
+    saves = jest.fn(originalSave);
+    useStore.setState({ saveBodyweight: saves });
+  });
+  afterEach(() => {
+    act(() => { useStore.setState({ saveBodyweight: originalSave }); });
+    jest.restoreAllMocks();
+  });
+
+  const hideKeyboard = () => act(() => { [...hideHandlers].forEach((handler) => handler()); });
+  const field = () => screen.getByLabelText('Bodyweight today in kilograms');
+  const savedToday = () => {
+    const { today, loadMeasuredHistory } = useStore.getState();
+    return loadMeasuredHistory(14).find((r) => r.date === today)?.bodyweightKg ?? null;
+  };
+  const open = () => {
+    const view = render(
+      <NavigationProvider initialTab="athlete">
+        <ProfileScreen />
+      </NavigationProvider>,
+    );
+    fireEvent.press(screen.getByLabelText('History and data'));
+    return view;
+  };
+
+  test('keyboard hidden with Back: saved once, and shown again on return', () => {
+    const view = open();
+    fireEvent.changeText(field(), '90');
+    hideKeyboard();
+    expect(savedToday()).toBe(90);
+    expect(field().props.value).toBe('90.0');
+    // End of editing and closing Profile afterwards do not save it again.
+    fireEvent(field(), 'endEditing');
+    hideKeyboard();
+    view.unmount();
+    expect(saves).toHaveBeenCalledTimes(1);
+    open();
+    expect(field().props.value).toBe('90.0');
+  });
+
+  test('Profile closed while the field still has focus: saved once', () => {
+    const view = open();
+    fireEvent.changeText(field(), '90');
+    view.unmount();
+    expect(saves).toHaveBeenCalledTimes(1);
+    expect(savedToday()).toBe(90);
+  });
+
+  test('the existing rules still hold: out of range is refused, blank clears, untouched text saves nothing', () => {
+    useStore.getState().saveBodyweight(useStore.getState().today, 82.5);
+    saves.mockClear();
+    open();
+    hideKeyboard();
+    expect(saves).not.toHaveBeenCalled();
+    fireEvent.changeText(field(), '15');
+    hideKeyboard();
+    expect(saves).not.toHaveBeenCalled();
+    expect(field().props.value).toBe('82.5');
+    fireEvent.changeText(field(), '');
+    hideKeyboard();
+    expect(saves).toHaveBeenCalledTimes(1);
+    expect(savedToday()).toBeNull();
+  });
+
+  test('nothing is saved while the database is closed, or once another athlete is active', () => {
+    const view = open();
+    fireEvent.changeText(field(), '90');
+    act(() => { useStore.setState({ status: 'booting' }); });
+    hideKeyboard();
+    expect(saves).not.toHaveBeenCalled();
+    act(() => { useStore.setState({ status: 'ready' }); });
+    fireEvent.changeText(field(), '91');
+    // The switch reaches the store before this screen re-renders.
+    const { activeAthleteId } = useStore.getState();
+    const getState = jest.spyOn(useStore, 'getState').mockReturnValue({ ...useStore.getState(), activeAthleteId: 'someone-else' });
+    hideKeyboard();
+    view.unmount();
+    getState.mockRestore();
+    expect(useStore.getState().activeAthleteId).toBe(activeAthleteId);
+    expect(saves).not.toHaveBeenCalled();
   });
 });
 
