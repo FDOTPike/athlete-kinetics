@@ -52,10 +52,11 @@ more conservative**; halts (sharp pain, dizziness, chest symptoms) end it.
 ## Quickstart (no device needed)
 
 ```powershell
-npm ci                 # requires npm >= 11.16 (install-script policy is enforced)
-npm run fetch:embedder # the only network step: stages the pinned, hash-verified embedder
-npm run verify:ci      # 24 gates + typecheck, offline once the embedder is fetched
-npm run seed           # deterministic 180-day athlete -> athlete_kinetics.seed.db
+npm ci                      # requires npm >= 11.16 (install-script policy is enforced)
+npm run fetch:embedder      # network: stages the pinned, hash-verified embedder
+npm run fetch:safety-reader # network: stages the pinned, hash-verified safety reader
+npm run verify:ci           # 26 gates + typecheck, offline once both models are fetched
+npm run seed                # deterministic 180-day athlete -> athlete_kinetics.seed.db
 ```
 
 ## Running the app
@@ -101,9 +102,11 @@ Every layer ships with a runnable verifier; all must pass before a change lands.
 
 ## Language models in this app
 
-**What ships today.** One small model: a ~23 MB sentence-embedding model. It
-turns the athlete's typed note into numbers so the app can find the closest
-phrase in its codebase. It does not generate text and it makes no decision.
+**What ships today.** Two small models, each about 23 MB, both on the device. A
+sentence-embedding model turns the athlete's typed note into numbers so the app
+can find the closest phrase in its codebase. A safety reader classifies the same
+note and can only make the app more careful, never less. Neither generates text,
+and neither makes a training decision.
 
 **What was removed, and why.** There was a generative model. A live-fire
 evaluation ran real Qwen 0.5B/1.5B GGUF weights

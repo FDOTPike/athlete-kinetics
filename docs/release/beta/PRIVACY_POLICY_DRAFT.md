@@ -31,4 +31,4 @@ In Coach Mode a coach can keep and switch between several athletes' separate fil
 | Readiness and resting heart rate | `apps/mobile/src/state/biometricsCopy.ts:13-15`; `apps/mobile/src/state/biometricsCopy.ts:63` |
 | Backup includes all athletes, encrypted export and restore | `apps/mobile/src/state/backupStore.ts:591`; `apps/mobile/src/state/backupStore.ts:605-1066`; `apps/mobile/src/state/backupStore.ts:1087-1207`; `apps/mobile/src/state/backupStore.ts:1209` |
 | Delete limits and failure | `apps/mobile/src/state/useStore.ts:1267`; `apps/mobile/src/state/useStore.ts:5513`; `apps/mobile/src/state/useStore.ts:5540` |
-| Android automatic backup disabled; iOS exclusion can fail | `apps/mobile/android/app/src/main/AndroidManifest.xml:24`; `apps/mobile/src/state/deviceBackupPolicy.ts:16` |
+| Android automatic backup disabled; iOS exclusion can fail | `apps/mobile/android/app/src/main/AndroidManifest.xml:42`; `apps/mobile/src/state/deviceBackupPolicy.ts:16` |

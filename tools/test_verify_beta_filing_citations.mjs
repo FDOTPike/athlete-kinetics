@@ -232,7 +232,7 @@ console.log('\n[2] Negative invariants & poisoning falsifiers');
     readFile: (rel) => {
       const real = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
       return rel === 'docs/release/beta/PRIVACY_POLICY_DRAFT.md'
-        ? real.replace('AndroidManifest.xml:24', `AndroidManifest.xml:24-${physicalManifestLines + 1}`)
+        ? real.replace('AndroidManifest.xml:42', `AndroidManifest.xml:42-${physicalManifestLines + 1}`)
         : real;
     },
   });
