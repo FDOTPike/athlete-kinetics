@@ -10472,6 +10472,15 @@ export const useStore = create<KineticsStore>()((set, get) => {
         if (derivedHalt.directive?.halt === true) {
           set({ lastTriage: { kind: 'matched', directive: derivedHalt.directive }, today });
         }
+        return;
+      }
+      // No halt is recorded for today, so one still in memory is an earlier
+      // day's and ends with it, as on a day with readiness (below). Every halt
+      // is saved before it is shown, so today's own can never be cleared here.
+      // Today's report that does not stop training keeps its banner.
+      const shown = get().lastTriage;
+      if (shown !== null && (reports.length === 0 || (shown.kind === 'matched' && shown.directive.halt))) {
+        set({ lastTriage: null, today });
       }
       return;
     }

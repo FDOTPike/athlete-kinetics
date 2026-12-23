@@ -40,7 +40,7 @@ import InfoTip from '../components/InfoTip';
 import { blockWeekTotals, phaseCardText } from '../state/blockWeekChanges';
 import { REPORT_NOT_SENT_TEXT } from '../components/SubjectiveReportPanel';
 import { EmphasisReportCard } from '../components/EmphasisReportCard';
-import { deriveTodayState } from '../state/todayState';
+import { deriveTodayState, STOPPED_TODAY_TEXT } from '../state/todayState';
 import { theme } from '../theme/theme';
 import { IS_BETA_BUILD } from '../config/features';
 import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
@@ -1292,7 +1292,9 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
 
   // #200: the same derivation Today uses, so a planned session that is already
   // finalized as complete reads as done here too, not as still to start.
-  const todaySessionDone = todayPlan !== null && deriveTodayState({
+  // F-04: one stopped safely is closed for the day. The store would start any
+  // further session as free_form, so Plan offers no start for it either.
+  const todayKind = todayPlan === null ? null : deriveTodayState({
     today,
     hasActiveSession: session !== null,
     halted,
@@ -1304,7 +1306,9 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
     blockSessions,
     hasActiveBlock: block !== null,
     hasArchivedBlock,
-  }).kind === 'completed_today';
+  }).kind;
+  const todaySessionDone = todayKind === 'completed_today';
+  const todaySessionStopped = todayKind === 'stopped_today';
 
   let todayTitle = 'Recovery day';
   let todayMessage = nextPlanned === undefined
@@ -1327,6 +1331,9 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
   } else if (todaySessionDone && todayPlan !== null) {
     todayTitle = `Today: ${focusName(todayPlan.focus)} — done`;
     todayMessage = 'Today\'s session is recorded. Recover well.';
+  } else if (todaySessionStopped && todayPlan !== null) {
+    todayTitle = `${focusName(todayPlan.focus)} — stopped`;
+    todayMessage = STOPPED_TODAY_TEXT;
   } else if (todayPlan !== null) {
     todayTitle = `Today: ${focusName(todayPlan.focus)}`;
     todayMessage = `${todayPlan.slots.length} ${todayPlan.slots.length === 1 ? 'movement is' : 'movements are'} planned. Start when you are ready.`;
@@ -1398,6 +1405,8 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
                   ? 'Active session'
                   : todaySessionDone
                     ? 'Session done'
+                    : todaySessionStopped
+                    ? 'Stopped'
                     : todayPlan !== null
                       ? 'Planned session'
                       : block === null
@@ -1448,7 +1457,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
                 />
               </>
             )
-          ) : todayPlan !== null && !todaySessionDone ? (
+          ) : todayPlan !== null && !todaySessionDone && !todaySessionStopped ? (
             <PrimaryButton label="Start session" onPress={startAndOpenSession} accessibilityLabel="Start session" />
           ) : (
             <PrimaryButton
