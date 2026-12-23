@@ -190,6 +190,17 @@ Expected outputs:
 Install the APK on a connected test device with `adb install -r` and record the
 AAB SHA-256 alongside the version code/name used for the build.
 
+Check the permissions of the release build itself. `verify:qa-candidate` reads
+only the QA APK, so it does not cover this one. The release APK and the Play
+bundle above come from the same release variant.
+
+```powershell
+aapt dump permissions apps\mobile\android\app\build\outputs\apk\release\app-release.apk
+```
+
+It must not list any permission in `REMOVED_ANDROID_PERMISSIONS`
+(`tools/verify_qa_artifact.mjs`).
+
 ### Beta builds (question box on)
 
 Beta features (today: the question box in the glossary) are switched by one

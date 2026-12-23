@@ -65,7 +65,7 @@ Each test was written first and failed on the unfixed code for the reason in the
 
 **Not proved by a failing run.** The scroll tests in D1 to D3 failed because the scroll helper did not exist yet. Their real proof is on the emulator (section 4).
 
-**Guards checked by breaking them.** Each of these was broken on purpose, its test failed, and the code was restored. The output is in [`test-output/DELIBERATE_BREAKS.txt`](test-output/DELIBERATE_BREAKS.txt).
+**Guards checked by breaking them.** Each of these was broken on purpose, its test failed, and the code was restored. The output is in [`test-output/DELIBERATE_BREAKS.txt`](test-output/DELIBERATE_BREAKS.txt), and the commands are in [`test-output/DELIBERATE_BREAKS_COMMANDS.md`](test-output/DELIBERATE_BREAKS_COMMANDS.md).
 
 1. A1: ignore today's own stop when there is no readiness data (3 tests failed).
 2. A2: offer a start on Plan after a stop.
