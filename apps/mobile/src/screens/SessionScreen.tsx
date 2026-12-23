@@ -5,7 +5,8 @@ import { JOINTS, computeBackOffLoadKg, NEUTRAL_SWAP_CAUSES, NEUTRAL_SWAP_SUBTITL
 import { EXPERIENCE_SEVERITY, runnerTierForTrainingAge } from '../../../../packages/inference/src/sessionRunner';
 import { formatTeachingOnlyReason, freeFormStartIsEmpty, useStore, type LoadCopyFacts, type LoadSelection,type LoggedSet, type SetLoadShown, type Movement, type MovementAvailability, type PlanSlot, type SetMetricPatch, type SlotTarget } from '../state/useStore';
 import { useNavigation, useSubViewBack } from '../navigation/navigation';
-import { buildSessionSummary, isDumbbellLoad, markPerDumbbell, NO_NEXT_SESSION_TEXT, setsOfPlanned, skippedExerciseText } from '../state/sessionSummary';
+import { buildSessionSummary, isDumbbellLoad, markPerDumbbell, NO_NEXT_SESSION_TEXT, sessionFocusName, setsOfPlanned, skippedExerciseText } from '../state/sessionSummary';
+import { deriveTodayState, STOPPED_TODAY_TEXT } from '../state/todayState';
 import { isSessionReportStop, SESSION_REPORT_STOP_SENTENCE } from '../state/sessionReportStop';
 import { SUPPORT_HELD_MESSAGE, SUPPORT_UNAVAILABLE_MESSAGE } from '../state/healthSupportStore';
 import { theme } from '../theme/theme';
@@ -1327,6 +1328,28 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
 
   if (session === null) {
     const blocked = lastTriage?.kind === 'matched' && lastTriage.directive.halt;
+    // F-04: ending an empty extra session leads here. Once today's planned
+    // session was stopped, a start would open a self-directed one, so this says
+    // what Today says; Today's confirmed extra session is the only start.
+    const todayPlan = state.todayPlan ?? null;
+    if (!blocked && todayPlan !== null && deriveTodayState({
+      today: summaryToday,
+      hasActiveSession: false,
+      halted: false,
+      todayPlan: { plannedSessionId: todayPlan.plannedSessionId, focus: todayPlan.focus, slotCount: todayPlan.slots.length },
+      blockSessions: summaryBlockSessions ?? [],
+      hasActiveBlock: state.block != null,
+      hasArchivedBlock: state.hasArchivedBlock ?? false,
+    }).kind === 'stopped_today') {
+      return (
+        <View style={styles.idle}>
+          {renderFocusedBar('pikeMethods')}
+          <Text style={styles.kicker}>SESSION</Text>
+          <Text style={styles.idleTitle}>{`${todayPlan.focus === 'full' ? 'Full body' : sessionFocusName(todayPlan.focus)} — stopped`}</Text>
+          <Text style={styles.idleBody}>{STOPPED_TODAY_TEXT}</Text>
+        </View>
+      );
+    }
     return (
       <View style={styles.idle}>
         {renderFocusedBar('pikeMethods')}
