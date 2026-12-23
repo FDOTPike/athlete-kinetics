@@ -489,3 +489,61 @@ describe('#379 iOS Fabric focus, layout-shrink timing, and footer viewport clear
     }
   });
 });
+
+describe('scrollNodeIntoViewport', () => {
+  const { ScrollIntoViewContext, scrollNodeIntoViewport } = require('../../src/components/KeyboardAwareScrollView');
+  // Viewport 800 high at y 100; the node is 60 high at `top` in the content.
+  const setup = (top, scrollY) => {
+    const innerView = { measureInWindow: (cb) => cb(0, 100 - scrollY, 400, 5000) };
+    const responder = {
+      scrollResponderScrollNativeHandleToKeyboard: jest.fn(),
+      scrollTo: jest.fn(),
+      getNativeScrollRef: () => ({ measureInWindow: (cb) => cb(0, 100, 400, 800) }),
+      getInnerViewRef: () => innerView,
+    };
+    const node = { measureInWindow: jest.fn(), measureLayout: (_relativeTo, onSuccess) => onSuccess(0, top, 400, 60) };
+    return { responder, node };
+  };
+  const gap = theme.space[4];
+
+  test.each([
+    ['above, to the top', 1000, 2000, 'start', 1000 - gap],
+    ['above, to the bottom so what precedes it shows too', 1000, 2000, 'end', 1000 + 60 - (800 - gap)],
+    ['below, to the top', 3000, 0, 'start', 3000 - gap],
+    ['below, to the bottom', 3000, 0, 'end', 3000 + 60 - (800 - gap)],
+    ['near the start of the page: never a negative offset', 100, 2000, 'end', 0],
+  ])('a node out of view is moved: %s', (_name, top, scrollY, align, y) => {
+    const { responder, node } = setup(top, scrollY);
+    expect(scrollNodeIntoViewport(responder, node, align)).toBe(true);
+    expect(responder.scrollTo).toHaveBeenCalledTimes(1);
+    expect(responder.scrollTo).toHaveBeenCalledWith({ x: 0, y, animated: true });
+  });
+
+  test('a node in view does not move, and nothing is done when it cannot be measured', () => {
+    const { responder, node } = setup(500, 200);
+    expect(scrollNodeIntoViewport(responder, node, 'start')).toBe(true);
+    expect(responder.scrollTo).not.toHaveBeenCalled();
+    expect(scrollNodeIntoViewport(null, node, 'start')).toBe(false);
+    expect(scrollNodeIntoViewport({ ...responder, getInnerViewRef: undefined }, node, 'start')).toBe(false);
+  });
+
+  test('a panel inside the scroll view can ask for it', () => {
+    const rafSpy = jest.spyOn(global, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 1; });
+    const { responder, node } = setup(3000, 0);
+    let ask;
+    const Panel = () => { ask = React.useContext(ScrollIntoViewContext); return null; };
+    try {
+      render(
+        <KeyboardAwareScrollView ref={(scroll) => { if (scroll !== null) Object.assign(scroll, responder); }}>
+          <Panel />
+        </KeyboardAwareScrollView>,
+      );
+      ask(null, 'start');
+      expect(responder.scrollTo).not.toHaveBeenCalled();
+      ask(node, 'start');
+      expect(responder.scrollTo).toHaveBeenCalledTimes(1);
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
+});

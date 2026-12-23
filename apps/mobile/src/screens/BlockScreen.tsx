@@ -1681,7 +1681,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
                   <View style={styles.slotMain}>
                     <Text style={styles.slotName}>{t.name}</Text>
                     <Text style={styles.slotTarget}>
-                      {SCHEMA_LABEL[t.schemaType]} - {t.slots.length} movements across {new Set(t.slots.map((slot) => slot.dayIndex)).size} day{new Set(t.slots.map((slot) => slot.dayIndex)).size === 1 ? '' : 's'}
+                      {SCHEMA_LABEL[t.schemaType]} - {t.slots.length} {t.slots.length === 1 ? 'movement' : 'movements'} across {new Set(t.slots.map((slot) => slot.dayIndex)).size} day{new Set(t.slots.map((slot) => slot.dayIndex)).size === 1 ? '' : 's'}
                     </Text>
                   </View>
                   <View style={styles.routineActions}>

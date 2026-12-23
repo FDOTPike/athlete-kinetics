@@ -19,6 +19,7 @@ import { useStore, ONBOARDING_STALE_MESSAGE } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot, resetDataMaintenanceLockForTests } from '../../src/state/dataMaintenanceLock';
 import OnboardingScreen from '../../src/screens/OnboardingScreen';
 import { FocusGoalsPanel } from '../../src/components/FocusGoalsPanel';
+import { ScrollIntoViewContext } from '../../src/components/KeyboardAwareScrollView';
 import { makeNodeSqliteDriver } from '../helpers/nodeSqliteOpDriver';
 
 let mockDrivers;
@@ -569,5 +570,23 @@ describe('Onboarding review first-week preview parity with created program', () 
     const plainWeek1Sig = JSON.stringify(plainPreview.plan.sessions.filter((s) => s.week_index === 1));
     const draftWeek1Sig = JSON.stringify(fullDraftPreview.plan.sessions.filter((s) => s.week_index === 1));
     expect(draftWeek1Sig).not.toBe(plainWeek1Sig);
+  });
+});
+
+// Android audit 2026-12-22, finding F-18: the goal form closes on save and the
+// page shrinks, which left the athlete in an unrelated section below.
+describe('F-18: a saved goal stays in view', () => {
+  test('saving brings the confirmation into view with the goal above it; a refused save does not scroll', () => {
+    const intoView = jest.fn();
+    render(<ScrollIntoViewContext.Provider value={intoView}><FocusGoalsPanel /></ScrollIntoViewContext.Provider>);
+    press('profile-goal-add');
+    press('profile-goal-save');
+    expect(intoView).not.toHaveBeenCalled();
+    fillTarget();
+    press('profile-goal-save');
+    expect(screen.getByTestId('focus-goals-message').props.children).toBe('Goal saved.');
+    expect(intoView).toHaveBeenCalledTimes(1);
+    expect(intoView.mock.calls[0][0]).not.toBeNull();
+    expect(intoView.mock.calls[0][1]).toBe('end');
   });
 });

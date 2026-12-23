@@ -1,4 +1,4 @@
-import React, { forwardRef, useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   Keyboard,
   Platform,
@@ -93,6 +93,43 @@ export function resolveFocusedScrollTarget(event: FocusEvent): FocusedScrollTarg
 }
 
 /**
+ * Measures a node against the ScrollView's actual layout viewport. Returns false,
+ * and calls nothing, when either cannot be measured.
+ */
+function measureInScrollView(
+  scrollResponder: ScrollResponder | null,
+  target: HostInstance,
+  onMeasured: (box: { top: number; height: number; scrollY: number; viewportHeight: number }) => void,
+): boolean {
+  const nativeScroll = scrollResponder?.getNativeScrollRef?.();
+  const innerView = scrollResponder?.getInnerViewRef?.();
+  if (
+    nativeScroll == null
+    || innerView == null
+    || typeof scrollResponder?.scrollTo !== 'function'
+    || typeof nativeScroll.measureInWindow !== 'function'
+    || typeof innerView.measureInWindow !== 'function'
+    || typeof target.measureLayout !== 'function'
+  ) {
+    return false;
+  }
+
+  nativeScroll.measureInWindow((_sx, sy, _sw, viewportHeight) => {
+    if (viewportHeight <= 0) return;
+    innerView.measureInWindow((_cx, cy) => {
+      target.measureLayout(
+        innerView,
+        (_left, top, _width, height) => {
+          if (height > 0) onMeasured({ top, height, scrollY: sy - cy, viewportHeight });
+        },
+        () => undefined,
+      );
+    });
+  });
+  return true;
+}
+
+/**
  * Ensures the focused HostInstance fits within the ScrollView's actual layout
  * viewport (accounting for headers above and sticky footers below that native
  * ScrollView.scrollResponderScrollNativeHandleToKeyboard does not subtract).
@@ -104,45 +141,45 @@ export function ensureFocusedInputInViewport(
   target: FocusedScrollTarget,
   clearance: number = theme.space[4],
 ): boolean {
-  if (scrollResponder === null || typeof target === 'number') return false;
-  const nativeScroll = scrollResponder.getNativeScrollRef?.();
-  const innerView = scrollResponder.getInnerViewRef?.();
-  if (
-    nativeScroll == null
-    || innerView == null
-    || typeof scrollResponder.scrollTo !== 'function'
-    || typeof nativeScroll.measureInWindow !== 'function'
-    || typeof innerView.measureInWindow !== 'function'
-    || typeof target.measureLayout !== 'function'
-  ) {
-    return false;
-  }
-
-  nativeScroll.measureInWindow((_sx, sy, _sw, viewportHeight) => {
-    if (viewportHeight <= 0) return;
-    innerView.measureInWindow((_cx, cy) => {
-      const currentScrollY = sy - cy;
-      target.measureLayout(
-        innerView,
-        (_left, topInContent, _width, inputHeight) => {
-          if (inputHeight <= 0) return;
-          const margin = Math.max(0, Math.min(clearance, (viewportHeight - inputHeight) / 2));
-          const inputTopInViewport = topInContent - currentScrollY;
-          const inputBottomInViewport = inputTopInViewport + inputHeight;
-          if (inputBottomInViewport > viewportHeight - margin) {
-            const nextScrollY = Math.max(0, topInContent + inputHeight - (viewportHeight - margin));
-            scrollResponder.scrollTo?.({ x: 0, y: nextScrollY, animated: true });
-          } else if (inputTopInViewport < margin) {
-            const nextScrollY = Math.max(0, topInContent - margin);
-            scrollResponder.scrollTo?.({ x: 0, y: nextScrollY, animated: true });
-          }
-        },
-        () => undefined,
-      );
-    });
+  if (typeof target === 'number') return false;
+  return measureInScrollView(scrollResponder, target, ({ top, height, scrollY, viewportHeight }) => {
+    const margin = Math.max(0, Math.min(clearance, (viewportHeight - height) / 2));
+    const inputTopInViewport = top - scrollY;
+    if (inputTopInViewport + height > viewportHeight - margin) {
+      scrollResponder?.scrollTo?.({ x: 0, y: Math.max(0, top + height - (viewportHeight - margin)), animated: true });
+    } else if (inputTopInViewport < margin) {
+      scrollResponder?.scrollTo?.({ x: 0, y: Math.max(0, top - margin), animated: true });
+    }
   });
-  return true;
 }
+
+export type ScrollAlign = 'start' | 'end';
+
+/**
+ * Brings something the athlete has just caused (a refused save's reason, a saved
+ * item, the next buttons) into view. It moves only when part of it is out of
+ * view: 'start' puts it at the top, 'end' at the bottom with what precedes it.
+ * Returns false when it cannot be measured.
+ */
+export function scrollNodeIntoViewport(
+  scrollResponder: ScrollResponder | null,
+  node: HostInstance,
+  align: ScrollAlign,
+): boolean {
+  const gap = theme.space[4];
+  return measureInScrollView(scrollResponder, node, ({ top, height, scrollY, viewportHeight }) => {
+    if (top >= scrollY && top + height <= scrollY + viewportHeight) return;
+    const y = align === 'start' ? top - gap : top + height - (viewportHeight - gap);
+    scrollResponder?.scrollTo?.({ x: 0, y: Math.max(0, y), animated: true });
+  });
+}
+
+/** For a panel inside a KeyboardAwareScrollView: scrollNodeIntoViewport after the next layout. */
+export const ScrollIntoViewContext = createContext<(node: HostInstance | null, align: ScrollAlign) => void>(
+  () => undefined,
+);
+export const useScrollIntoView = (): ((node: HostInstance | null, align: ScrollAlign) => void) =>
+  useContext(ScrollIntoViewContext);
 
 export function scrollFocusedInputIntoView(
   scrollResponder: ScrollResponder | null,
@@ -202,6 +239,11 @@ const KeyboardAwareScrollView = forwardRef<ScrollView, KeyboardAwareScrollViewPr
         scrollFocusedInputIntoView(scrollRef.current, target, extraScrollHeight);
       });
     }, [extraScrollHeight]);
+
+    const scrollIntoView = useCallback((node: HostInstance | null, align: ScrollAlign): void => {
+      if (node === null) return;
+      requestAnimationFrame(() => { scrollNodeIntoViewport(scrollRef.current, node, align); });
+    }, []);
 
     useEffect(() => {
       // On iOS, KeyboardAvoidingView resolves prefersCrossFadeTransitions()
@@ -276,7 +318,7 @@ const KeyboardAwareScrollView = forwardRef<ScrollView, KeyboardAwareScrollViewPr
         onBlur={handleBlur}
         onLayout={handleLayout}
       >
-        {children}
+        <ScrollIntoViewContext.Provider value={scrollIntoView}>{children}</ScrollIntoViewContext.Provider>
         <View
           testID="keyboard-extra-scroll-space"
           style={{ height: extraScrollHeight }}

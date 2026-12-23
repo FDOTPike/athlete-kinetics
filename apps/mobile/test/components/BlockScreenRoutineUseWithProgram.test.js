@@ -124,3 +124,12 @@ test('#223 review: a pending "Use day" confirmation is cleared when a goal progr
   expect(screen.getByText('Delete')).toBeOnTheScreen();
   expect(freeze).not.toHaveBeenCalled();
 });
+
+test('F-17: a routine with one movement says "1 movement", and with more "movements"', () => {
+  const single = { ...template, routineTemplateId: 6, name: 'One Lift', slots: template.slots.slice(0, 1) };
+  mockState = baseState({ routineTemplates: [template, single] });
+  render(<BlockScreen />);
+  openTemplates();
+  expect(screen.getByText('Linear - 2 movements across 1 day')).toBeOnTheScreen();
+  expect(screen.getByText('Linear - 1 movement across 1 day')).toBeOnTheScreen();
+});

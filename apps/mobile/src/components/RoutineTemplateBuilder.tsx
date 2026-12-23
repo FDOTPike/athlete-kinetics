@@ -6,7 +6,7 @@
  * resolving movement availability via capabilityResolver verdicts, and
  * composing/freezing sessions into planned_session/planned_slot.
  */
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   Alert,
@@ -14,6 +14,7 @@ import {
   findNodeHandle,
   Modal,
   Pressable,
+  type ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -47,6 +48,7 @@ import { useSubViewBack } from '../navigation/navigation';
 import KeyboardAwareScrollView, {
   KEYBOARD_DISMISS_MODE,
   KEYBOARD_TAP_BEHAVIOR,
+  scrollNodeIntoViewport,
 } from './KeyboardAwareScrollView';
 import InfoTip from './InfoTip';
 import {
@@ -175,6 +177,18 @@ function AvailableRoutineTemplateBuilder({
     3: false,
   });
   const [errorText, setErrorText] = useState<string | null>(null);
+  // F-17: Save is several screens below the reason it was refused. Each refusal
+  // brings the reason into view, the same reason included.
+  const [refusedSaves, setRefusedSaves] = useState(0);
+  const formScrollRef = useRef<ScrollView | null>(null);
+  const errorCardRef = useRef<View | null>(null);
+  useEffect(() => {
+    if (refusedSaves === 0) return undefined;
+    const frame = requestAnimationFrame(() => {
+      if (errorCardRef.current !== null) scrollNodeIntoViewport(formScrollRef.current, errorCardRef.current, 'start');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [refusedSaves]);
   const [doseDrafts, setDoseDrafts] = useState<Record<string, string>>({});
 
   // #225: the draft as it was when the builder opened. Any difference, or a
@@ -748,16 +762,21 @@ function AvailableRoutineTemplateBuilder({
     });
   };
 
+  const refuseSave = (reason: string): void => {
+    setErrorText(reason);
+    setRefusedSaves((count) => count + 1);
+  };
+
   const handleSave = (): void => {
     setErrorText(null);
     setDoseDrafts((current) => (Object.keys(current).length === 0 ? current : {}));
     const trimmed = name.trim();
     if (trimmed.length < 1 || trimmed.length > 80) {
-      setErrorText('Template name must be between 1 and 80 characters.');
+      refuseSave('Template name must be between 1 and 80 characters.');
       return;
     }
     if (validSelections.length === 0) {
-      setErrorText('Please select at least one movement for your routine template.');
+      refuseSave('Please select at least one movement for your routine template.');
       return;
     }
     const populatedDays = [...new Set(validSelections.map((selection) => selection.dayIndex))];
@@ -765,11 +784,11 @@ function AvailableRoutineTemplateBuilder({
       (selection) => selection.dayIndex === dayIndex && selection.role === 'major',
     ));
     if (missingMajorDay !== undefined) {
-      setErrorText(`Choose at least one major movement for day ${missingMajorDay}.`);
+      refuseSave(`Choose at least one major movement for day ${missingMajorDay}.`);
       return;
     }
     if (composed.blockers.length > 0) {
-      setErrorText(composed.blockers[0]);
+      refuseSave(composed.blockers[0]);
       return;
     }
 
@@ -782,7 +801,7 @@ function AvailableRoutineTemplateBuilder({
       });
       onSaved?.(saved);
     } catch (e) {
-      setErrorText(e instanceof Error ? e.message : String(e));
+      refuseSave(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -801,14 +820,14 @@ function AvailableRoutineTemplateBuilder({
   }
 
   return (
-    <KeyboardAwareScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <KeyboardAwareScrollView ref={formScrollRef} style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.title}>
         {initialTemplate ? 'Edit Routine Template' : 'Build Routine Template'}
       </Text>
 
       {errorText !== null && (
-        <View style={styles.errorCard}>
-          <Text style={styles.errorText}>{errorText}</Text>
+        <View ref={errorCardRef} style={styles.errorCard} collapsable={false}>
+          <Text style={styles.errorText} accessibilityRole="alert">{errorText}</Text>
         </View>
       )}
 
@@ -1527,6 +1546,10 @@ const styles = StyleSheet.create({
     color: theme.color.textMid,
   },
   roleChip: {
+    minHeight: theme.touch.min,
+    minWidth: theme.touch.min,
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: theme.space[2],
     paddingVertical: theme.space[1],
     borderRadius: theme.radius.chip,
@@ -1546,6 +1569,10 @@ const styles = StyleSheet.create({
     color: theme.color.ink0,
   },
   removeButton: {
+    minHeight: theme.touch.min,
+    minWidth: theme.touch.min,
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: theme.space[2],
     paddingVertical: theme.space[1],
   },
