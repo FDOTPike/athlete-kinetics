@@ -9,6 +9,8 @@ import com.facebook.react.ReactNativeHost
 import com.facebook.react.ReactPackage
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.facebook.react.defaults.DefaultReactNativeHost
+import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
+import com.facebook.react.internal.featureflags.ReactNativeNewArchitectureFeatureFlagsDefaults
 
 class MainApplication : Application(), ReactApplication {
 
@@ -16,8 +18,7 @@ class MainApplication : Application(), ReactApplication {
       object : DefaultReactNativeHost(this) {
         override fun getPackages(): List<ReactPackage> =
             PackageList(this).packages.apply {
-              // Packages that cannot be autolinked yet can be added manually here, for example:
-              // add(MyReactNativePackage())
+              add(BackupCopyPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"
@@ -34,5 +35,20 @@ class MainApplication : Application(), ReactApplication {
   override fun onCreate() {
     super.onCreate()
     loadReactNative(this)
+    if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
+      // RN 0.81 ships live Android fontScale layout invalidation behind this flag.
+      // Preserve every RNOSS_Stable_Android default while turning live font-scale
+      // layout updates on so Fabric re-measures mounted text without a cold restart.
+      ReactNativeFeatureFlags.dangerouslyForceOverride(
+        object : ReactNativeNewArchitectureFeatureFlagsDefaults(newArchitectureEnabled = true) {
+          override fun useFabricInterop(): Boolean = true
+          override fun enableFabricRenderer(): Boolean = true
+          override fun useTurboModules(): Boolean = true
+          override fun useShadowNodeStateOnClone(): Boolean = true
+          override fun enableFontScaleChangesUpdatingLayout(): Boolean = true
+          override fun disableTextLayoutManagerCacheAndroid(): Boolean = true
+        },
+      )
+    }
   }
 }

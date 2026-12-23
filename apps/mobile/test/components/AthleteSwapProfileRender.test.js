@@ -240,10 +240,10 @@ test('ADD ATHLETE: Profile never reads the closed database, then reads the new a
   await mountProfile();
 
   // The QA path, through the real controls.
-  for (let i = 0; i < 7; i += 1) fireEvent.press(screen.getByLabelText('Build 0.1.0'));
+  for (let i = 0; i < 7; i += 1) fireEvent.press(screen.getByLabelText('Build 1.0.0-beta.1'));
   await settle();
   expect(store().advancedToolsUnlocked).toBe(true);
-  fireEvent.press(screen.getByLabelText('Coach mode, 1 athletes, collapsed'));
+  fireEvent.press(screen.getByLabelText('Coach mode, 1 athlete, collapsed'));
   fireEvent.changeText(screen.getByLabelText("New athlete's name"), 'Second');
 
   mockHoldBootRead = true;
@@ -357,6 +357,8 @@ test('after a failed boot, Profile database controls do nothing, and switching b
   expectDatabaseClosed();
 
   // A destructive write reached through ordinary taps.
+  fireEvent.press(screen.getByLabelText('History and data'));
+  fireEvent.press(screen.getByLabelText('Training'));
   fireEvent.press(screen.getByLabelText("Delete the current block and today's state"));
   fireEvent.press(screen.getByLabelText('Confirm delete current block & state'));
 
@@ -387,6 +389,8 @@ test('after a failed boot, Profile database controls do nothing, and switching b
   await settle();
   expect(store().status).toBe('ready');
   expect(store().activeAthleteId).toBe(ATHLETE_A);
+  fireEvent.press(screen.getByLabelText('History and data'));
+  fireEvent.press(screen.getByLabelText('Training'));
   expect(screen.getByLabelText('Bodyweight today in kilograms').props.editable).not.toBe(false);
   expect(screen.getByLabelText('Open your existing activities').props.accessibilityState.disabled).toBe(false);
   expectNoClosedDatabaseRead();

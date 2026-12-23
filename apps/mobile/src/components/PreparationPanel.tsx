@@ -11,6 +11,7 @@
  * Every action passes the revision this render was drawn from, so a second
  * tap on the same button cannot record twice.
  */
+import InfoTip from './InfoTip';
 import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import {
@@ -20,6 +21,7 @@ import {
   preparationDoseUnit,
   preparationEstimateMinutes,
   prescribedAmount,
+  rampItemTitle,
   type PreparationItem,
   type PreparationStage,
 } from '@ak/inference';
@@ -34,6 +36,11 @@ export interface PreparationPanelProps {
   onFinish: (outcome: 'finished' | 'already_warm' | 'skipped', expectedRevision: number) => void;
   /** Stop the whole session. Always reachable from this panel. */
   onStopSession: () => void;
+  /** Android walk (#213): today's working load for the ramped movement, when
+   *  the app knows it (the same load the set card shows). Ramp sets for that
+   *  movement then read in kg, with the percentage as support. Display only:
+   *  the frozen protocol is not changed. Absent or null keeps the percentages. */
+  rampWorkingLoad?: { movementId: number; movementName: string; workingLoadKg: number } | null;
 }
 
 const STAGE_LABEL: Record<PreparationStage, string> = {
@@ -45,7 +52,9 @@ const STAGE_LABEL: Record<PreparationStage, string> = {
 };
 
 const recordedText = (item: PreparationItem | undefined, record: PreparationItemRecord): string => {
-  const unit = item === undefined ? '' : preparationDoseUnit(item.dose) === 'seconds' ? ' seconds' : ' reps';
+  // Walk 2 (W2-11): an item planned "each side" records its change per side too.
+  const side = item !== undefined && 'perSide' in item.dose && item.dose.perSide ? ' each side' : '';
+  const unit = (item === undefined ? '' : preparationDoseUnit(item.dose) === 'seconds' ? ' seconds' : ' reps') + side;
   switch (record.status) {
     case 'pending': return 'Not recorded';
     case 'done': return 'Done as written';
@@ -57,7 +66,7 @@ const recordedText = (item: PreparationItem | undefined, record: PreparationItem
 };
 
 export function PreparationPanel({
-  preparation, onBegin, onRecordItem, onFinish, onStopSession,
+  preparation, onBegin, onRecordItem, onFinish, onStopSession, rampWorkingLoad = null,
 }: PreparationPanelProps): React.JSX.Element {
   const { protocol, items, revision, status } = preparation;
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -103,17 +112,19 @@ export function PreparationPanel({
 
   return (
     <View style={styles.card} testID="preparation-panel" accessibilityLabel="Preparation">
-      <Text style={styles.eyebrow}>PREPARATION</Text>
-      <Text style={styles.title} accessibilityRole="header">Prepare for this session</Text>
+      <View style={styles.preparationHeader}>
+        <Text style={styles.eyebrow}>PREPARATION</Text>
+        <InfoTip term="PREPARATION" />
+      </View>
+      {status !== 'pending' && (
+        <Text style={styles.title} accessibilityRole="header">Prepare for this session</Text>
+      )}
       <Text style={styles.meta} testID="preparation-estimate">
         {`About ${estimate} minute${estimate === 1 ? '' : 's'} · ${protocol.variant === 'standard' ? 'full protocol' : 'short protocol'}`}
       </Text>
       <Text style={styles.status} testID="preparation-status" accessibilityLiveRegion="polite">
         {PREPARATION_STATUS_LABEL[status]}
       </Text>
-      {protocol.basis.map((line) => (
-        <Text key={line} style={styles.body}>{line}</Text>
-      ))}
       {protocol.notes.map((line) => (
         <Text key={line} style={styles.note} accessibilityRole="alert" testID="preparation-note">{line}</Text>
       ))}
@@ -125,6 +136,9 @@ export function PreparationPanel({
         </View>
       )}
 
+      {protocol.basis.map((line) => (
+        <Text key={line} style={styles.body}>{line}</Text>
+      ))}
       <View style={styles.list} accessibilityLabel="Preparation items">
         {protocol.items.map((item, index) => {
           const record = items.find((candidate) => candidate.index === index);
@@ -132,13 +146,19 @@ export function PreparationPanel({
           const current = !finished && status === 'in_progress' && currentIndex === index;
           const editing = editingIndex === index && record.status === 'pending' && !finished;
           const unit = preparationDoseUnit(item.dose);
+          const workingLoadKg = item.dose.kind === 'ramp' && rampWorkingLoad !== null && item.movementId === rampWorkingLoad.movementId
+            ? rampWorkingLoad.workingLoadKg
+            : null;
+          const title = item.dose.kind === 'ramp' && workingLoadKg !== null && rampWorkingLoad !== null
+            ? rampItemTitle(rampWorkingLoad.movementName, item.dose.percentOfWorkingLoad, workingLoadKg)
+            : item.title;
           const step = unit === 'seconds' ? (prescribedAmount(item.dose) >= 120 ? 30 : 5) : 1;
           return (
             <View key={`${item.itemId}:${index}`} style={[styles.item, current && styles.itemCurrent]}
               testID={`preparation-item-${index}`}>
               <Text style={styles.stage}>{STAGE_LABEL[item.stage]}</Text>
-              <Text style={styles.itemTitle} accessibilityRole="header">{item.title}</Text>
-              <Text style={styles.dose} testID={`preparation-item-${index}-dose`}>{describePreparationDose(item.dose)}</Text>
+              <Text style={styles.itemTitle} accessibilityRole="header">{title}</Text>
+              <Text style={styles.dose} testID={`preparation-item-${index}-dose`}>{describePreparationDose(item.dose, workingLoadKg)}</Text>
               {record.status !== 'pending' && (
                 <Text style={styles.recorded} testID={`preparation-item-${index}-recorded`}>
                   {recordedText(item, record)}
@@ -155,25 +175,30 @@ export function PreparationPanel({
                   {!editing && (
                     <View style={styles.actions}>
                       <PrimaryButton label="Done" onPress={() => onRecordItem(index, { status: 'done' }, revision)}
-                        accessibilityLabel={`Mark ${item.title} done as written`}
+                        accessibilityLabel={`Mark ${title} done as written`}
                         testID={`preparation-item-${index}-done`} />
                       <SecondaryButton label="I did it differently" fullWidth onPress={() => openEditor(index, item)}
-                        accessibilityLabel={`Record a different amount or exercise for ${item.title}`}
+                        accessibilityLabel={`Record a different amount or exercise for ${title}`}
                         testID={`preparation-item-${index}-change`} />
                       <SecondaryButton label="Skip this" fullWidth
                         onPress={() => onRecordItem(index, { status: 'skipped', reasonCode: 'athlete_choice' }, revision)}
-                        accessibilityLabel={`Skip ${item.title}`}
+                        accessibilityLabel={`Skip ${title}`}
                         testID={`preparation-item-${index}-skip`} />
                       <SecondaryButton label="It does not feel right" fullWidth
                         onPress={() => onRecordItem(index, { status: 'skipped', reasonCode: 'discomfort' }, revision)}
-                        accessibilityLabel={`Skip ${item.title} because it does not feel right`}
+                        accessibilityLabel={`Skip ${title} because it does not feel right`}
                         testID={`preparation-item-${index}-discomfort`} />
                     </View>
                   )}
                   {editing && (
                     <View style={styles.editor} testID={`preparation-item-${index}-editor`}>
                       <Stepper
-                        label={unit === 'seconds' ? 'Seconds you did' : 'Reps you did'}
+                        label={(() => {
+                          const perSide = 'perSide' in item.dose && item.dose.perSide;
+                          return unit === 'seconds'
+                            ? (perSide ? 'Seconds you did each side' : 'Seconds you did')
+                            : (perSide ? 'Reps you did each side' : 'Reps you did');
+                        })()}
                         value={String(amount)}
                         onDecrement={() => setAmount((value) => Math.max(0, value - step))}
                         onIncrement={() => setAmount((value) => Math.min(3600, value + step))}
@@ -202,7 +227,7 @@ export function PreparationPanel({
                             : { status: 'modified', performedAmount: amount, reasonCode: 'athlete_choice' }, revision);
                           closeEditor();
                         }}
-                        accessibilityLabel={`Save what you did for ${item.title}`}
+                        accessibilityLabel={`Save what you did for ${title}`}
                         testID={`preparation-item-${index}-save`} />
                       <SecondaryButton label="Cancel" fullWidth onPress={closeEditor}
                         accessibilityLabel="Cancel the change" testID={`preparation-item-${index}-cancel`} />
@@ -246,13 +271,14 @@ export function PreparationPanel({
 }
 
 const styles = StyleSheet.create({
+  preparationHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   card: {
-    padding: theme.space[4],
+    padding: theme.space[3],
     borderWidth: 1,
     borderColor: theme.color.line,
     borderRadius: theme.radius.control,
     backgroundColor: theme.color.ink1,
-    gap: theme.space[2],
+    gap: theme.space[1],
   },
   eyebrow: { ...theme.font.eyebrow, color: theme.color.textLow },
   title: { ...theme.font.title, color: theme.color.textHi },
@@ -260,7 +286,7 @@ const styles = StyleSheet.create({
   status: { ...theme.font.label, color: theme.color.textHi },
   body: { ...theme.font.body, color: theme.color.textMid },
   note: { ...theme.font.body, color: theme.color.textHi },
-  list: { gap: theme.space[3], marginTop: theme.space[3] },
+  list: { gap: theme.space[3], marginTop: theme.space[2] },
   item: {
     padding: theme.space[3],
     borderWidth: 1,
@@ -276,7 +302,7 @@ const styles = StyleSheet.create({
   recorded: { ...theme.font.label, color: theme.color.textMid },
   cue: { ...theme.font.cue, color: theme.color.textHi },
   stop: { ...theme.font.label, color: theme.color.textMid },
-  actions: { gap: theme.space[2], marginTop: theme.space[3] },
+  actions: { gap: theme.space[2], marginTop: theme.space[2] },
   editor: { gap: theme.space[2], marginTop: theme.space[3] },
   fieldLabel: { ...theme.font.label, color: theme.color.textMid },
   input: {

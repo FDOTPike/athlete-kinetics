@@ -6,10 +6,14 @@ dist/
 packages/inference/test/.build/
 packages/core-db/test/.build/
 apps/mobile/test/.build/
+tools/rendering/.build/
+tools/rendering/.build-derivation/
 athlete_kinetics.seed.db
 packages/inference/assets/minilm/*.onnx
 packages/inference/assets/minilm/tokenizer.full.json
+packages/inference/assets/safety-reader/*.onnx
 apps/mobile/android/app/src/main/assets/minilm.onnx
+apps/mobile/android/app/src/main/assets/safety_reader.onnx
 apps/mobile/ios/Pods/
 apps/mobile/android/.gradle/
 apps/mobile/android/.kotlin/
@@ -67,3 +71,6 @@ apps/mobile/android/app/src/main/assets/index.android.bundle
 # candidate-manifest generator respects --exclude-standard, so ignoring it
 # keeps the sealed fingerprint free of build products.
 apps/mobile/android/app/src/main/assets/fonts/Archivo.ttf
+
+# Encrypted pikeMethods backups (owner data). Never commit.
+*.pmbak

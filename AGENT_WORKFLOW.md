@@ -41,8 +41,14 @@ migration.
    It must run fully offline (rule 1) and inside the memory ceiling (rule 3).
    It never writes a prescription, a block or a cue; those stay pure TS. No
    model is added to, or swapped in, the runtime without the owner's sign-off
-   on measured evidence. Today the only model shipped is the sentence
-   embedder.
+   on measured evidence. The approved runtime models are the sentence embedder (`minilm.onnx`)
+   and the safety reader (`safety_reader.onnx`, `m10-r15-reader-seed3`,
+   r15/denial-floor). Both use the shared `SerializedOrtScheduler`.
+   The reader identity and release evidence requirements are recorded in
+   the 2026-11-28 entry in `DEVIATION_LOG.md`.
+   Decision record: [initial ruling](https://github.com/FDOTPike/athlete-kinetics/commit/ed051e0bea97bfb8611a3d93e37d90da00f0dd16)
+   and [owner confirmation of the conditions, 2026-10-09](https://github.com/FDOTPike/athlete-kinetics/commit/265cbd3cfb150e477bf88c212d549c1ad8e40927),
+   incorporated by [PR 60](https://github.com/FDOTPike/athlete-kinetics/pull/60).
 3. **Memory**: hard ceiling 536,870,912 B (512 MiB), preferred operating target
    450,000,000 B — ratified 2026-08-24, one ceiling for every supported Android
    and iOS device. Between target and ceiling requires physical-device evidence
@@ -70,20 +76,20 @@ session. Therefore:
   git process is live).
 
 ## 3. The verification loop (nothing ships around it)
-Clean-checkout contract: `npm ci` -> `npm run fetch:embedder` -> `npm run verify:ci`.
+Clean-checkout contract: `npm ci` -> `npm run fetch:embedder` -> `npm run fetch:safety-reader` -> `npm run verify:ci`.
 MERGE gate = `verify:ci` (must be green). RELEASE gate = `verify:release`, which
 adds the ratified memory contract [A] and measured device evidence [D]; CI cannot
 run it because no runner has an authorized device packet. `verify:all` is an alias
 for `verify:release`.
 ```
 npm run typecheck        # first, always
-npm run verify:ci        # 24 gates + preflight + typecheck; semantic+embedder need bootstrap
+npm run verify:ci        # 25 gates + preflight + typecheck; semantic+embedder need bootstrap
 npm run verify:release   # verify:ci + memory contract [A]/[D] + REAL candidate APK (owner-run)
 ```
 verify:ci gates: db, demo, migrations, policy, blocks, autopilot,
 autopilot-counterexamples, biometrics, semantic, embedder, qa-artifact, native-config, store,
 coach, backup, memory-fixtures, progression, pipeline, runner, outcomes,
-preparation, library, coaching-content-generator, components (+ typecheck).
+preparation, library, coaching-content-generator, components, beta-citations (+ typecheck).
 verify:release adds: memory-contract ([A] ratified envelope, [D] measured device
 evidence, [G] evidence provenance — the packet must be re-derivable from its own
 sealed raw logcat/meminfo bytes, closing the fabricated-packet hole Hermes
@@ -146,6 +152,12 @@ Beginner sees/receives ONLY: difficulty = Beginner, OR the ratified
 beginners). Enforced in blockGenerator (hard drop + warning, never an upward
 fill), substitution layers 1/2/3 (via `trainingAge`), and the picker.
 Untagged rows stay eligible (legacy back-compat, byte-identity is gated).
+Per Francis's 2026-11-29 ruling (A3), this difficulty tier ceiling governs
+app-chosen routes (`blockGenerator`, `movementRanking`, automatic `substitution`,
+`seedFreeFormSessionPlan`, and automatic `buildPreparationProtocol`), while
+athlete/coach/physio-selected routes (`selectionOrigin: 'athlete_selected'`)
+admit all difficulty tiers with non-blocking readiness/prerequisite guidelines
+(`MA-01`..`MA-07`).
 
 ## 7. UI freeze (until Francis's pikeMethods template lands)
 Brand: **pikeMethods** (lowercase p, uppercase M), white strong text, sleek

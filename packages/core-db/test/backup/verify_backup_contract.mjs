@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
+import { execFileSync } from 'node:child_process';
 
 const require = createRequire(import.meta.url);
 const backup = require('../.build/backup/index.js');
@@ -38,20 +39,21 @@ const cryptoProvider = {
 const runnerSource = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'migrationRunner.ts'), 'utf8');
 const sentinelTables = [...runnerSource.matchAll(/type: 'table', name: '([^']+)'/g)].map((match) => match[1]);
 const tableNames = [...new Set([...sentinelTables, 'routine_template_contract_cutoff'])].sort();
-assert.equal(tableNames.length, 121, 'live durable inventory must still contain exactly 121 tables');
+assert.equal(tableNames.length, 147, 'live durable inventory must contain exactly 147 tables');
 
 // The supported-schema registry. The current contract is pinned here as
 // literals on purpose (adding a migration must be a conscious act), and the
 // pre-upgrade contract is the EXACT one that shipped: its fingerprint
 // authenticates backups already in the field and must never be edited.
 assert.deepEqual(backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS.map((contract) => [contract.userVersion, contract.migrationSlot, contract.tableCount, contract.objectCount]),
-  [[63, 64, 104, 174], [64, 65, 106, 181], [65, 66, 114, 198], [66, 67, 117, 203], [67, 68, 117, 203], [68, 69, 118, 204], [69, 70, 119, 205], [70, 71, 121, 207]], 'supported schema registry must list every supported contract, oldest first, ending with the current one');
+  [[63, 64, 104, 174], [64, 65, 106, 181], [65, 66, 114, 198], [66, 67, 117, 203], [67, 68, 117, 203], [68, 69, 118, 204], [69, 70, 119, 205], [70, 71, 121, 207], [71, 72, 122, 208], [72, 73, 123, 209], [73, 74, 124, 210], [74, 75, 125, 211], [75, 76, 125, 211], [76, 77, 127, 216], [77, 78, 128, 217], [78, 79, 129, 218], [79, 80, 134, 223], [80, 81, 140, 229], [81, 82, 141, 230], [82, 83, 147, 236]], 'supported schema registry must list every supported contract, oldest first, ending with the current one');
 assert.equal(backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[0].fingerprint, 'f829bcba999b7f125d70c6f2a4053f11bdfe3bbda42781f6ef8ee8e3449590f6',
   'the shipped v63 fingerprint must never change');
 assert.equal(backup.CURRENT_BACKUP_SCHEMA_CONTRACT, backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS.at(-1));
-assert.equal(backup.BACKUP_SCHEMA_USER_VERSION, 70);
-assert.equal(backup.BACKUP_SCHEMA_MIGRATION_SLOT, 71);
-assert.equal(backup.BACKUP_SCHEMA_TABLE_COUNT, 121);
+assert.equal(backup.BACKUP_SCHEMA_USER_VERSION, 82);
+assert.equal(backup.BACKUP_SCHEMA_MIGRATION_SLOT, 83);
+assert.equal(backup.BACKUP_SCHEMA_TABLE_COUNT, 147);
+assert.equal(backup.BACKUP_SCHEMA_OBJECT_COUNT, 236);
 assert.equal(backup.backupSchemaContractFor(63, 64), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[0]);
 assert.equal(backup.backupSchemaContractFor(64, 65), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[1]);
 assert.equal(backup.backupSchemaContractFor(65, 66), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[2]);
@@ -59,7 +61,10 @@ assert.equal(backup.backupSchemaContractFor(66, 67), backup.SUPPORTED_BACKUP_SCH
 assert.equal(backup.backupSchemaContractFor(67, 68), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[4]);
 assert.equal(backup.backupSchemaContractFor(68, 69), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[5]);
 assert.equal(backup.backupSchemaContractFor(69, 70), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[6]);
-assert.equal(backup.backupSchemaContractFor(70, 71), backup.CURRENT_BACKUP_SCHEMA_CONTRACT);
+assert.equal(backup.backupSchemaContractFor(70, 71), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[7]);
+assert.equal(backup.backupSchemaContractFor(71, 72), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[8]);
+assert.equal(backup.backupSchemaContractFor(72, 73), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[9]);
+assert.equal(backup.backupSchemaContractFor(73, 74), backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[10]);
 // 068 changes coaching text only, so it shares the v66 schema fingerprint. The
 // two are still distinct contracts: version and slot identify a backup.
 assert.equal(backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[3].fingerprint, backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[4].fingerprint);
@@ -68,13 +73,24 @@ assert.notEqual(backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[3], backup.SUPPORTED_BA
 assert.notEqual(backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[4].fingerprint, backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[5].fingerprint);
 assert.notEqual(backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[5].fingerprint, backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[6].fingerprint);
 assert.notEqual(backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[6].fingerprint, backup.CURRENT_BACKUP_SCHEMA_CONTRACT.fingerprint);
+assert.notEqual(backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[8].fingerprint, backup.CURRENT_BACKUP_SCHEMA_CONTRACT.fingerprint);
+assert.notEqual(backup.SUPPORTED_BACKUP_SCHEMA_CONTRACTS[9].fingerprint, backup.CURRENT_BACKUP_SCHEMA_CONTRACT.fingerprint);
 assert.equal(backup.backupSchemaContractFor(63, 65), null, 'a version and slot that do not belong together are not a known schema');
-assert.equal(backup.backupSchemaContractFor(71, 72), null, 'a future schema has no contract');
+assert.equal(backup.backupSchemaContractFor(74, 75).userVersion, 74);
+assert.equal(backup.backupSchemaContractFor(75, 76).userVersion, 75);
+assert.equal(backup.backupSchemaContractFor(76, 77).userVersion, 76);
+assert.equal(backup.backupSchemaContractFor(77, 78).userVersion, 77);
+assert.equal(backup.backupSchemaContractFor(78, 79).userVersion, 78);
+assert.equal(backup.backupSchemaContractFor(79, 80).userVersion, 79);
+assert.equal(backup.backupSchemaContractFor(80, 81).tableCount, 140);
+assert.equal(backup.backupSchemaContractFor(81, 82).tableCount, 141);
+assert.equal(backup.backupSchemaContractFor(82, 83), backup.CURRENT_BACKUP_SCHEMA_CONTRACT);
+assert.equal(backup.backupSchemaContractFor(83, 84), null, 'a future schema has no contract');
 assert.equal(backup.backupSchemaContractFor(62, 63), null, 'a schema older than the first backup-capable build has no contract');
 
 const schemaFiles = readdirSync(schemaDirectory).filter((name) => /^0\d\d_.*\.sql$/.test(name) && !name.startsWith('004_')).sort();
 function schemaObjectsOf(db) {
-  return db.prepare("SELECT type,name,tbl_name,coalesce(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger') AND name NOT LIKE 'sqlite_%' ORDER BY type,name").all()
+  return db.prepare("SELECT type,name,tbl_name,coalesce(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger') AND name NOT GLOB 'sqlite_*' ORDER BY type,name").all()
     .map((object) => [object.type, object.name, object.tbl_name, object.sql, object.type === 'table'
       ? db.prepare(`PRAGMA table_info("${object.name.replaceAll('"', '""')}")`).all()
         .map((column) => [column.cid, column.name, column.type, column.notnull, column.dflt_value, column.pk]) : []]);
@@ -112,6 +128,44 @@ function schemaObjectsOf(db) {
   legacy.close();
 }
 
+{
+  // Line endings are not schema. The production runner (compiled here, so
+  // this gate never depends on another gate's build output) must store the
+  // canonical LF statements even when every migration reaches it with CRLF
+  // bytes (a Windows checkout or dev bundle), so the current fingerprint
+  // matches byte-for-byte without any lineage equivalence entry.
+  const runnerBuild = join(import.meta.dirname, '..', '.build', 'backup-runner');
+  execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '--strict', '--target', 'es2020', '--module', 'commonjs',
+    '--lib', 'es2020', '--outDir', runnerBuild, join(import.meta.dirname, '..', '..', 'src', 'migrationRunner.ts')], { stdio: 'inherit' });
+  const runner = require(join(runnerBuild, 'migrationRunner.js'));
+  const runnerDb = (raw) => ({
+    executeSync(sql) {
+      if (/^\s*(SELECT|PRAGMA\s+user_version\s*;?\s*$)/i.test(sql)) return { rows: raw.prepare(sql).all() };
+      raw.exec(sql);
+      return { rows: [] };
+    },
+  });
+  const chainLf = schemaFiles.map((name) => readFileSync(join(schemaDirectory, name), 'utf8'));
+  assert.equal(chainLf.some((sql) => sql.includes('\r')), false, 'checked-in migrations are LF');
+  const installs = {};
+  for (const [label, ending] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+    const raw = new DatabaseSync(':memory:');
+    raw.exec('PRAGMA foreign_keys = ON;');
+    runner.runMigrations(runnerDb(raw), chainLf.map((sql) => sql.replace(/\r?\n/g, ending)));
+    const objects = schemaObjectsOf(raw);
+    const carriageReturns = objects.filter((object) => object[3].includes('\r')).map((object) => object[1]);
+    assert.deepEqual(carriageReturns, [], `a ${label} migration chain must store no carriage return in sqlite_master`);
+    assert.equal(backup.isCurrentBackupSchema(objects, cryptoProvider), true,
+      `a ${label} migration chain run by the production runner must match the current contract exactly`);
+    installs[label] = JSON.stringify(objects);
+    raw.close();
+  }
+  assert.equal(installs.CRLF, installs.LF, 'CRLF and LF chains must produce byte-identical schema objects');
+  assert.deepEqual(backup.KNOWN_LINEAGE_SQL_EQUIVALENTS.map((entry) => [entry.name, entry.lineage]),
+    [['suspension_episode', 'master 1da218d migration 058']],
+    'only the shipped 058 two-lineage table may carry a lineage equivalence');
+}
+
 function makeDatabase(file, label) {
   const db = new DatabaseSync(file);
   for (const name of readdirSync(schemaDirectory).filter((name) => /^0\d\d_.*\.sql$/.test(name) && !name.startsWith('004_')).sort()) {
@@ -140,9 +194,16 @@ function makeDatabase(file, label) {
   db.prepare('INSERT INTO set_record (set_id,session_id,movement_id,set_index,reps,load_kg,rpe,logged_at_ms) VALUES (?,?,(SELECT MIN(movement_id) FROM movement),?,?,?,?,?)').run(7101, 7001, 1, 8, 40, 7, 3);
   db.prepare('INSERT INTO session_skipped_slot (session_plan_slot_id) VALUES (?)').run(7101);
   db.prepare('INSERT INTO set_load_shown (set_id,load_source,shown_load_kg,advisory_kg,advisory_kind) VALUES (?,?,?,?,?)').run(7101, 'manual', null, 42.5, 'onerm');
-  db.exec('PRAGMA user_version=70');
+  db.prepare('INSERT INTO question_log (asked_at, question_text, outcome_kind, glossary_term_id) VALUES (?,?,?,?)').run(4, 'private-question-' + label, 'card', 'RPE');
+  db.prepare("INSERT INTO session_plan_slot (session_plan_slot_id,session_id,slot_index,movement_id,planned_sets,provenance_kind) VALUES (?,?,?,(SELECT MIN(movement_id) FROM movement),?,?)").run(7102, 7001, 1, 2, 'free_form');
+  db.prepare('INSERT INTO session_plan_slot_replacement (session_plan_slot_id, replaced_by_session_plan_slot_id) VALUES (?,?)').run(7101, 7102);
+  db.prepare('INSERT INTO session_feel_extra_reason (session_id, reason_too_heavy, reason_too_light, reason_rested_well) VALUES (?,?,?,?)').run(7001, 1, 0, 0);
+  db.prepare('INSERT INTO session_plan_slot_planned_count (session_plan_slot_id, original_planned_sets) VALUES (?,?)').run(7101, 2);
+  db.prepare('INSERT INTO state_vector_kinestrike (date, ks_foot, ks_strike_count, ks_gct_mean_ms) VALUES (?,?,?,?)').run('2026-09-11', 'L', 42, 238.5);
+  db.prepare('INSERT INTO session_slot_swap_cause (session_plan_slot_id, cause, scope, replaced_movement_id, replaced_by_session_plan_slot_id, recorded_at_ms) VALUES (?,?,?,?,?,?)').run(7101, 'equipment_busy', 'today_only', 1, 7102, 8500);
+  db.exec('PRAGMA user_version=82');
   assert.equal(db.prepare('PRAGMA quick_check').get().quick_check, 'ok');
-  const schemaObjects = db.prepare("SELECT type,name,tbl_name,coalesce(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger') AND name NOT LIKE 'sqlite_%' ORDER BY type,name").all()
+  const schemaObjects = db.prepare("SELECT type,name,tbl_name,coalesce(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger') AND name NOT GLOB 'sqlite_*' ORDER BY type,name").all()
     .map((object) => [object.type, object.name, object.tbl_name, object.sql, object.type === 'table'
       ? db.prepare(`PRAGMA table_info("${object.name.replaceAll('"', '""')}")`).all()
         .map((column) => [column.cid, column.name, column.type, column.notnull, column.dflt_value, column.pk]) : []]);
@@ -158,7 +219,7 @@ function makeDatabase(file, label) {
 function snapshot(athleteId, dbName, bytes) {
   return {
     athleteId, dbName, byteLength: bytes.length, sha256Hex: cryptoProvider.sha256Hex(bytes),
-    userVersion: 70, tableCount: 121, databaseBase64: backup.bytesToBase64(bytes),
+    userVersion: 82, tableCount: 147, databaseBase64: backup.bytesToBase64(bytes),
   };
 }
 
@@ -260,8 +321,8 @@ const archive = {
   backupId: '00112233445566778899aabbccddeeff',
   createdAt: '2026-09-13T05:00:00.000Z',
   sourceAppVersion: '0.1.0',
-  sourceSchemaVersion: 70,
-  sourceMigrationSlot: 71,
+  sourceSchemaVersion: 82,
+  sourceMigrationSlot: 83,
   scope: 'all-athletes',
   restorePolicy: 'replace',
   registry: {
@@ -374,14 +435,20 @@ try {
   );
   await assert.rejects(() => backup.sealBackup(archive, 'too-short', cryptoProvider), /at least 12/);
 
-  const compatible = { readerSchemaVersion: 70, supportedSourceSchemaVersions: [63, 64, 65, 66, 67, 68, 69, 70], readerMigrationSlot: 71, supportedSourceMigrationSlots: [64, 65, 66, 67, 68, 69, 70, 71] };
+  const compatible = {
+    readerSchemaVersion: 82,
+    supportedSourceSchemaVersions: [63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82],
+    readerMigrationSlot: 83,
+    supportedSourceMigrationSlots: [64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83],
+  };
   assert.equal(backup.decideRestore('merge', opened.archive, compatible).code, 'merge_not_supported');
   assert.equal(backup.decideRestore('replace', opened.archive, compatible).recoveryCopyRequired, true);
   assert.equal(backup.decideRestore('replace', opened.archive, { ...compatible, readerSchemaVersion: 69 }).code, 'newer_schema');
   assert.equal(backup.decideRestore('replace', opened.archive, { ...compatible, supportedSourceSchemaVersions: [63, 64, 65, 66, 67, 68, 69] }).code, 'schema_adapter_unavailable');
-  assert.equal(backup.decideRestore('replace', { ...opened.archive, sourceMigrationSlot: 72 }, compatible).code, 'newer_schema');
-  // A supported pre-upgrade archive is restorable; it is not treated as current.
+  assert.equal(backup.decideRestore('replace', { ...opened.archive, sourceMigrationSlot: 84 }, compatible).code, 'newer_schema');
+  // Supported historical pre-upgrade archives (v63/slot 64 and v74/slot 75) remain restorable without being current.
   assert.equal(backup.decideRestore('replace', { ...opened.archive, sourceSchemaVersion: 63, sourceMigrationSlot: 64 }, compatible).ok, true);
+  assert.equal(backup.decideRestore('replace', { ...opened.archive, sourceSchemaVersion: 74, sourceMigrationSlot: 75 }, compatible).ok, true);
 
   // Archive validation is contract-driven and fails closed. A database table
   // count is compared against the count of the schema the archive DECLARES,
@@ -390,9 +457,9 @@ try {
     ...archive, sourceSchemaVersion: version, sourceMigrationSlot: slot,
     databases: archive.databases.map((database) => ({ ...database, userVersion: version, tableCount })),
   });
-  await assert.rejects(() => backup.sealBackup(withSchema(71, 72, 122), password, cryptoProvider),
+  await assert.rejects(() => backup.sealBackup(withSchema(83, 84, 147), password, cryptoProvider),
     (error) => error.code === 'newer_version', 'a future schema must be refused as newer, not as corruption');
-  await assert.rejects(() => backup.sealBackup(withSchema(70, 72, 121), password, cryptoProvider),
+  await assert.rejects(() => backup.sealBackup(withSchema(81, 84, 141), password, cryptoProvider),
     (error) => error.code === 'newer_version');
   await assert.rejects(() => backup.sealBackup(withSchema(63, 65, 104), password, cryptoProvider),
     (error) => error.code === 'unsupported_version', 'a mismatched version/slot pair is not a known schema');
@@ -400,7 +467,7 @@ try {
     (error) => error.code === 'unsupported_version', 'a schema older than the first backup-capable build is refused');
   await assert.rejects(() => backup.sealBackup(withSchema(63, 64, 106), password, cryptoProvider),
     (error) => error.code === 'invalid_archive', 'a v63 archive must carry the v63 table count, not the current one');
-  await assert.rejects(() => backup.sealBackup(withSchema(70, 71, 104), password, cryptoProvider),
+  await assert.rejects(() => backup.sealBackup(withSchema(74, 75, 104), password, cryptoProvider),
     (error) => error.code === 'invalid_archive', 'a current archive must carry the current table count');
   await assert.rejects(() => backup.sealBackup(withSchema(64, 65, 121), password, cryptoProvider),
     (error) => error.code === 'invalid_archive', 'a v64 archive must carry the v64 table count');
@@ -583,8 +650,11 @@ try {
 
   const inventory = readFileSync(join(import.meta.dirname, '..', '..', '..', '..', 'docs', 'audits', 'accessible-coach', 'WO03_DURABLE_DATA_INVENTORY.md'), 'utf8');
   for (const tableName of tableNames) assert.ok(inventory.includes(`\`${tableName}\``), `inventory must list ${tableName}`);
-  assert.match(inventory, /Final live durable tables: 121/);
-  console.log('verify:backup PASS — AES-GCM+scrypt all-athlete physical round trip, 121 tables including activity/support/preparation/focus/goals/sport/resting HR/session feel/skipped slots/shown load, current schema v70, v63-v69 forward-restore contracts, wrong-password/tamper/truncation/KDF cap/nonce/duplicate/compatibility/journal rollback');
+  assert.match(inventory, /Final live durable tables: 125/);
+  assert.match(inventory, /Final live durable tables: 128/);
+  assert.match(inventory, /Final live durable tables: 141/);
+  assert.match(inventory, /Final live durable tables: 147/);
+  console.log('verify:backup PASS — 147 durable tables at schema v82 (slot 083), v63-v81 forward-restore contracts, encryption and compatibility checks');
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

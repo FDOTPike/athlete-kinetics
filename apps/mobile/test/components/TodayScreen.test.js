@@ -16,8 +16,11 @@
  *    button's label would pass while the button navigated to Coach — which is
  *    exactly the bug.
  */
+import { formatAthleteDate } from '../../src/state/athleteDate';
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { describeEmphasisSlot, describeEmphasisSwap } from '../../../../packages/inference/src/programEmphasis';
 import TodayScreen from '../../src/screens/TodayScreen';
 import {
   deriveTodayState,
@@ -336,6 +339,12 @@ describe('adjustments read as English and never overstate', () => {
 // Screen behaviour and ACTION IDENTITY
 // ---------------------------------------------------------------------------
 
+test('Today shows the same athlete-facing calendar format as other dates', () => {
+  render(<TodayScreen />);
+  expect(screen.getByText(formatAthleteDate(TODAY))).toBeOnTheScreen();
+  expect(screen.queryByText(TODAY)).toBeNull();
+});
+
 describe('Today starts the workout directly — no Coach detour', () => {
   test('a planned day offers ONE primary action that calls the production start path', () => {
     // Sol R4 F5: the mock now does what the real store does on success —
@@ -398,7 +407,7 @@ describe('Today starts the workout directly — no Coach detour', () => {
   test('the duration line reports the cap when the athlete has no recorded sessions', () => {
     render(<TodayScreen />);
     expect(screen.getByTestId('today-duration'))
-      .toHaveTextContent('Up to 60 min — the session length you set');
+      .toHaveTextContent('Up to 60 min · 1 exercise');
     expect(mockState.recordedDurationsForFocus).toHaveBeenCalledWith('lower');
   });
 
@@ -406,7 +415,7 @@ describe('Today starts the workout directly — no Coach detour', () => {
     mockState = baseState({ recordedDurationsForFocus: jest.fn(() => [55, 50, 58]) });
     render(<TodayScreen />);
     expect(screen.getByTestId('today-duration'))
-      .toHaveTextContent('About 55 min — your median over 3 recorded sessions like this');
+      .toHaveTextContent('About 55 min — your median over 3 recorded sessions like this · 1 exercise');
   });
 });
 
@@ -423,7 +432,7 @@ describe('Today distinguishes the states rather than calling them all rest', () 
     expect(screen.getByTestId('today-card-rest')).toBeOnTheScreen();
     expect(screen.getByText('Rest day')).toBeOnTheScreen();
     expect(screen.queryByTestId('today-primary-start')).toBeNull();
-    expect(screen.getByTestId('today-next')).toHaveTextContent(/Upper on 2026-07-16/);
+    expect(screen.getByTestId('today-next')).toHaveTextContent(new RegExp(`Upper on ${formatAthleteDate('2026-07-16')}`));
   });
 
   test('an athlete with no program is NOT told to rest', () => {
@@ -511,6 +520,7 @@ describe('Today never manufactures a coaching message', () => {
     });
     render(<TodayScreen />);
     expect(screen.getByTestId('today-adjustments')).toBeOnTheScreen();
+    fireEvent.press(screen.getByLabelText('WHAT CHANGED TODAY'));
     expect(screen.getByTestId('adjust-10')).toBeOnTheScreen();
     expect(screen.getByText('Back Squat — 1 set fewer, effort target eased by 0.5'))
       .toBeOnTheScreen();
@@ -530,6 +540,7 @@ describe('Today never manufactures a coaching message', () => {
       },
     });
     render(<TodayScreen />);
+    fireEvent.press(screen.getByLabelText('WHAT CHANGED TODAY'));
     expect(screen.getByText('Back Squat — effort target raised by 0.5')).toBeOnTheScreen();
     expect(screen.queryByText(/mystery_reason/)).toBeNull();
     expect(screen.queryByText(/Eased|Nudged/)).toBeNull();
@@ -540,6 +551,15 @@ describe('Today never manufactures a coaching message', () => {
     render(<TodayScreen />);
     expect(screen.getByTestId('today-readiness-none')).toBeOnTheScreen();
     expect(screen.queryByText(/\/ 100/)).toBeNull();
+  });
+
+  test('#170: a morning with no row yet says there is no estimate for today yet', () => {
+    mockState = baseState({ vector: null });
+    render(<TodayScreen />);
+    expect(
+      screen.getByText('No estimate for today yet. It builds from logged sessions and any synced telemetry.'),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(/No readiness estimate yet/)).toBeNull();
   });
 });
 
@@ -570,6 +590,68 @@ describe('F3: a stopped day never re-offers the planned workout', () => {
 // Sol R4 F5 — a refused start never navigates
 // ---------------------------------------------------------------------------
 
+describe('an earlier workout the app never closed has a way out (issue 191)', () => {
+  const earlier = (overrides = {}) => ({
+    sessionId: 42,
+    sessionDate: '2026-07-13',
+    loggedSetCount: 0,
+    safetyStop: false,
+    canDiscard: true,
+    ...overrides,
+  });
+
+  test('an earlier workout with logged sets is finished and kept, and cannot be discarded', () => {
+    const finishEarlierSession = jest.fn(() => true);
+    const discardEarlierSession = jest.fn(() => true);
+    mockState = baseState({
+      earlierOpenSessions: [earlier({ loggedSetCount: 3, canDiscard: false })],
+      finishEarlierSession,
+      discardEarlierSession,
+    });
+    render(<TodayScreen />);
+
+    expect(screen.getByText('An earlier workout was never finished')).toBeOnTheScreen();
+    expect(screen.getByText(new RegExp(`${formatAthleteDate('2026-07-13')}.*3 sets logged`))).toBeOnTheScreen();
+    expect(screen.queryByText('Discard empty session')).toBeNull();
+
+    fireEvent.press(screen.getByText('Finish and keep logged sets'));
+    expect(finishEarlierSession).toHaveBeenCalledWith(42);
+    expect(discardEarlierSession).not.toHaveBeenCalled();
+  });
+
+  test('an earlier workout with no logged sets offers Discard, and no finish', () => {
+    const discardEarlierSession = jest.fn(() => true);
+    mockState = baseState({
+      earlierOpenSessions: [earlier()],
+      finishEarlierSession: jest.fn(() => true),
+      discardEarlierSession,
+    });
+    render(<TodayScreen />);
+
+    expect(screen.queryByText('Finish and keep logged sets')).toBeNull();
+    fireEvent.press(screen.getByText('Discard empty session'));
+    expect(discardEarlierSession).toHaveBeenCalledWith(42);
+  });
+
+  test('a safety stop with no sets is never offered for discard', () => {
+    mockState = baseState({
+      earlierOpenSessions: [earlier({ safetyStop: true, canDiscard: false })],
+      finishEarlierSession: jest.fn(() => true),
+      discardEarlierSession: jest.fn(() => true),
+    });
+    render(<TodayScreen />);
+
+    expect(screen.queryByText('Discard empty session')).toBeNull();
+    expect(screen.getByText('Finish and keep the safety stop')).toBeOnTheScreen();
+  });
+
+  test('with no earlier workout open, no such card is shown', () => {
+    mockState = baseState({ earlierOpenSessions: [] });
+    render(<TodayScreen />);
+    expect(screen.queryByText('An earlier workout was never finished')).toBeNull();
+  });
+});
+
 describe('F5: Today opens the workout only after a session actually exists', () => {
   test('a refused start (store sets error, no session) stays on Today and shows why', () => {
     mockState.startSession = jest.fn(() => {
@@ -590,9 +672,405 @@ describe('F5: Today opens the workout only after a session actually exists', () 
     });
     mockState.startSession = jest.fn(() => { mockState.error = 'Refused.'; });
     const onOpenSession = jest.fn();
-    render(<TodayScreen onOpenSession={onOpenSession} />);
-    fireEvent.press(screen.getByTestId('today-stopped-extra'));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      render(<TodayScreen onOpenSession={onOpenSession} />);
+      fireEvent.press(screen.getByTestId('today-stopped-extra'));
+      act(() => { alert.mock.calls[0][2].find((button) => button.text === 'Start').onPress(); });
+    } finally {
+      alert.mockRestore();
+    }
     expect(onOpenSession).not.toHaveBeenCalled();
     expect(screen.getByText('Refused.')).toBeOnTheScreen();
   });
+});
+
+// #165 (walk I-15): an extra session started on one tap of a text link.
+describe('an extra session asks first', () => {
+  test.each([
+    ['completed_today', { blockSessions: [blockSession({ sessionDate: TODAY, completionStatus: 'complete' })] }, 'today-extra-session'],
+    ['stopped_today', { blockSessions: [blockSession({ sessionDate: TODAY, completionStatus: 'halted' })] }, 'today-stopped-extra'],
+  ])('on %s, "Start an extra session?" with Start and Not now; nothing starts before Start', (_label, overrides, controlTestId) => {
+    mockState = baseState(overrides);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      render(<TodayScreen />);
+      fireEvent.press(screen.getByTestId(controlTestId));
+      expect(mockState.startSession).not.toHaveBeenCalled();
+      expect(alert).toHaveBeenCalledTimes(1);
+      const [title, message, buttons] = alert.mock.calls[0];
+      expect(title).toBe('Start an extra session?');
+      // #165: an extra session stopped before any set is logged is discarded.
+      expect(message).toBe('It is unplanned. It is saved as its own session once you log a set.');
+      expect(buttons.map((button) => button.text)).toEqual(['Not now', 'Start']);
+      buttons[0].onPress?.();
+      expect(mockState.startSession).not.toHaveBeenCalled();
+      act(() => { buttons[1].onPress(); });
+      expect(mockState.startSession).toHaveBeenCalledTimes(1);
+    } finally {
+      alert.mockRestore();
+    }
+  });
+});
+
+describe('session-5: empty unplanned starts show the plan-first card instead of starting', () => {
+  test.each([
+    ['unscheduled', { todayPlan: null, block: null, blockSessions: [] }, 'today-adhoc-session'],
+    // #228: a rest day or an overdue day with a planned session to take
+    // forward starts that session instead (see the #228 block below); with
+    // every session finished the free-form path, and this card, remain.
+    ['scheduled_rest', { todayPlan: null, blockSessions: [blockSession({ sessionDate: '2026-07-17', completionStatus: 'complete' }), blockSession({ plannedSessionId: 2, sessionDate: '2026-07-14', completionStatus: 'complete' })] }, 'today-adhoc-session'],
+    ['completed_today', { blockSessions: [blockSession({ sessionDate: TODAY, completionStatus: 'complete' })] }, 'today-extra-session'],
+    ['stopped_today', { blockSessions: [blockSession({ sessionDate: TODAY, completionStatus: 'halted' })] }, 'today-stopped-extra'],
+  ])('on %s when freeFormStartIsEmpty() is true, pressing start shows the inline card, Go to Plan navigates, Cancel closes, and startSession is not called', (_label, overrides, controlTestId) => {
+    const onOpenPlan = jest.fn();
+    mockState = baseState({
+      ...overrides,
+      freeFormStartIsEmpty: () => true,
+    });
+    render(<TodayScreen onOpenPlan={onOpenPlan} />);
+    fireEvent.press(screen.getByTestId(controlTestId));
+    expect(mockState.startSession).not.toHaveBeenCalled();
+    expect(screen.getByText('No session is ready to start')).toBeOnTheScreen();
+    expect(
+      screen.getByText('Open your plan to see your next session.'),
+    ).toBeOnTheScreen();
+
+    fireEvent.press(screen.getByLabelText('Cancel'));
+    expect(screen.queryByText('No session is ready to start')).toBeNull();
+    expect(screen.getByTestId(controlTestId)).toBeOnTheScreen();
+
+    fireEvent.press(screen.getByTestId(controlTestId));
+    fireEvent.press(screen.getByLabelText('Go to Plan'));
+    expect(onOpenPlan).toHaveBeenCalledTimes(1);
+    expect(mockState.startSession).not.toHaveBeenCalled();
+  });
+
+  test('a planned start is unchanged even when freeFormStartIsEmpty() is true', () => {
+    mockState = baseState({ freeFormStartIsEmpty: () => true });
+    render(<TodayScreen />);
+    fireEvent.press(screen.getByTestId('today-primary-start'));
+    expect(mockState.startSession).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('No session is ready to start')).toBeNull();
+  });
+});
+
+describe('#177: Today names the active athlete only in Coach mode', () => {
+  test('with two athletes, Today names the active one', () => {
+    mockState = baseState({
+      athletes: [{ id: 'default', name: 'Default Athlete' }, { id: 'ath-2', name: 'Sam' }],
+      activeAthleteId: 'ath-2',
+    });
+    render(<TodayScreen />);
+    expect(screen.getByTestId('today-active-athlete')).toHaveTextContent('Athlete: Sam');
+  });
+
+  test('with one athlete, Today names no one', () => {
+    mockState = baseState({
+      athletes: [{ id: 'default', name: 'Default Athlete' }],
+      activeAthleteId: 'default',
+    });
+    render(<TodayScreen />);
+    expect(screen.queryByTestId('today-active-athlete')).toBeNull();
+  });
+
+  const heldDecision = () => ({ status: 'held', holdIds: ['h1'] });
+  const twoAthletes = {
+    athletes: [{ id: 'default', name: 'Default Athlete' }, { id: 'ath-2', name: 'Sam' }],
+    activeAthleteId: 'ath-2',
+  };
+
+  test('with two athletes, the held Today screen also names the active one', () => {
+    mockState = baseState({ ...twoAthletes, getTrainingSupportDecision: heldDecision });
+    render(<TodayScreen />);
+    expect(screen.getByTestId('training-support-notice')).toBeOnTheScreen();
+    expect(screen.getByTestId('today-active-athlete')).toHaveTextContent('Athlete: Sam');
+  });
+
+  test('with two athletes, the held Today screen with a safety halt names the active one', () => {
+    mockState = baseState({
+      ...twoAthletes,
+      getTrainingSupportDecision: heldDecision,
+      lastTriage: { kind: 'matched', directive: { halt: true, vector: { coaching_cue: 'Stop and rest.' } } },
+    });
+    render(<TodayScreen />);
+    expect(screen.getByTestId('held-screen-halt-card')).toBeOnTheScreen();
+    expect(screen.getByTestId('today-active-athlete')).toHaveTextContent('Athlete: Sam');
+  });
+
+  test('with one athlete, the held Today screen names no one', () => {
+    mockState = baseState({
+      athletes: [{ id: 'default', name: 'Default Athlete' }],
+      activeAthleteId: 'default',
+      getTrainingSupportDecision: heldDecision,
+    });
+    render(<TodayScreen />);
+    expect(screen.getByTestId('training-support-notice')).toBeOnTheScreen();
+    expect(screen.queryByTestId('today-active-athlete')).toBeNull();
+  });
+});
+
+// #228: "Start a session anyway / now" takes the plan forward: the earliest
+// unfinished session first, else the next planned one, and it says which.
+describe('#228 the off-plan start opens a planned session and says which', () => {
+  test('on a rest day it starts the next planned session', () => {
+    mockState = baseState({
+      todayPlan: null,
+      blockSessions: [
+        blockSession({ plannedSessionId: 1, sessionDate: '2026-07-14', completionStatus: 'complete' }),
+        blockSession({ plannedSessionId: 2, sessionDate: '2026-07-17', focus: 'upper' }),
+        blockSession({ plannedSessionId: 3, sessionDate: '2026-07-18', focus: 'full' }),
+      ],
+      freeFormStartIsEmpty: () => true,
+    });
+    render(<TodayScreen />);
+    const caption = `This starts Friday's upper-body session (${formatAthleteDate('2026-07-17')}), your next planned session.`;
+    expect(screen.getByTestId('today-adhoc-session-caption')).toHaveTextContent(caption);
+    expect(screen.getByTestId('today-adhoc-session')).toHaveAccessibleName(caption);
+    fireEvent.press(screen.getByTestId('today-adhoc-session'));
+    expect(mockState.startSession).toHaveBeenCalledWith(false, 2);
+    expect(screen.queryByText('Nothing to start yet')).toBeNull();
+  });
+
+  test('with a missed session it starts the earliest unfinished one', () => {
+    mockState = baseState({
+      todayPlan: null,
+      blockSessions: [
+        blockSession({ plannedSessionId: 1, sessionDate: '2026-07-13', completionStatus: 'complete' }),
+        blockSession({ plannedSessionId: 2, sessionDate: '2026-07-14', focus: 'lower' }),
+        blockSession({ plannedSessionId: 3, sessionDate: '2026-07-17', focus: 'upper' }),
+      ],
+    });
+    render(<TodayScreen />);
+    const caption = `This starts Tuesday's lower-body session (${formatAthleteDate('2026-07-14')}), the earliest one you have not finished.`;
+    expect(screen.getByTestId('today-adhoc-session-caption')).toHaveTextContent(caption);
+    expect(screen.getByTestId('today-adhoc-session')).toHaveAccessibleName(caption);
+    fireEvent.press(screen.getByTestId('today-adhoc-session'));
+    expect(mockState.startSession).toHaveBeenCalledWith(false, 2);
+  });
+
+  // The ruling covers "Start a session anyway / now" only. After today's
+  // session is stopped or done, the extra session stays the free-form,
+  // unplanned start its label names, even with planned sessions ahead.
+  test.each([
+    ['stopped_today', 'halted', 'today-stopped-extra'],
+    ['completed_today', 'complete', 'today-extra-session'],
+  ])('on %s the extra session stays unplanned and does not take a planned session', (_label, status, controlTestId) => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockState = baseState({
+      blockSessions: [
+        blockSession({ plannedSessionId: 1, sessionDate: TODAY, completionStatus: status }),
+        blockSession({ plannedSessionId: 2, sessionDate: '2026-07-17', focus: 'upper' }),
+      ],
+    });
+    render(<TodayScreen />);
+    expect(screen.queryByTestId(`${controlTestId}-caption`)).toBeNull();
+    fireEvent.press(screen.getByTestId(controlTestId));
+    expect(alert).toHaveBeenCalledWith(
+      'Start an extra session?',
+      'It is unplanned. It is saved as its own session once you log a set.',
+      expect.any(Array),
+    );
+    act(() => { alert.mock.calls[0][2].find((b) => b.text === 'Start').onPress(); });
+    alert.mockRestore();
+    expect(mockState.startSession).toHaveBeenCalledWith();
+  });
+
+  test('with nothing left in the plan it keeps the free-form start and says nothing extra', () => {
+    mockState = baseState({ todayPlan: null, block: null, blockSessions: [] });
+    render(<TodayScreen />);
+    expect(screen.queryByTestId('today-adhoc-session-caption')).toBeNull();
+    fireEvent.press(screen.getByTestId('today-adhoc-session'));
+    expect(mockState.startSession).toHaveBeenCalledWith();
+  });
+});
+
+test('planned card renders compact program identity bar with block sequence, week index, focus and sport on Day 1 (S1-020)', () => {
+  mockState = baseState({
+    vector: null,
+    program: { currentSequenceIndex: 1, plannedBlockCount: 3, status: 'active' },
+    focus: { bundleId: 'beach_muscles', muscles: ['upper_chest', 'biceps', 'triceps'], customised: false, movementControl: false },
+    sport: {
+      sportId: 'grappling_bjj',
+      otherSportName: null,
+      outcomeId: 'stay_available',
+      experienceId: '2_to_5_years',
+      practiceSessionsPerWeek: 2,
+      matchesPerWeek: 0,
+      typicalSessionMinutes: 90,
+      competitionDate: null,
+      revision: 1,
+    },
+  });
+  render(<TodayScreen />);
+  fireEvent.press(screen.getByText('About this plan'));
+  expect(screen.getByTestId('today-program-identity')).toHaveTextContent(
+    'Block 1 of 3 · Week 1 of 4 · Beach muscles: upper chest, biceps, triceps · Brazilian jiu-jitsu',
+  );
+});
+
+test.each(['swap', 'slot'])('planned card tags goal, focus, and frozen sport provenance (%s report line)', (format) => {
+  const sport = { name: 'Football (soccer)', muscles: ['hamstrings'] };
+  const sportLine = format === 'swap'
+    ? describeEmphasisSwap({
+        chosen: 'Nordic Hamstring Curl', instead: 'Leg Curl', muscle: 'hamstrings', origin: 'sport', emphasis: { sport },
+      })
+    : describeEmphasisSlot({
+        chosen: 'Nordic Hamstring Curl', displaced: null, day: 'lower',
+        why: { muscle: 'hamstrings', origin: 'sport' }, emphasis: { sport },
+      });
+  const secondSportLine = describeEmphasisSlot({
+    chosen: 'Seated Row', displaced: null, day: 'upper',
+    why: { muscle: 'lats', origin: 'secondary_sport' }, emphasis: { sport },
+  });
+  mockState = baseState({
+    todayPlan: {
+      plannedSessionId: 1,
+      focus: 'lower',
+      phase: 'accumulation',
+      slots: [
+        slot({ plannedSlotId: 10, movementId: 11, movementName: 'Goblet Squat' }),
+        slot({ plannedSlotId: 11, slotIndex: 1, movementId: 12, movementName: 'Incline Dumbbell Press' }),
+        slot({ plannedSlotId: 12, slotIndex: 2, movementId: 13, movementName: 'Nordic Hamstring Curl' }),
+        slot({ plannedSlotId: 13, slotIndex: 3, movementId: 14, movementName: 'Seated Row' }),
+      ],
+    },
+    blockEmphasis: {
+      blockId: 1,
+      inputs: {
+        focus: { muscles: ['upper_chest'], movementControl: false, description: 'Beach muscles: upper chest' },
+        sport,
+        workload: null,
+        goalMovements: [{ movementId: 11, goalLabel: 'Goblet squat 40 kg for 10' }],
+      },
+      report: {
+        version: 1,
+        applied: [
+          'Incline Dumbbell Press is planned instead of Dumbbell Bench Press: it trains upper chest directly (your focus).',
+          sportLine,
+          secondSportLine,
+        ],
+        omitted: [],
+      },
+    },
+  });
+
+  render(<TodayScreen />);
+  expect(screen.getByTestId('today-slot-provenance-10')).toHaveTextContent('Goal: Goblet squat 40 kg for 10');
+  expect(screen.getByTestId('today-slot-provenance-11')).toHaveTextContent('Your focus');
+  expect(screen.getByTestId('today-slot-provenance-12')).toHaveTextContent('Your Football (soccer) outcome');
+  expect(screen.getByText(/^Seated Row /)).toBeOnTheScreen();
+  expect(screen.queryByTestId('today-slot-provenance-13')).toBeNull();
+});
+
+describe.each(['swap', 'added slot', 'displaced slot'])('R10: frozen provenance (%s)', (format) => {
+  test.each([
+    ['focus', 'Your focus'],
+    ['sport', 'Your Football (soccer) outcome'],
+  ])('tags only the exact movement for %s', (origin, label) => {
+    const chosen = 'Pallof Press With Rotation';
+    const sport = { name: 'Football (soccer)', muscles: ['core'] };
+    const emphasis = { sport };
+    const line = format === 'swap'
+      ? describeEmphasisSwap({ chosen, instead: 'Pallof Press', muscle: 'core', origin, emphasis })
+      : describeEmphasisSlot({
+          chosen, displaced: format === 'displaced slot' ? 'Pallof Press' : null, day: 'upper',
+          why: { muscle: 'core', origin }, emphasis,
+        });
+    mockState = baseState({
+      todayPlan: {
+        plannedSessionId: 1,
+        focus: 'upper',
+        phase: 'accumulation',
+        slots: [
+          slot({ movementName: 'Pallof Press' }),
+          slot({ plannedSlotId: 11, slotIndex: 1, movementId: 12, movementName: chosen }),
+        ],
+      },
+      blockEmphasis: {
+        blockId: 1,
+        inputs: { ...emphasis, focus: null, workload: null, goalMovements: [] },
+        report: { version: 1, applied: [line], omitted: [] },
+      },
+    });
+
+    render(<TodayScreen />);
+    expect(screen.getByText(/^Pallof Press ·/)).toBeOnTheScreen();
+    expect(screen.getByTestId('today-slot-provenance-11')).toHaveTextContent(label);
+    expect(screen.queryByTestId('today-slot-provenance-10')).toBeNull();
+  });
+});
+
+test.each([true, false])('planned movement overlap qualifies for provenance only without frozen emphasis (frozen: %s)', (frozen) => {
+  mockState = baseState({
+    todayPlan: {
+      plannedSessionId: 1,
+      focus: 'lower',
+      phase: 'accumulation',
+      slots: [
+        slot({ plannedSlotId: 10, movementId: 11, movementName: 'Incline Dumbbell Press' }),
+        slot({ plannedSlotId: 11, slotIndex: 1, movementId: 12, movementName: 'Leg Curl' }),
+      ],
+    },
+    movements: [
+      { movement_id: 11, name: 'Incline Dumbbell Press', targetMuscles: ['upper_chest'] },
+      { movement_id: 12, name: 'Leg Curl', targetMuscles: ['hamstrings'] },
+    ],
+    focus: { bundleId: null, muscles: ['upper_chest'], customised: true, movementControl: false },
+    sport: { sportId: 'football_association', otherSportName: null, outcomeId: 'stay_available' },
+    blockEmphasis: frozen ? {
+      blockId: 1,
+      inputs: {
+        focus: { muscles: ['upper_chest'], movementControl: false, description: 'Upper chest' },
+        sport: { name: 'Football (soccer)', muscles: ['hamstrings'] },
+        workload: null,
+        goalMovements: [],
+      },
+      report: { version: 1, applied: [], omitted: [] },
+    } : null,
+  });
+
+  render(<TodayScreen />);
+  if (frozen) {
+    expect(screen.queryByTestId('today-slot-provenance-10')).toBeNull();
+    expect(screen.queryByTestId('today-slot-provenance-11')).toBeNull();
+  } else {
+    expect(screen.getByTestId('today-slot-provenance-10')).toHaveTextContent('Your focus');
+    expect(screen.getByTestId('today-slot-provenance-11')).toHaveTextContent('Your Football (soccer) outcome');
+  }
+});
+
+test('WO03-SOL-02 & WO03-SOL-05: frozen blockEmphasis never leaks later live goal/focus edits onto an active block, and undefined blockSessions does not throw', () => {
+  mockState = baseState({
+    blockSessions: undefined,
+    todayPlan: {
+      plannedSessionId: 1,
+      focus: 'lower',
+      phase: 'accumulation',
+      slots: [slot({ plannedSlotId: 10, movementId: 14, movementName: 'Seated Row' })],
+    },
+    movements: [{ movement_id: 14, name: 'Seated Row', targetMuscles: ['upper_back'] }],
+    focus: { bundleId: null, muscles: ['upper_back'], customised: true, movementControl: false },
+    goals: [{
+      goalId: 'g-later',
+      status: 'active',
+      revision: 1,
+      goal: { specificOutcome: 'New profile goal', metricId: 'load_kg', unit: 'kg', measurementMethod: 'row', baselineKnown: false, baselineValue: null, targetValue: 60, reason: 'test', requestedDeadline: null },
+      observations: [],
+    }],
+    goalMovements: { 'g-later': 14 },
+    blockEmphasis: {
+      blockId: 1,
+      inputs: {
+        focus: { muscles: [], movementControl: false, description: 'Balanced whole body (no extra emphasis)' },
+        sport: null,
+        workload: null,
+        goalMovements: [],
+      },
+      report: { version: 1, applied: [], omitted: [] },
+    },
+  });
+
+  render(<TodayScreen />);
+  expect(screen.queryByTestId('today-slot-provenance-10')).toBeNull();
 });

@@ -681,3 +681,155 @@ adds this entry. Rationale and the options not taken:
 `docs/decisions/SUSPENSION_RPE_RAISE_2026-10-13.md`. Machine-checked in
 verify:autopilot, verify:blocks, verify:store and
 `SuspensionRpeRaise.test.js`.
+
+## 2026-10-31 — Backup import copy failure wording (PR 86)
+
+CodeRabbit thread 4404278406 flagged two new user-facing strings with no ruling
+behind them: `'Safe backup import is unavailable. Update the app before restoring.'`
+in `apps/mobile/src/state/backupStore.ts` and `"The selected backup could not be copied safely."`
+in `apps/mobile/android/app/src/main/java/com/athletekinetics/BackupCopyPackage.kt`.
+The owner asked: can both reuse "The selected backup could not be copied into private app storage."?
+On 2026-10-31 the owner answered: "Yes, reuse it". Both locations now use
+`"The selected backup could not be copied into private app storage."`, and
+"Update the app" was dropped because a missing native module is not always
+caused by an old app.
+
+## 2026-10-31 — A goal program due for review does not block planning (PR 92)
+
+CodeRabbit thread 4428183136 asked whether a `review_due` program should open
+the program editor from "Plan the next block" and "Set up a four-week block",
+or keep the athlete on goal reassessment first. On 2026-10-31 the owner
+answered: "For now dont prompt the athlete". Both buttons open the program
+editor for any program, including `review_due`, as the card's secondary
+button already did. The existing "Reassess goal" card is unchanged. The owner
+also asked for a way to tell when an athlete is off track (for example,
+perceived effort climbing faster than the plan expects, with some allowance
+for normal variation) so the engine can realign the program; that is recorded
+as a separate design question, not built here. Onboarding now tells athletes
+they can change their goals at any time in Athlete Profile (PR 99).
+
+## 2026-10-31 — Beta product decisions: broad holds explained, honest discomfort wording, plan-first empty starts
+
+1. **One held exercise locks the whole Plan tab (safety-4):** "Explain it". Keep the broad hold. Explain it on screen.
+   - **Finding (`safety-4`):** A narrow movement-scoped or activity-scoped hold (`targetKind: 'movement'` or `'activity_*'`) matches `targetKind: 'all_prescription'` in `evaluateTrainingSupport`, placing whole-prescription surfaces (`BlockScreen` and unscheduled `TodayScreen`) on hold.
+   - **What changed:** Added store helper `isBroadHoldFromNarrowScopes` (backed by `healthSupportStore`'s captured holds and `getTrainingSupportDecision`'s `holdIds`) to detect when a held decision on a whole-prescription query comes only from narrow-scope holds (movement or activity scopes, not `all_prescription` and not `unresolved`). When true, `TrainingSupportNotice` renders the additional explanation line (`This note covers specific exercises or activities. The coach cannot yet tell which suggestions it affects, so all suggestions stay on hold.`) after `SUPPORT_HELD_MESSAGE` on `TodayScreen`, `BlockScreen` and `ReadinessScreen`.
+   - **Unchanged boundaries:** Thresholds, hold matching (`sameTarget`), and stops are unchanged pending the clinical review (D10, SC-06, SC-08). Never suggests deleting a note to release suggestions.
+
+2. **The discomfort button promises an alternative it doesn't always give (session-2):** "Honest wording now". Same numbers and same stops; honest labels and feedback. The thresholds wait for the clinical reviewer.
+   - **Finding (`session-2`):** The "Report discomfort" form in `SessionScreen.tsx` labelled its primary button `Find an alternative` below severity 8 and `Stop session` at 8, whereas the store and runner use `EXPERIENCE_SEVERITY` per tier (beginner triage 5 / halt 8, intermediate 4/8, advanced 3/7, elite 3/6).
+   - **What changed:** `SessionScreen.tsx` computes the athlete's halt threshold from `EXPERIENCE_SEVERITY` using the runner's `runnerTierForTrainingAge` mapping. The chips (`Mild` 4, `Moderate` 6, `Stop` 8) and their values are unchanged. The primary button reads `Save report and stop session` at or above the athlete's halt threshold and `Save report` below it; at or above the halt threshold the caption `At this level the session stops for today.` appears under the chips; and after saving, when neither the substitution sheet opened nor the session halted, `Report saved with this session.` is shown where the form was.
+   - **Unchanged boundaries:** Thresholds, hold matching (`sameTarget`), and stops are unchanged pending the clinical review (D10, SC-06, SC-08).
+
+3. **An empty free-form start dead-ends (session-5):** "Plan first". Before an empty session would start, offer Plan or Cancel.
+   - **Finding (`session-5`):** Starting an unplanned (`free_form`) session when there is no plan for today and no eligible prior logged session to repeat created an empty session with no way to add movements on the workout screen.
+   - **What changed:** Factored free-form history seeding in `useStore.ts` into `seedFreeFormSessionPlan` and exported the side-effect-free helper `freeFormStartIsEmpty(): boolean`. Unplanned session entry points (`TodayScreen.tsx`, `BlockScreen.tsx`, and `SessionScreen.tsx`) check `freeFormStartIsEmpty()` first and, when true, show the inline card (`Nothing to start yet` / `There is no plan for today and no earlier session to repeat. Build your plan first.`) with `Go to Plan` and `Cancel` instead of starting an empty session. Already-open empty sessions in `SessionScreen.tsx` now read `No movements are planned yet.` and `Finish this session, then build your plan on the PLAN tab.`.
+   - **Unchanged boundaries:** Thresholds, hold matching (`sameTarget`), and stops are unchanged pending the clinical review (D10, SC-06, SC-08).
+
+## 2026-10-31 — A swap after logged sets keeps them and adds a new row
+
+1. **Owner's ruling (2026-10-31, in chat):**
+   "if its already logged then it means it be executed so dont delete the data , just keep the data ... have the volume / tonnage count (say they dont bench press and swap to db bench, if they did 2 sets , then keep that, but for the swap just blank out the movement (make it like there is a shadow covering it but you can barely see the writting still to show that this movement had been changed but have the user select the number of sets remaining as the new movement set number"
+
+   Asked "a new row in today's session, or a whole new session?", the owner answered: "New row, same session".
+
+2. **What changed (supersedes the earlier `4ceb13f2` in-place replacement rule when at least one set is already logged in the slot):**
+   - **Store and schema:** Migration `073_session_slot_replaced_by.sql` adds the side-car table `session_plan_slot_replacement` (`session_plan_slot_id` primary key, `replaced_by_session_plan_slot_id` `UNIQUE`, both foreign keys `ON DELETE CASCADE`, and a CHECK that a slot cannot replace itself). `session_plan_slot` gets no new column: `ALTER TABLE ... ADD COLUMN` cannot be re-applied when self-heal replays the chain (`verify_migrations.mjs` replays it twice). It is wired through `migrations.ts`, the `migrationRunner.ts` sentinel, `schemaContract.ts`, `MIGRATION_LINEAGE.json`/`.md` and the database, migration and backup verifiers. When at least one set is already logged in the slot, both `swapMovement` (`applyRegression` → `swapMovement`) and `applyDaySwap` validate the athlete-chosen replacement set count as an integer from 1 to 6 (refusing anything else without writing), shift later `session_plan_slot.slot_index` rows up by one in descending order inside the same transaction, insert a new `session_plan_slot` row at `slot_index = original + 1` carrying the replacement movement and the same provenance, target, RPE, source planned slot, override load/reason, and `original_movement_id` as the in-place swap, set the original row's `planned_sets` to the count the runner keeps for it (the logged rows when there is no runner), insert one `session_plan_slot_replacement` link row, and advance the runner (`replaceSlotAfterLoggedSets`) so the original slot finishes at that count and `slotIndex`/`setIndex` point at set 1 of the new slot (while still applying `SUBSTITUTE`). The empty-session discard and the training-data reset delete the link rows explicitly. Restart (`restoreRunnerCheckpoint` and store boot/resume) reproduces the same state.
+   - **Choosing the set count (`SessionScreen.tsx`):** When the current slot has at least one logged set, selecting a day-swap option or an easier variant in the substitution sheet opens the set-count picker (`Sets of {new movement name}`, caption `{n} logged {set|sets} of {original movement name} {is|are} kept.`, chips `1` to `6` with preselected value `clamp(plannedSets - loggedSets, 1, 6)` and accessibility labels `{k} {set|sets} of {new movement name}`) before applying the swap on confirm; cancel/close changes nothing.
+   - **The shaded row (`SessionScreen.tsx`):** Any slot row with `replacedBySessionPlanSlotId !== null` renders at `opacity: 0.4`, keeps its movement name and logged set values readable, shows `Swapped for {new movement name} · {n} {set|sets} logged`, is not selectable as the current slot, and has an accessibility label starting with `Swapped for {new movement name}`. The completion screen and summary list both the original row (with its logged sets) and the new row (with its own).
+
+3. **What did not change:**
+   - Logged sets in `set_record` are never deleted, moved, or re-attributed; they continue counting toward volume and tonnage.
+   - When no set is logged in the slot, both `swapMovement` and `applyDaySwap` remain in-place on the existing `session_plan_slot` row and the substitution sheet behaves exactly as before.
+   - Future slot disposition (`planned_slot_disposition = 'swapped'`) for day swaps continues to be written inside the same transaction.
+   - Every hold and hard stop stays as it is: swaps still go through `requireTrainingSupport`, the access check, and `permittedForProfile` unchanged.
+
+## 2026-11-05 — A halt row with no matched entry: the in-session Stop day halt (#179)
+
+1. **Ruling (2026-11-05):** "a Stop reached through 'Report discomfort' sets the day halt that a Plan report at halt level sets: every start is blocked today and every screen shows the halt. A manual 'Stop session' does not halt the day." Decision record: `docs/decisions/IN_SESSION_STOP_DAY_HALT_2026-11-05.md` (PROPOSED).
+2. **The deviation in the halt data model:** until now every `subjective_report` row with `halt = 1` had a matched phrase entry, and `computePrescription` read only rows with `matched_entry_id IS NOT NULL`. A Stop-level in-session report is a region and a severity, not matched text, so its halt row has `matched_entry_id = NULL`. `computePrescription` now reads those rows too and applies them as a recorded halt under one fixed in-app entry (`SESSION_REPORT_STOP_ENTRY`, `apps/mobile/src/state/sessionReportStop.ts`), and sets that halt even when there is no readiness vector. A NULL-match row with `halt = 0` is still a rejected report kept for curation; only `halt = 1` rows are read as a halt.
+3. **Not changed:** no migration (the 005 schema already allows the row), no change to `phrase-codebase.json`, the keyword layer, the severity gate, `EXPERIENCE_SEVERITY`, the runner or `derivePrescription`.
+
+## 2026-11-21 — Stream 2 safety reader core (`m10-r15-reader-seed3`, `r15/denial-floor`) staged behind PR 1/3 (unwired library code)
+
+1. **Owner authorization & staged rollout (2026-11-21):**
+   - Policy selection (`r15/denial-floor` on `m10-r15-reader-seed3`) authorized 2026-11-21; single sealed holdout evaluation authorized 2026-11-21 with `overlapDisposition = "document"` for three disclosed train-to-train matches (`0` matches against `dev` or the Ask bank); staged separate PR rollout directed 2026-11-21.
+   - **Shipped runtime boundary (`AGENT_WORKFLOW.md` §1.2):** PR #386 (PR 1/3) adds only pure, unwired inference library modules (`denialGrammar.ts`, `safetyReader.ts`, shared `SerializedOrtScheduler` in `onnxEmbedder.ts`, and `verify_safety_reader.mjs`). **Today the sentence embedder remains the only model shipped in the mobile runtime.** One existing wrapper failure-path behavior changes in PR 1/3: `createLazySingleFlightEmbedder` (`onnxEmbedder.ts`, used by `apps/mobile/src/inference/deviceEmbedder.ts` with a private `SerializedOrtScheduler`) now latches its scheduler fail-closed after an unconfirmed native session disposal rejection (preventing a leaked native session from co-residing with a newly allocated session) and isolates throwing `onEvent` lifecycle sinks from session disposal and latch state. Enabling `m10-r15-reader-seed3` in `apps/mobile` remains gated on PR 2 (immutable asset delivery, native staging, and packaging verifiers) and PR 3 (mobile store wiring, native parity, recalculated `tools/memory-audit/budget.json` envelope with physical-device RAM evidence, and explicit Owner merge of PR 3).
+
+2. **Measured sealed-holdout evidence (external ML lab benchmark; not part of this repository):**
+   - Lock `gate_lock.json` SHA-256 `cffb0dfbb8608cf83b8c04bbcde3e24f198dfa5a030ab45fcb74a1b8d4b8da47`, reader `reader_quantized.onnx` (`22,881,187` B, SHA-256 `a0fa76e40e10246a9caf9d1be463b72b34f03174c68b017d6673fe9f165cb5cf`), pre-holdout lock audit `sol_independent_lock_audit_v3.txt` (`00128588...`, `findings=0`), aggregate result `sealed_result.json` (`de5fcec4...`), independent aggregate audit `sol_post_holdout_audit.txt` (`d2071d04...`), operator aggregate-only exit capture `sealed_run_exit_capture.txt` (`699ee09a...`, `sealed_exit=0`).
+   - Sealed holdout aggregate (`n = 555` unseen notes, Node ORT `1.26.0`, `batchSize = 1`): `verdict: IMPROVED`, `meetsCriteria: true`, safety recall `212/372 (57.0%) -> 331/372 (89.0%)` (`+119`), required floor `179/372 -> 306/372` (`+127`), true halts `63/159 -> 124/159` (`+61`), `0` newly below shipped floor, `87/87` shipped halts retained, `31/31` keyword halts retained (baseline `29/31`), weighted cost `538.0 -> 239.5` (`-55.5%`, `129` better / `11` worse, exact McNemar `p = 1.06e-26`), MCC `0.2356 -> 0.5485`.
+   - **Disclosed alert trade-offs:** benign false alarms `57/179 (31.8%) -> 65/179 (36.3%)` (`+8`), benign halts `19/179 (10.6%) -> 24/179 (13.4%)` (`+5`), and restriction-to-halt escalations `3/213 (1.4%) -> 19/213 (8.9%)` (`+16`, zero penalty in the locked cost function).
+
+3. **Harmless-denial non-halt exception (`combineDenialFloor`):**
+   - When the safety reader is **available** (`readerPrediction !== null`) and no halt is active (`level(floor) < 2`), an exact anchored whole-sentence symptom denial (`isHarmlessDenial(text)`, max `200` chars, max `4` clauses, danger-sign body parts `chest`/`head`/`rib` excluded from cleared-up shapes) suppresses a non-halt restriction floor and reader alert to `null`. Shipped halts and keyword halts (`level(floor) === 2`) are never suppressed.
+   - When the safety reader is **unavailable** (`readerPrediction === null`), `combineDenialFloor` does not apply denial suppression and returns the exact shipped result (`normalizeActionable(shippedEntry)`) unchanged.
+   - Never invents user-facing copy or severity coefficients: reader predictions map strictly onto existing non-no-op entries in `phrase-codebase.json`.
+
+4. **Authority:** proposed per Owner's 2026-11-21 staged-PR direction; takes effect for the unwired inference library core upon Owner's merge of PR #386. Runtime ship enablement in `apps/mobile` is NOT authorized by this entry alone and requires separate Owner merge of PR 2 and PR 3 with physical-device evidence.
+
+## 2026-11-21 — Stream 2 safety reader asset delivery & packaging verifiers staged behind PR 2/3 (mobile bundle stays single-model)
+
+1. **Owner hosting decision & PR 1/3 merge record (2026-11-21):**
+   - Owner authorized merging PR #386 (`fc770dae` -> `claude/release-integration` merge `b6ceee70c7b7a9afd793968e8ca15ba17704b572`) while documenting the active global upstream TLS certificate hostname mismatch on `download.onnxruntime.ai` (`curl: (60)` / `SEC_E_WRONG_PRINCIPAL`) during macOS `pod install`.
+   - Owner selected public GitHub Release asset hosting on `FDOTPike/athlete-kinetics` for `reader_quantized.onnx`: release tag `ml-reader-m10-r15-s3` (release ID `453586297`, prerelease, target commit `b6ceee70c7b7a9afd793968e8ca15ba17704b572`), asset ID `775095775`, exact size `22,881,187` B, exact SHA-256 `a0fa76e40e10246a9caf9d1be463b72b34f03174c68b017d6673fe9f165cb5cf`.
+
+2. **Shipped runtime boundary (`AGENT_WORKFLOW.md` §1.2) preserved in PR 2/3:**
+   - PR 2/3 adds `scripts/safety-reader-integrity.mjs`, `scripts/fetch-safety-reader.mjs`, `scripts/stage-native-safety-reader.mjs`, `packages/inference/test/verify_safety_reader_integrity.mjs` (including live `onnxruntime-node` co-scheduled execution in `verify:semantic`), preflight/CI cache+fetch steps, and bidirectional APK asset verification in `tools/verify_qa_artifact.mjs`.
+   - **Mobile app bundles (`app-qa.apk`, release AAB, and `AthleteKinetics.app`) remain single-model (`minilm.onnx` only) in PR 2/3.** `tools/verify_qa_artifact.mjs` explicitly rejects any undeclared `assets/safety_reader.onnx` when `manifest.safetyReader` is absent, while requiring exact ratified metadata, byte size (`22,881,187` B), and SHA-256 (`a0fa76e4...`) once PR 3 declares and wires the safety reader with physical-device RAM evidence and Owner re-ratification of `tools/memory-audit/budget.json`.
+
+## 2026-11-22 — Stream 2 mobile safety reader runtime wiring & dual-model native staging (PR 3/3 — held on merge pending physical USB Android evidence & budget ratification)
+
+1. **Owner authorization & merge-hold boundary (2026-11-22):**
+   - Owner authorized merging PR #388 (`1045d9a8` -> `claude/release-integration` merge `fb539d06c7608b703f0b18479c8f4d23c1d04e61`) and opening PR 3/3 on its own branch while **holding merge** until physical USB Android memory/lifecycle evidence (`tools/device-validation/validate.mjs` / `tools/memory-audit/meminfo_harness.mjs`) is captured on the built `app-qa.apk` and the Owner explicitly ratifies `tools/memory-audit/budget.json` + `AGENT_WORKFLOW.md` §1.2 runtime sign-off.
+
+2. **Runtime & packaging invariants wired in PR 3/3:**
+   - `apps/mobile/src/inference/deviceOrtScheduler.ts`, `deviceEmbedder.ts`, and `deviceSafetyReader.ts` share one process-wide `SerializedOrtScheduler` across readiness triage, Glossary Question Box, and the safety reader so at most one native C++ `InferenceSession` resides in mobile RAM at any instant, latching fail-closed across both models on any disposal rejection.
+   - `apps/mobile/src/state/useStore.ts` (`reportSubjective`) routes subjective reports through pure `resolveReportWithSafetyReader`, preserving `resolveReport(raw, semantic)` verbatim when the reader is absent or fails, preserving uncontested `positive-strong` acknowledgments, suppressing harmless denials, and escalating reader-detected safety hazards inside the athlete data-mutation lease.
+   - `apps/mobile/android/app/build.gradle`, `tools/verify_qa_artifact.mjs` (`requireSafetyReader = !fixtureMode`), `apps/mobile/ios/AthleteKinetics.xcodeproj/project.pbxproj`, `tools/inspect_ios_safety_reader.mjs`, `apps/mobile/src/diagnostics/nativeSmoke.ts`, `tools/ios_simulator_smoke.sh`, and `.github/workflows/ci.yml` stage and gate `safety_reader.onnx` (`22,881,187` B, SHA-256 `a0fa76e40e10246a9caf9d1be463b72b34f03174c68b017d6673fe9f165cb5cf`) fail-closed on both platforms, while `tools/memory-audit/lifecycle_correlator.mjs` correlates co-scheduled `[embedder-lifecycle]` and `[safety-reader-lifecycle]` telemetry.
+
+3. **Owner ratification of CI safety-reader materialization with `GITHUB_TOKEN` (2026-11-21 / 2026-11-22):**
+   - Owner ratified running `npm run fetch:safety-reader` with `GITHUB_TOKEN` in scope in `.github/workflows/ci.yml` to materialize the hash-pinned release asset `775095775` (`reader_quantized.onnx`, `22,881,187` B, SHA-256 `a0fa76e40e10246a9caf9d1be463b72b34f03174c68b017d6673fe9f165cb5cf`) from `FDOTPike/athlete-kinetics@ml-reader-m10-r15-s3` (target commit `b6ceee70c7b7a9afd793968e8ca15ba17704b572`).
+   - Scope as present in `.github/workflows/ci.yml`: the `verify` job ("Fetch safety reader assets"), the `android-apk` job ("Stage safety reader model into Android assets", which then runs `node scripts/stage-native-safety-reader.mjs apps/mobile/android/app/src/main/assets/safety_reader.onnx --required`), and the `ios-simulator` job ("Fetch safety reader assets"). Each of these steps sets `GITHUB_TOKEN: ${{ github.token }}` in its own step `env` only, after a model cache step keyed on `hashFiles('scripts/safety-reader-integrity.mjs')`.
+   - `scripts/fetch-safety-reader.mjs` uses the token only as the `Authorization` header for the asset download; acceptance of cached, existing, and downloaded bytes is decided by the exact size and SHA-256 in `scripts/safety-reader-integrity.mjs` (`verifySafetyReaderFile` / `installVerifiedSafetyReader`), not by the token or release metadata.
+
+## 2026-11-28 - On-device safety reader alongside the sentence embedder
+
+The product owner authorizes `safety_reader.onnx` (`m10-r15-reader-seed3`,
+r15/denial-floor, 22,881,187 bytes, SHA-256
+`a0fa76e40e10246a9caf9d1be463b72b34f03174c68b017d6673fe9f165cb5cf`)
+alongside `minilm.onnx` for offline interpretation of athlete reports.
+Both models use the shared `SerializedOrtScheduler`. Deterministic
+TypeScript retains authority over prescriptions, blocks, progression,
+substitution and cues.
+
+The dual-model budget envelope remains 471,936,000 bytes. The preferred
+operating target remains 450,000,000 bytes and the hard ceiling remains
+536,870,912 bytes. Release promotion requires a fresh dual-model
+`meminfo_harness` run on a physical Pixel 9 Pro using `app-qa.apk` from
+the final candidate HEAD, a sealed evidence manifest and `verify:release`
+exit 0. Record explicit review of any peak above the preferred target.
+
+Wireless ADB is authorized for the physical Pixel 9 Pro memory run. USB
+validation remains NOT VERIFIED. Authenticated run-04 evidence from
+`53c3f881` may satisfy the memory-evidence condition for merging #389
+into `claude/release-integration` when its provenance establishes the
+same model pair and relevant runtime configuration. If that evidence is
+unusable, hold #389 until fresh qualifying evidence is available.
+Release promotion requires the final candidate's own sealed evidence
+and a successful `verify:release` against its live candidate manifest.
+Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
+
+## 2026-11-29 — Movement Autonomy, Grip/Stance Presets, Class Warm-Ups & Post-Session Core Finishers (A3, A4)
+
+1. **Movement Autonomy (`selectionOrigin: 'athlete_selected'`):**
+   - App-chosen routes (`blockGenerator.ts`, `movementRanking.ts`, automatic `substitution.ts`, `seedFreeFormSessionPlan`, and automatic `buildPreparationProtocol`) keep `isDifficultyAllowed` (`Beginner` / `Intermediate` / `Advanced`) strictly enforced.
+   - Athlete-, coach-, and physio-selected routes (`RoutineTemplateBuilder`, manual session additions/swaps, warm-up presets, and `custom_physio`) admit movements across all difficulty tiers (`selectionOrigin: 'athlete_selected'`) when equipment and safety checks clear, surfacing non-blocking readiness and prerequisite benchmarks (`MA-01`..`MA-07` in `packages/inference/src/movementAutonomyAndGrips.ts`) instead of hard locks.
+   - `custom_physio` warm-up items precede tier and automated niggle heuristics and always carry `PREHAB_STOP_RULE`.
+
+2. **Grip & Stance Presets (`athlete_movement_grip_stance`):**
+   - Migration `083_warmup_presets.sql` adds `athlete_movement_grip_stance` (`movement_id PRIMARY KEY`, `grip_preset`, `stance_preset`) for Front Squat family (`8`, `205`, `208`), anterior squat holds (`14`, `48`, `81`), and back squat variants (`1`, `38`, `123`, `140`, `299`), leaving the canonical `MovementPreview` artwork unchanged alongside `GS-01`..`GS-07` cue copy.
+
+3. **Lift-Class Priority Warm-Ups, Tight-Area Conditioning & Post-Session Core Finishers (`athlete_conditioning_preference`):**
+   - Migration `083_warmup_presets.sql` adds `athlete_conditioning_preference` (`profile_id = 1`, `tight_hips`, `tight_shoulders`, `tight_core`, `include_post_session_core_finisher`), preserved across `resetTrainingData` and encrypted backups.
+   - Multi-lift sessions run one `120s` pulse raiser, deduplicated top-priority lift-class drills, lift-complementary conditioning add-ons (`Plank` + `Side Plank` on Squat/Deadlift vs `Reverse Plank` on Bench), and `preferLoadedAnchor` ramp sets.
+   - High-demand trunk finishers (`Supine GHD Hold` `2×20–30s`, automatically down-scaled to `1×10–15s` when Squat and Deadlift share a session) surface post-session (`CF-01`..`CF-04`) for Intermediate+ athletes (or Beginner opt-in), never inside the pre-session warm-up.

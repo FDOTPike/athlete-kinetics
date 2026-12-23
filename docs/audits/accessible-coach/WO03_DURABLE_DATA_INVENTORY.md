@@ -2,7 +2,7 @@
 
 Date: 2026-09-13
 Originally frozen at `87624d9e43189ddd87db317e24d4379ef5a13fae`; updated by the Accessible Coach integration candidate.
-Live chain (release integration, 2026-10-04): migration files through `070`; `004` is a parameterized materializer, not a migration. The migration array therefore has 69 entries and a fully migrated database reports `PRAGMA user_version = 69` (backup contract v69, 119 tables). Slot `064` is the product-ratified neutral activity/support capture contract; it contains no executable clinical limit or screening schema. When first frozen, the chain ended at `064` (`user_version = 63`).
+Live chain (release integration, 2026-10-04): migration files through `069`; `004` is a parameterized materializer, not a migration. The migration array therefore has 68 entries and a fully migrated database reports `PRAGMA user_version = 68` (backup contract v68, 118 tables). Slot `064` is the product-ratified neutral activity/support capture contract; it contains no executable clinical limit or screening schema. When first frozen, the chain ended at `064` (`user_version = 63`).
 
 ## Discovery result and candidate disposition
 
@@ -21,7 +21,7 @@ The candidate closes those gaps with authenticated AES-256-GCM/scrypt containers
 
 `backup_preferences.json` stores only the timestamp of the last portable backup whose OS save action returned success. It is operational UI state, is not athlete data, and is not part of the portable archive. The private `pikeMethods-recovery-current.pmbak`, restore journal, operation markers, rollback copies, and incoming files are recovery machinery rather than portable payload. Temporary plaintext snapshots exist only under narrowly named app-private cache directories (`ak-backup-<32 lowercase hex characters>`) and are cleaned on every reachable path; matching abandoned directories are swept before normal boot. Passwords, derived keys, decrypted archives, and private support prose are never written to diagnostics or metadata.
 
-## Final live durable tables: 119
+## Final live durable tables: 118
 
 The inventory comes from the complete migration chain and the recovery sentinels. Temporary replacement tables and the superseded `user_profile` table are listed separately below.
 
@@ -100,7 +100,7 @@ These tables collectively carry goal/program state, generated schedule, routine 
 
 These tables are athlete-owned health/schedule information. The candidate includes the complete graph inside each physical SQLite snapshot, authenticates it before it becomes shareable, and verifies the real migration-chain schema before restore. Restore preview is generated only after successful authentication and intentionally exposes no support-note prose.
 
-### Native workout history, execution checkpoints, preparation, and outcomes (17)
+### Native workout history, execution checkpoints, preparation, and outcomes (16)
 
 - `session`
 - `set_record`
@@ -116,7 +116,6 @@ These tables are athlete-owned health/schedule information. The candidate includ
 - `session_preparation` — the frozen, versioned movement-preparation protocol of one live session and its truthful outcome (065).
 - `session_preparation_item` — per-item prescribed dose, what was actually performed, substitution and extra-work flag (065). Never a `set_record` row.
 - `session_outcome`
-- `session_feel` — how a finished session went (as planned, harder, easier, stopped early) and why, as tapped by the athlete on the completion screen; one row per session, correctable, never read by an engine (070). The typed note beside it is `session_note`.
 - `capability_session_evidence`
 - `return_checkin_ack`
 
@@ -175,7 +174,7 @@ These rows are bundled/reference data rather than athlete-authored data. The can
 
 ## Non-table schema objects and superseded intermediates
 
-- Views `v_readiness_inputs` and `v_training_daily_all` contain no independent rows. Physical snapshots retain their definitions with the database, while the restore schema contract deliberately fingerprints the 205 durable table/index/trigger objects.
+- Views `v_readiness_inputs` and `v_training_daily_all` contain no independent rows. Physical snapshots retain their definitions with the database, while the restore schema contract deliberately fingerprints the 204 durable table/index/trigger objects.
 - Indexes and triggers are schema/invariant objects, not independent data sets. They are nevertheless included by the physical snapshot and verified exhaustively because omitting or mutating them could weaken restored invariants.
 - `user_profile` is created by 006, copied into `athlete_profile`, and dropped by 007; it is not live.
 - `movement_equipment_v049`, `movement_role_eligibility_v052`, `routine_template_slot_v052`, and `planned_slot_autopilot_061` are migration replacement tables renamed into their final names; their temporary names are not live data classes.
@@ -202,3 +201,68 @@ The two tables belong with "Native workout history, execution checkpoints, prepa
 - `set_load_shown` — what the load entry was seeded with for a logged set (a load, a blank field or zero) and where the seed came from, with any advisory beside it; no row for a set logged earlier or without a seed; never read by an engine (071).
 
 Both are athlete-owned records and are included in a backup and removed by a training-data reset like the rest of that group.
+
+## Update 2026-10-28 - migration 072 (question log)
+
+Final live durable tables: 122 (the 121 above, and `question_log`). The migration array has 71 entries through slot `072`, so `PRAGMA user_version = 71`. The current backup contract fingerprints 208 durable table/index/trigger objects; all earlier schema contracts remain registered unchanged.
+
+`question_log` stores the local question text, asked-at time, outcome kind, and nullable glossary term id. It is record-only and is not read by training decisions. It stays in the athlete database, travels only in the existing encrypted physical backup, survives forward restoration and migration replay, and is cleared by Reset training data. No automatic transfer is added.
+
+## Correction 2026-10-29 — distinguish migrations 070 and 071
+
+The original inventory above is restored to its release-integration record through `069`: 68 migration-array entries, `user_version = 68`, 118 durable tables, 16 native workout/history tables, and 204 fingerprinted table/index/trigger objects. The October 13 note's phrase "Everything above ... through migration `070`" describes an earlier in-place edit, not that restored historical baseline.
+
+Migration `070` adds `session_feel` to the native workout/history group: 69 array entries, `user_version = 69`, backup contract v69, 119 tables, 17 in that group, and 205 fingerprinted objects. Migration `071` adds `session_skipped_slot` and `set_load_shown`: 70 array entries, `user_version = 70`, backup contract v70, **121 durable tables**, 19 in that group, and **207 fingerprinted objects**. All three additions are athlete-owned backup/reset data and are never engine inputs.
+
+## Update 2026-10-31 — migration 073 (session slot replacement)
+
+Final live durable tables: 123 (the 122 above, and `session_plan_slot_replacement`). The migration array has 72 entries through slot `073`, so `PRAGMA user_version = 72`. The current backup contract fingerprints 209 durable table/index/trigger objects; all earlier schema contracts remain registered unchanged.
+
+`session_plan_slot_replacement` links a `session_plan_slot` row swapped after logged sets to its newly inserted replacement `session_plan_slot` row. It is included in the encrypted physical backup, survives forward restoration and migration replay, and is cleared on empty-session discard and Reset training data.
+
+## Update 2026-11-06 — migration 074 (session feel reasons)
+
+Final live durable tables: 124 (the 123 above, and `session_feel_extra_reason`). The migration array has 73 entries through slot `074`, so `PRAGMA user_version = 73`. The current backup contract fingerprints 210 durable table/index/trigger objects; all earlier schema contracts remain registered unchanged.
+
+`074` rebuilds `session_feel` with the same columns and a looser CHECK (only "as planned" is held to no reasons; issue #220 requires a reason only for "harder", which the store's validation enforces), and adds `session_feel_extra_reason`, one row per session holding the newer reasons (load too heavy, load too light, rested well). Both are athlete-owned record-only data, never engine inputs. The side-car is included in the encrypted physical backup, survives forward restoration and migration replay, leaves with its session, and is cleared on Reset training data.
+
+## Update 2026-11-07 — migration 075 (planned set count for a swapped slot)
+
+Final live durable tables: 125 (the 124 above, and `session_plan_slot_planned_count`). The migration array has 74 entries through slot `075`, so `PRAGMA user_version = 74`. The current backup contract fingerprints 211 durable table/index/trigger objects; all earlier schema contracts remain registered unchanged.
+
+`session_plan_slot_planned_count` holds, for a `session_plan_slot` swapped after logged sets, the set count it was planned with before the swap (`original_planned_sets`). `session_plan_slot.planned_sets` keeps the runner's executable count, so the checkpoint check is unchanged. A slot with no row has no recorded original and is shown with the earlier wording. It is athlete-owned record-only data, included in the encrypted physical backup, survives forward restoration and migration replay, leaves with its session, and is cleared on empty-session discard and Reset training data.
+
+## Update 2026-11-08 — migrations 076 and 077 (sport taxonomy, multi-sport, flexibility tag)
+
+Final live durable tables: 127 (the 125 above, and `athlete_secondary_sport_profile` and `activity_flexibility_tag`). The migration array has 76 entries through slot `077`, so `PRAGMA user_version = 76`. The current backup contract fingerprints 216 durable table/index/trigger objects; all earlier schema contracts remain registered unchanged.
+
+`076` rebuilds `athlete_sport_profile` with the widened sport CHECK (22 proposed SportIds) and preserves every column and row. `077` adds the two side-cars: `athlete_secondary_sport_profile` holds the Rank-2 sport (rank fixed at 2; presence of a Rank-1 profile is a TypeScript guard, not an FK) and `activity_flexibility_tag` marks a low-demand activity as a mobility/flexibility session. Both are athlete-owned record-only data, included in the encrypted physical backup, survive forward restoration and migration replay, and are cleared by Reset training data. The tag is excluded from sport workload counting.
+
+## Update 2026-11-14 — migration 078 (KineStrike plantar telemetry side-car)
+
+Final live durable tables: 128 (the 127 above, and `state_vector_kinestrike`). The migration array has 77 entries through slot `078`, so `PRAGMA user_version = 77`. The current backup contract fingerprints 217 durable table/index/trigger objects; all earlier schema contracts remain registered unchanged.
+
+`state_vector_kinestrike` stores nullable daily plantar/IMU summary fields (`ks_foot`, `ks_strike_count`, `ks_gct_mean_ms`, `ks_gct_delta_pct`, `ks_peak_load_mean`, `ks_peak_load_cv`, `ks_heel_share_mean`, `ks_medial_share_mean`, `ks_lateral_share_mean`, `ks_toe_share_mean`, `ks_cop_x_mean`, `ks_impact_peak_g_max`, `ks_cod_count`, `ks_fall_warning_count`, `ks_fall_last_state`) keyed by `date`, leaving `state_vector` and `004_state_vector_materialize.sql` byte-identical. It is descriptive athlete-owned telemetry data (never a prescription or autopilot input), included in the encrypted physical backup, survives forward restoration and migration replay, and is cleared by Reset training data.
+
+## Update 2026-11-15 — migration 079 (session slot swap cause & scope side-car)
+
+Final live durable tables: 129 (including `state_vector_kinestrike` and `session_slot_swap_cause`). The migration array has 78 entries through slot `079`, so `PRAGMA user_version = 78`. The current backup contract fingerprints 218 durable table/index/trigger objects; all earlier schema contracts remain registered unchanged.
+
+`session_slot_swap_cause` stores the athlete's reason (`cause`: `'equipment_busy' | 'preference' | 'time' | 'joint_discomfort' | 'other'`) and persistence scope (`scope`: `'today_only' | 'rest_of_block'`) alongside optional `replaced_movement_id` and `replaced_by_session_plan_slot_id` for a `session_plan_slot` swap, leaving `session_plan_slot_replacement` untouched. It is athlete-owned training record data included in the encrypted physical backup, survives forward restoration and migration replay, cascades with `session_plan_slot`, and is cleared by Reset training data.
+
+## Update 2026-11-15 — migration 080 (Phase 2 strength & meet countdown, lifting taxonomy)
+
+Final live durable tables: 134 (including the prior KineStrike and swap tables, and `sport_peaking_movement`, `planned_slot_backoff`, `session_slot_backoff`, `training_program_meet_countdown`, `training_block_meet_meta`). The migration array has 79 entries through slot `080`, so `PRAGMA user_version = 79`. The current backup contract fingerprints 223 durable table/index/trigger objects; all earlier schema contracts remain registered unchanged.
+
+`080` rebuilds `athlete_sport_profile` and `athlete_secondary_sport_profile` to allow the 24 `SportId`s (adding `olympic_weightlifting` and `strongman`) and `matches_per_week` `0..52` for lifting sports, creates and seeds `sport_peaking_movement` (reference catalog — kept across Reset training data), and adds the 4 athlete-owned STRICT side-cars (`planned_slot_backoff`, `session_slot_backoff`, `training_program_meet_countdown`, `training_block_meet_meta`), which travel in encrypted backup and cascade/clear on Reset training data.
+## Update 2026-11-16 — migration 081 (#228 + A7 advanced program control)
+
+Final live durable tables: 140 (the 134 above, plus `training_program_day_focus_ext`, `planned_session_focus_ext`, `training_program_schedule_mode`, `training_program_slot_override`, `training_program_day_routine`, and `planned_slot_athlete_override`; bringing Programs, routines, plans, provenance, and suspension state from 27 to 33). The migration array has 80 entries through slot `081`, so `PRAGMA user_version = 80`. The current backup contract fingerprints 229 durable table/index/trigger objects; all earlier schema contracts remain registered unchanged.
+
+### Migration 082 description preference
+
+Final live durable tables: 141. The per-profile `profile_ui_description_preference` table is carried by the encrypted whole-database snapshot. Migration slot `082` is entry 81 and the v81 backup schema fingerprints 230 objects.
+
+### Update 2026-11-28 — migration 083 (warm-up presets, grip/stance & conditioning)
+
+Final live durable tables: 147 (the 141 above, plus `warmup_preset`, `warmup_preset_item`, `warmup_session_type_assignment`, `planned_session_warmup_override`, `athlete_movement_grip_stance`, and `athlete_conditioning_preference`). The migration array has 82 entries through slot `083`, so `PRAGMA user_version = 82`. The current backup contract fingerprints 236 durable table/index/trigger objects; all earlier schema contracts remain registered unchanged. `warmup_preset`, `warmup_preset_item`, `warmup_session_type_assignment`, `athlete_movement_grip_stance`, and `athlete_conditioning_preference` are preserved across `resetTrainingData` alongside preferences, while `planned_session_warmup_override` is cleared before `planned_session`.

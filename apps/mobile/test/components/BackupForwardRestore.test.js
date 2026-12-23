@@ -237,7 +237,7 @@ function makeDatabase(path, contract, label) {
 }
 
 const open = (path) => new DatabaseSync(path);
-const schemaObjects = (db) => db.prepare("SELECT type,name,tbl_name,coalesce(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger') AND name NOT LIKE 'sqlite_%' ORDER BY type,name").all()
+const schemaObjects = (db) => db.prepare("SELECT type,name,tbl_name,coalesce(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger') AND name NOT GLOB 'sqlite_*' ORDER BY type,name").all()
   .map((object) => [object.type, object.name, object.tbl_name, object.sql, object.type === 'table'
     ? db.prepare(`PRAGMA table_info("${object.name.replaceAll('"', '""')}")`).all()
       .map((column) => [column.cid, column.name, column.type, column.notnull, column.dflt_value, column.pk]) : []]);
@@ -299,6 +299,7 @@ const telemetryRows = (path) => {
     return JSON.stringify({
       hrv: db.prepare('SELECT * FROM hrv_daily ORDER BY date').all(),
       restingHr: hasTable(db, 'resting_hr_daily') ? db.prepare('SELECT * FROM resting_hr_daily ORDER BY date').all() : [],
+      kinestrike: hasTable(db, 'state_vector_kinestrike') ? db.prepare('SELECT * FROM state_vector_kinestrike ORDER BY date').all() : [],
     });
   } finally { db.close(); }
 };
@@ -495,6 +496,7 @@ function expectForwardRestored(legacy) {
     // an empty resting_hr_daily and copies or invents nothing into it.
     expect(telemetryRows(path)).toBe(legacy.telemetry[key]);
     expect(JSON.parse(telemetryRows(path)).restingHr).toEqual([]);
+    expect(JSON.parse(telemetryRows(path)).kinestrike).toEqual([]);
     // The forward migration brought the library text up to date: all 115 v2
     // corrections applied, only the deliberately held template rows remain.
     expect(coachingText(path)).toEqual({ v2Corrections: 115, templateRows: 29 });
@@ -654,6 +656,91 @@ test('backing up an athlete file that is still at v63 produces a current-schema 
   expect(artifacts()).toEqual([]);
 });
 
+test('encrypted backup restores each athlete’s saved description mode', async () => {
+  const livePath = join(mockLibraryDir, 'athlete_kinetics.db');
+  const db = open(livePath);
+  try {
+    db.exec("INSERT INTO profile_ui_description_preference (profile_slot_id, description_mode) VALUES (1, 'expanded')");
+  } finally { db.close(); }
+
+  await useBackupStore.getState().createBackup(PASSWORD);
+  expect(useBackupStore.getState().status).toBe('success');
+  const changed = open(livePath);
+  try {
+    changed.exec("UPDATE profile_ui_description_preference SET description_mode = 'compact'");
+  } finally { changed.close(); }
+  copyFileSync(mockSavedBackupPath, mockSelectedBackupPath);
+  mockSelectedSize = statSync(mockSelectedBackupPath).size;
+  useBackupStore.setState({ status: 'idle', message: null, preview: null });
+  await useBackupStore.getState().chooseRestore(PASSWORD);
+  expect(useBackupStore.getState().status).toBe('preview');
+  await useBackupStore.getState().confirmRestore(PASSWORD);
+  expect(useBackupStore.getState().status).toBe('success');
+
+  const restored = open(livePath);
+  try {
+    expect(restored.prepare("SELECT description_mode FROM profile_ui_description_preference WHERE profile_slot_id = 1").get().description_mode).toBe('expanded');
+  } finally { restored.close(); }
+});
+
+test('encrypted backup round-trips warmup_preset, warmup_preset_item, warmup_session_type_assignment, athlete_movement_grip_stance, and athlete_conditioning_preference', async () => {
+  const livePath = join(mockLibraryDir, 'athlete_kinetics.db');
+  const db = open(livePath);
+  try {
+    db.exec(`
+      INSERT INTO warmup_preset (preset_id, name, purpose, weakness_target, include_ramp_sets, created_at_ms, updated_at_ms)
+        VALUES (11, 'Shoulder Prehab', 'prehab', 'shoulder_cuff', 1, 5000, 5000);
+      INSERT INTO warmup_preset_item (preset_id, item_order, source_kind, catalog_drill_id, prehab_target_id, movement_id, title, sets, dose_kind, dose_amount, per_side, cue_note)
+        VALUES (11, 0, 'prehab_target', NULL, 'shoulder_cuff', 32, 'Band External Rotation', 3, 'reps', 12, 1, 'Stay <= 3/10'),
+               (11, 1, 'custom_physio', NULL, NULL, NULL, 'Banded wall slide', 2, 'time', 30, 0, 'Slow lowering');
+      INSERT INTO warmup_session_type_assignment (session_type, preset_id, updated_at_ms)
+        VALUES ('upper', 11, 5000);
+      INSERT INTO athlete_movement_grip_stance (movement_id, grip_preset, stance_preset, updated_at_ms)
+        VALUES (8, 'cross_arm', 'heel_elevated', 5000);
+      INSERT INTO athlete_conditioning_preference (profile_id, tight_hips, tight_shoulders, tight_core, include_post_session_core_finisher, updated_at_ms)
+        VALUES (1, 1, 0, 1, 0, 5000);
+    `);
+  } finally { db.close(); }
+
+  await useBackupStore.getState().createBackup(PASSWORD);
+  expect(useBackupStore.getState().status).toBe('success');
+
+  const wiped = open(livePath);
+  try {
+    wiped.exec('PRAGMA foreign_keys = ON; DELETE FROM warmup_preset; DELETE FROM athlete_movement_grip_stance; DELETE FROM athlete_conditioning_preference;');
+    expect(wiped.prepare('SELECT COUNT(*) AS c FROM warmup_preset').get().c).toBe(0);
+    expect(wiped.prepare('SELECT COUNT(*) AS c FROM warmup_preset_item').get().c).toBe(0);
+    expect(wiped.prepare('SELECT COUNT(*) AS c FROM warmup_session_type_assignment').get().c).toBe(0);
+    expect(wiped.prepare('SELECT COUNT(*) AS c FROM athlete_movement_grip_stance').get().c).toBe(0);
+    expect(wiped.prepare('SELECT COUNT(*) AS c FROM athlete_conditioning_preference').get().c).toBe(0);
+  } finally { wiped.close(); }
+
+  copyFileSync(mockSavedBackupPath, mockSelectedBackupPath);
+  mockSelectedSize = statSync(mockSelectedBackupPath).size;
+  useBackupStore.setState({ status: 'idle', message: null, preview: null });
+  await useBackupStore.getState().chooseRestore(PASSWORD);
+  expect(useBackupStore.getState().status).toBe('preview');
+  await useBackupStore.getState().confirmRestore(PASSWORD);
+  expect(useBackupStore.getState().status).toBe('success');
+
+  const restored = open(livePath);
+  try {
+    expect(restored.prepare('SELECT preset_id, name, purpose, weakness_target, include_ramp_sets FROM warmup_preset').all())
+      .toEqual([{ preset_id: 11, name: 'Shoulder Prehab', purpose: 'prehab', weakness_target: 'shoulder_cuff', include_ramp_sets: 1 }]);
+    expect(restored.prepare('SELECT item_order, source_kind, prehab_target_id, movement_id, title, sets, dose_kind, dose_amount, per_side, cue_note FROM warmup_preset_item ORDER BY item_order').all())
+      .toEqual([
+        { item_order: 0, source_kind: 'prehab_target', prehab_target_id: 'shoulder_cuff', movement_id: 32, title: 'Band External Rotation', sets: 3, dose_kind: 'reps', dose_amount: 12, per_side: 1, cue_note: 'Stay <= 3/10' },
+        { item_order: 1, source_kind: 'custom_physio', prehab_target_id: null, movement_id: null, title: 'Banded wall slide', sets: 2, dose_kind: 'time', dose_amount: 30, per_side: 0, cue_note: 'Slow lowering' },
+      ]);
+    expect(restored.prepare('SELECT session_type, preset_id FROM warmup_session_type_assignment').all())
+      .toEqual([{ session_type: 'upper', preset_id: 11 }]);
+    expect(restored.prepare('SELECT movement_id, grip_preset, stance_preset FROM athlete_movement_grip_stance').all())
+      .toEqual([{ movement_id: 8, grip_preset: 'cross_arm', stance_preset: 'heel_elevated' }]);
+    expect(restored.prepare('SELECT profile_id, tight_hips, tight_shoulders, tight_core, include_post_session_core_finisher FROM athlete_conditioning_preference').all())
+      .toEqual([{ profile_id: 1, tight_hips: 1, tight_shoulders: 0, tight_core: 1, include_post_session_core_finisher: 0 }]);
+  } finally { restored.close(); }
+});
+
 test('round trip at the current schema: a live session, its preparation protocol and item records survive backup and restore', async () => {
   const livePath = join(mockLibraryDir, 'athlete_kinetics.db');
   const db = open(livePath);
@@ -706,9 +793,68 @@ describe('every registered pre-upgrade schema restores, not only the first', () 
     const v69 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 69);
     expect(v69.fingerprint).not.toBe(v68.fingerprint);
     expect([v69.migrationSlot, v69.tableCount]).toEqual([70, v68.tableCount + 1]);
-    // 071 adds two (session_skipped_slot, set_load_shown), so v70 is the current schema with its own fingerprint.
+    // 071 adds two tables (session_skipped_slot, set_load_shown), giving v70 its own fingerprint.
     const v70 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 70);
-    expect(v70).toBe(CURRENT);
+    expect(v70).not.toBe(CURRENT);
+    const v71 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 71);
+    expect(v71).not.toBe(CURRENT);
+    expect(v71.fingerprint).not.toBe(v70.fingerprint);
+    expect([v71.migrationSlot, v71.tableCount]).toEqual([72, v70.tableCount + 1]);
+    const v72 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 72);
+    expect(v72).not.toBe(CURRENT);
+    expect(v72.fingerprint).not.toBe(v71.fingerprint);
+    expect([v72.migrationSlot, v72.tableCount]).toEqual([73, v71.tableCount + 1]);
+    // 074 (issue #220): session_feel rebuilt, one side-car table added.
+    const v73 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 73);
+    expect(v73).not.toBe(CURRENT);
+    expect(v73.fingerprint).not.toBe(v72.fingerprint);
+    expect([v73.migrationSlot, v73.tableCount]).toEqual([74, v72.tableCount + 1]);
+    // 075 (issue #144): one side-car table added for the planned set count.
+    const v74 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 74);
+    expect(v74).not.toBe(CURRENT);
+    expect(v74.fingerprint).not.toBe(v73.fingerprint);
+    expect([v74.migrationSlot, v74.tableCount]).toEqual([75, v73.tableCount + 1]);
+    // 076 (WO-02 v12): athlete_sport_profile rebuilt with the 22 sport ids.
+    // A rebuild keeps the table count and changes only the schema fingerprint.
+    const v75 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 75);
+    expect(v75).not.toBe(CURRENT);
+    expect(v75.fingerprint).not.toBe(v74.fingerprint);
+    expect([v75.migrationSlot, v75.tableCount]).toEqual([76, v74.tableCount]);
+    // 077 adds two side-car tables.
+    const v76 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 76);
+    expect(v76).not.toBe(CURRENT);
+    expect(v76.fingerprint).not.toBe(v75.fingerprint);
+    expect([v76.migrationSlot, v76.tableCount]).toEqual([77, v75.tableCount + 2]);
+    // 078 (WO-KS-BRIDGE-02): one side-car table added for KineStrike telemetry.
+    const v77 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 77);
+    expect(v77).not.toBe(CURRENT);
+    expect(v77.fingerprint).not.toBe(v76.fingerprint);
+    expect([v77.migrationSlot, v77.tableCount]).toEqual([78, v76.tableCount + 1]);
+    // 079 adds a swap-cause side-car.
+    const v78 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 78);
+    expect(v78).not.toBe(CURRENT);
+    expect(v78.fingerprint).not.toBe(v77.fingerprint);
+    expect([v78.migrationSlot, v78.tableCount]).toEqual([79, v77.tableCount + 1]);
+    // 080 adds a reference catalog and four strength/meet side-cars.
+    const v79 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 79);
+    expect(v79).not.toBe(CURRENT);
+    expect(v79.fingerprint).not.toBe(v78.fingerprint);
+    expect([v79.migrationSlot, v79.tableCount]).toEqual([80, v78.tableCount + 5]);
+    // 081 (#228) adds six additive program-control side-car tables.
+    const v80 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 80);
+    expect(v80).not.toBe(CURRENT);
+    expect(v80.fingerprint).not.toBe(v79.fingerprint);
+    expect([v80.migrationSlot, v80.tableCount]).toEqual([81, v79.tableCount + 6]);
+    const v81 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 81);
+    expect(v81).not.toBe(CURRENT);
+    expect(v81.fingerprint).not.toBe(v80.fingerprint);
+    expect([v81.migrationSlot, v81.tableCount, v81.objectCount])
+      .toEqual([82, v80.tableCount + 1, v80.objectCount + 1]);
+    // 083 adds six STRICT tables for athlete-owned warm-up presets, overrides, grip/stance & conditioning preferences.
+    const v82 = SUPPORTED_BACKUP_SCHEMA_CONTRACTS.find((contract) => contract.userVersion === 82);
+    expect(v82).toBe(CURRENT);
+    expect([v82.migrationSlot, v82.tableCount, v82.objectCount])
+      .toEqual([83, v81.tableCount + 6, v81.objectCount + 6]);
     expect(v70.fingerprint).not.toBe(v69.fingerprint);
     expect([v70.migrationSlot, v70.tableCount]).toEqual([71, v69.tableCount + 2]);
     expect(PRE_UPGRADE.length).toBeGreaterThanOrEqual(7);
@@ -798,9 +944,12 @@ test('round trip at the current schema: focus, goals, every revision and measure
   seedFocusAndGoals(db);
   seedSportAndEmphasis(db);
   seedLegacyHrv(db);
-  // Resting HR with no HRV beside it, from each service (069).
+  // Resting HR with no HRV beside it, from each service (069), plus KineStrike telemetry (078).
   db.exec(`INSERT INTO resting_hr_daily (date, bpm, source, synced_at_ms) VALUES
-    ('2026-09-03', 54.5, 'apple_health', 8000), ('2026-09-04', 49, 'health_connect', 8100)`);
+    ('2026-09-03', 54.5, 'apple_health', 8000), ('2026-09-04', 49, 'health_connect', 8100);
+    INSERT INTO state_vector_kinestrike
+      (date, ks_foot, ks_strike_count, ks_gct_mean_ms, ks_gct_delta_pct, ks_cop_x_mean, ks_fall_last_state)
+      VALUES ('2026-09-05', 'L', 28, 242.5, 7.6, 0.48, 'IDLE')`);
   // 070 and 071: how a finished session went, a slot that was skipped in it, and
   // what two of its sets were seeded with (a load, and a blank field with an advisory).
   db.exec(`INSERT INTO session (session_id, micro_cycle_id, session_date, started_at_ms) VALUES (7100, NULL, '2026-09-05', 9000);
@@ -811,7 +960,8 @@ test('round trip at the current schema: focus, goals, every revision and measure
       VALUES (7101, 7100, 1, 1, 8, 40, 7, 9100), (7102, 7100, 1, 2, 8, 42.5, NULL, 9200);
     INSERT INTO session_skipped_slot (session_plan_slot_id) VALUES (7102);
     INSERT INTO set_load_shown (set_id, load_source, shown_load_kg, advisory_kg, advisory_kind)
-      VALUES (7101, 'history', 40, NULL, NULL), (7102, 'manual', NULL, 45, 'onerm');`);
+      VALUES (7101, 'history', 40, NULL, NULL), (7102, 'manual', NULL, 45, 'onerm');
+    INSERT INTO question_log (asked_at, question_text, outcome_kind, glossary_term_id) VALUES (9501, 'private-question', 'card', 'RPE');`);
   db.close();
   const sessionRecords = (file) => {
     const reader = open(file);
@@ -820,12 +970,36 @@ test('round trip at the current schema: focus, goals, every revision and measure
         feel: reader.prepare('SELECT * FROM session_feel ORDER BY session_id').all(),
         skipped: reader.prepare('SELECT * FROM session_skipped_slot ORDER BY session_plan_slot_id').all(),
         shown: reader.prepare('SELECT * FROM set_load_shown ORDER BY set_id').all(),
+        questions: reader.prepare('SELECT * FROM question_log ORDER BY id').all(),
       });
     } finally { reader.close(); }
   };
   const recordsBefore = sessionRecords(livePath);
+  // Seed a neutral swap cause row (078) on one of the session's plan slots so
+  // current-schema backup round-trip and CASCADE delete are covered end to end.
+  const causeDb = open(livePath);
+  let seededSlotId;
+  try {
+    seededSlotId = Number(causeDb.prepare('SELECT session_plan_slot_id FROM session_plan_slot WHERE session_id = 7100 ORDER BY session_plan_slot_id LIMIT 1').get().session_plan_slot_id);
+    causeDb.prepare(
+      'INSERT INTO session_slot_swap_cause (session_plan_slot_id, cause, scope, replaced_movement_id, recorded_at_ms) VALUES (?, ?, ?, ?, ?)',
+    ).run(seededSlotId, 'equipment_busy', 'rest_of_block', 1, 9600);
+  } finally { causeDb.close(); }
+  const swapCauseRows = (path) => {
+    const reader = open(path);
+    try {
+      return hasTable(reader, 'session_slot_swap_cause')
+        ? reader.prepare('SELECT session_plan_slot_id, cause, scope, replaced_movement_id, recorded_at_ms FROM session_slot_swap_cause ORDER BY session_plan_slot_id').all()
+        : [];
+    } finally { reader.close(); }
+  };
+  const swapCauseBefore = swapCauseRows(livePath);
+  expect(swapCauseBefore).toEqual([
+    { session_plan_slot_id: seededSlotId, cause: 'equipment_busy', scope: 'rest_of_block', replaced_movement_id: 1, recorded_at_ms: 9600 },
+  ]);
   expect(JSON.parse(recordsBefore)).toMatchObject({
     feel: [{ session_id: 7100, feel: 'harder' }],
+    questions: [{ id: 1, asked_at: 9501, question_text: 'private-question', outcome_kind: 'card', glossary_term_id: 'RPE' }],
     skipped: [{ session_plan_slot_id: 7102 }],
     shown: [{ set_id: 7101, load_source: 'history', shown_load_kg: 40 }, { set_id: 7102, load_source: 'manual', shown_load_kg: null, advisory_kg: 45, advisory_kind: 'onerm' }],
   });
@@ -834,6 +1008,9 @@ test('round trip at the current schema: focus, goals, every revision and measure
     telemetry: telemetryRows(livePath),
   };
   expect(JSON.parse(before.telemetry).restingHr).toHaveLength(2);
+  expect(JSON.parse(before.telemetry).kinestrike).toEqual([
+    expect.objectContaining({ date: '2026-09-05', ks_foot: 'L', ks_strike_count: 28, ks_gct_delta_pct: 7.6 }),
+  ]);
   expect(JSON.parse(before.sport)).toMatchObject({ sport: [{ sport_id: 'other', revision: 3 }], links: [{ movement_id: 1 }] });
   expect(JSON.parse(before.sport).emphasis).toHaveLength(1);
   expect(JSON.parse(before.focusGoals)).toMatchObject({ focus: [{ bundle_id: 'lower_body', revision: 2 }] });
@@ -846,17 +1023,20 @@ test('round trip at the current schema: focus, goals, every revision and measure
   expect(readFileSync(mockSavedBackupPath, 'utf8')).not.toContain('private-reason');
   expect(readFileSync(mockSavedBackupPath, 'utf8')).not.toContain('private-sport');
   expect(readFileSync(mockSavedBackupPath, 'utf8')).not.toContain('private-report');
+  expect(readFileSync(mockSavedBackupPath, 'utf8')).not.toContain('private-question');
 
   // Lose the data, then restore. Deleting the goal is the one supported way
   // to remove its revisions and measurements (they cascade with it).
   const wipe = open(livePath);
   wipe.exec('PRAGMA foreign_keys = ON; DELETE FROM athlete_goal; DELETE FROM athlete_focus;'
     + ' DELETE FROM athlete_sport_profile; DELETE FROM training_block;'
-    + ' DELETE FROM hrv_daily; DELETE FROM resting_hr_daily; DELETE FROM session WHERE session_id = 7100;');
+    + ' DELETE FROM hrv_daily; DELETE FROM resting_hr_daily; DELETE FROM state_vector_kinestrike;'
+    + ' DELETE FROM session WHERE session_id = 7100; DELETE FROM question_log;');
   wipe.close();
   // The session's records went with it.
-  expect(JSON.parse(sessionRecords(livePath))).toEqual({ feel: [], skipped: [], shown: [] });
-  expect(JSON.parse(telemetryRows(livePath))).toEqual({ hrv: [], restingHr: [] });
+  expect(JSON.parse(sessionRecords(livePath))).toEqual({ feel: [], skipped: [], shown: [], questions: [] });
+  expect(swapCauseRows(livePath)).toEqual([]);
+  expect(JSON.parse(telemetryRows(livePath))).toEqual({ hrv: [], restingHr: [], kinestrike: [] });
   expect(focusGoalRows(livePath)).toBe(NO_FOCUS_OR_GOALS);
   // The goal link and the block explanation went with their parents.
   expect(sportRows(livePath)).toBe(NO_SPORT_OR_EMPHASIS);
@@ -872,6 +1052,7 @@ test('round trip at the current schema: focus, goals, every revision and measure
   expect(sportRows(livePath)).toBe(before.sport);
   expect(telemetryRows(livePath)).toBe(before.telemetry);
   expect(sessionRecords(livePath)).toBe(recordsBefore);
+  expect(swapCauseRows(livePath)).toEqual(swapCauseBefore);
   expect(athleteData(livePath)).toBe(before.athlete);
   expect(seedCounts(livePath)).toEqual(before.seeds);
   // The restored file is the real current schema again, guards included.
@@ -882,4 +1063,16 @@ test('round trip at the current schema: focus, goals, every revision and measure
     expect(() => restored.exec("UPDATE block_emphasis SET report_json = '{}'")).toThrow(/immutable/);
   } finally { restored.close(); }
   expect(artifacts()).toEqual([]);
+});
+
+// A Windows checkout or bundle can carry CRLF bytes. The jest .sql loader must
+// hand the migration runner the same LF text a Git LF checkout does, and only
+// the shipped 058 two-lineage table may carry a backup lineage equivalence.
+test('the .sql loader normalizes CRLF and the backup lineage registry holds only 058', () => {
+  const transformer = require('../sqlRawTransformer');
+  const loaded = { exports: undefined };
+  new Function('module', transformer.process('CREATE TABLE t (\r\n  a INTEGER\r\n) STRICT;\r\n').code)(loaded);
+  expect(loaded.exports).toBe('CREATE TABLE t (\n  a INTEGER\n) STRICT;\n');
+  const { KNOWN_LINEAGE_SQL_EQUIVALENTS } = require('../../../../packages/core-db/src/backup/schemaContract');
+  expect(KNOWN_LINEAGE_SQL_EQUIVALENTS.map((entry) => entry.name)).toEqual(['suspension_episode']);
 });

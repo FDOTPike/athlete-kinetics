@@ -75,7 +75,7 @@ export function SecondaryButton({
           disabled && styles.disabled,
         ]}
       >
-        <Text style={[styles.label, disabled && styles.labelDisabled]}>
+        <Text style={[styles.label, fullWidth && styles.fullWidthLabel, disabled && styles.labelDisabled]}>
           {label}
         </Text>
       </Pressable>
@@ -92,6 +92,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: theme.space[5], // 24
+    paddingVertical: theme.space[2], // 8
     borderRadius: theme.radius.control,
     borderWidth: 1,
     borderColor: theme.color.line,
@@ -100,6 +101,12 @@ const styles = StyleSheet.create({
   },
   fullWidth: {
     alignSelf: 'stretch',
+  },
+  // Give tracked text the available line width. Android can round a
+  // content-sized label down and wrap its last letter (e.g. Cancel).
+  fullWidthLabel: {
+    alignSelf: 'stretch',
+    textAlign: 'center',
   },
   pressed: {
     backgroundColor: theme.color.ink1,
@@ -112,6 +119,8 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.family,
     color: theme.color.textHi,
     letterSpacing: 0.4,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   labelDisabled: {
     color: theme.color.textLow,

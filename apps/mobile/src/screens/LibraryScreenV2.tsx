@@ -9,7 +9,10 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Chip, PrimaryButton, SecondaryButton } from '../components/ui';
+import { CompactDescription, Chip, Disclosure, PrimaryButton, SecondaryButton } from '../components/ui';
+import { MovementPreview } from '../components/movementPreview/MovementPreview';
+import { resolveSafeFallbackVideoUrl } from '../components/movementPreview/fallbackVideoUrl';
+import { resolveMovementPreview } from '../components/movementPreview/manifest';
 import { useSubViewBack } from '../navigation/navigation';
 import {
   formatTeachingOnlyReason,
@@ -142,6 +145,9 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all');
   const [selectedMovementId, setSelectedMovementId] = useState<number | null>(initialMovementId ?? null);
+  // #210: the six filter rows start collapsed behind one plain heading, for
+  // every athlete. Held here so they stay as left when a movement is opened.
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   useEffect(() => {
     setAvailabilityView(trainingAge === 'beginner' ? 'available' : 'all');
@@ -241,9 +247,8 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
 
   if (selectedMovement !== null) {
     const availability = availabilityMap.get(selectedMovement.movement_id);
-    const externalFallback = selectedMovement.media?.status === 'external_fallback'
-      ? selectedMovement.media.fallbackUrl
-      : null;
+    const externalFallback = resolveSafeFallbackVideoUrl(selectedMovement.media?.fallbackUrl);
+    const hasResolvedPreview = resolveMovementPreview(selectedMovement) !== null;
     return (
       <View style={styles.container}>
         <ScrollView contentContainerStyle={styles.scrollContent} testID="library-detail-scroll">
@@ -260,7 +265,9 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
           <View style={styles.detailCard}>
             <View style={styles.detailTitleRow}>
               <Text style={styles.detailName}>{selectedMovement.name}</Text>
-              <Text style={styles.detailBase}>{selectedMovement.baseName}</Text>
+              {selectedMovement.baseName.trim() !== '' && selectedMovement.baseName !== selectedMovement.name && (
+                <Text style={styles.detailBase}>{selectedMovement.baseName}</Text>
+              )}
             </View>
             {availability?.state !== 'available' && (
               <View style={styles.teachingOnlyBanner}>
@@ -270,32 +277,43 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
               </View>
             )}
             <View style={styles.chipRow}>
-              <Chip
-                label={selectedMovement.is_compound ? 'COMPOUND' : 'ISOLATION'}
-                selected={false}
-                onPress={() => {}}
-              />
-              <Chip
-                label={`${selectedMovement.difficulty.toUpperCase()}${selectedMovement.beginnerOk && selectedMovement.difficulty !== 'Beginner' ? ' · BEGINNER OK' : ''}`}
-                selected={false}
-                onPress={() => {}}
-              />
-              <Chip label={selectedMovement.loggingMode.toUpperCase()} selected={false} onPress={() => {}} />
+              <View style={styles.detailTag} accessibilityRole="text">
+                <Text style={styles.detailTagLabel}>
+                  {selectedMovement.is_compound ? 'COMPOUND' : 'ISOLATION'}
+                </Text>
+              </View>
+              <View style={styles.detailTag} accessibilityRole="text">
+                <Text style={styles.detailTagLabel}>
+                  {`${selectedMovement.difficulty.toUpperCase()}${selectedMovement.beginnerOk && selectedMovement.difficulty !== 'Beginner' ? ' · BEGINNER OK' : ''}`}
+                </Text>
+              </View>
+              <View style={styles.detailTag} accessibilityRole="text">
+                <Text style={styles.detailTagLabel}>
+                  {selectedMovement.loggingMode.toUpperCase()}
+                </Text>
+              </View>
               {selectedMovement.scope === 'full_body' && (
-                <Chip
-                  label={FULL_BODY_LABEL.toUpperCase()}
-                  selected={false}
-                  onPress={() => {}}
+                <View
+                  style={styles.detailTag}
+                  accessible={true}
+                  accessibilityRole="text"
                   accessibilityLabel={`${selectedMovement.name} is a full body movement`}
-                />
+                >
+                  <Text style={styles.detailTagLabel}>
+                    {FULL_BODY_LABEL.toUpperCase()}
+                  </Text>
+                </View>
               )}
               {selectedMovement.required.map((requirement) => (
-                <Chip
+                <View
                   key={requirement}
-                  label={equipmentLabel(requirement).toUpperCase()}
-                  selected={false}
-                  onPress={() => {}}
-                />
+                  style={styles.detailTag}
+                  accessibilityRole="text"
+                >
+                  <Text style={styles.detailTagLabel}>
+                    {equipmentLabel(requirement).toUpperCase()}
+                  </Text>
+                </View>
               ))}
             </View>
             {selectedMovement.targetMuscles.length > 0 && (
@@ -303,6 +321,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
                 {`Targets: ${selectedMovement.targetMuscles.map((muscle) => muscle.replace(/_/g, ' ')).join(', ')}`}
               </Text>
             )}
+            <MovementPreview movement={selectedMovement} />
             <View style={styles.sectionBlock}>
               <Text style={styles.sectionTitle}>Coaching Cues</Text>
               <View style={styles.cueBox}>
@@ -327,7 +346,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
                 onPress={() => { void Linking.openURL(externalFallback).catch(() => {}); }}
                 accessibilityLabel="Watch movement demonstration video"
               />
-            ) : selectedMovement.media?.status === 'planned' ? (
+            ) : !hasResolvedPreview && selectedMovement.media?.status === 'planned' ? (
               <Text style={styles.mediaStatus} accessibilityLabel="Movement demonstration planned">
                 Demonstration planned
               </Text>
@@ -383,7 +402,20 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
           accessibilityLabel="Search movements"
         />
       </View>
-      <Text style={styles.filterLabel}>Availability</Text>
+      <Disclosure
+        label="Filters"
+        open={filtersOpen}
+        onOpenChange={setFiltersOpen}
+        testID="library-filters"
+      >
+      <View style={styles.filterBody}>
+      {availabilityView === 'available' ? (
+        <CompactDescription label="Availability" heading={<Text style={styles.filterLabel}>Availability</Text>}>
+          <Text style={styles.countText}>Showing the movements available to you.</Text>
+        </CompactDescription>
+      ) : (
+        <Text style={styles.filterLabel}>Availability</Text>
+      )}
       <View style={styles.toggleRow}>
         <Chip
           label="Available"
@@ -404,7 +436,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
           label="All patterns"
           selected={patternFilter === null}
           onPress={() => setPatternFilter(null)}
-          accessibilityLabel="Clear pattern filter"
+          accessibilityLabel="All patterns, clear pattern filter"
         />
         {patternOptions.map((pattern) => (
           <Chip
@@ -422,7 +454,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
           label="All equipment"
           selected={equipmentFilter === null}
           onPress={() => setEquipmentFilter(null)}
-          accessibilityLabel="Clear equipment filter"
+          accessibilityLabel="All equipment, clear equipment filter"
         />
         {equipmentOptions.map((equipment) => (
           <Chip
@@ -442,7 +474,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
             label={difficulty === 'all' ? 'All tiers' : difficulty}
             selected={difficultyFilter === difficulty}
             onPress={() => setDifficultyFilter(difficulty)}
-            accessibilityLabel={difficulty === 'all' ? 'Clear tier filter' : `Filter tier by ${difficulty}`}
+            accessibilityLabel={difficulty === 'all' ? 'All tiers, clear tier filter' : `Filter tier by ${difficulty}`}
           />
         ))}
       </View>
@@ -454,7 +486,7 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
             label={kind === 'all' ? 'All types' : kind === 'compound' ? 'Compound' : 'Isolation'}
             selected={kindFilter === kind}
             onPress={() => setKindFilter(kind)}
-            accessibilityLabel={kind === 'all' ? 'Clear movement type filter' : `Filter type by ${kind}`}
+            accessibilityLabel={kind === 'all' ? 'All types, clear movement type filter' : `Filter type by ${kind}`}
           />
         ))}
       </View>
@@ -471,6 +503,8 @@ export default function LibraryScreenV2({ initialMovementId }: LibraryScreenProp
         ))}
       </View>
       <SecondaryButton label="Clear filters" onPress={clearFilters} accessibilityLabel="Clear search and filters" />
+      </View>
+      </Disclosure>
     </View>
   );
 
@@ -531,20 +565,23 @@ const styles = StyleSheet.create({
     height: theme.touch.min,
     justifyContent: 'center',
   },
-  searchInput: { ...theme.font.body, fontFamily: theme.font.family, color: theme.color.textHi, padding: 0 },
+  searchInput: { ...theme.font.body, fontFamily: theme.font.family, color: theme.color.textHi, padding: 0, minHeight: theme.touch.min, textAlignVertical: 'center' },
   filterLabel: { ...theme.font.eyebrow, color: theme.color.textMid },
+  filterBody: { gap: theme.space[3] },
   filterScroll: { gap: theme.space[2], paddingVertical: theme.space[1] },
   toggleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space[2] },
   wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space[2] },
   sectionHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'baseline',
+    gap: theme.space[2],
     paddingTop: theme.space[3],
     paddingBottom: theme.space[1],
     backgroundColor: theme.color.ink0,
   },
-  sectionHeaderTitle: { ...theme.font.cue, color: theme.color.textHi },
+  sectionHeaderTitle: { ...theme.font.cue, color: theme.color.textHi, flexShrink: 1 },
   sectionHeaderCount: { ...theme.font.label, color: theme.color.textLow },
   movementRow: {
     minHeight: theme.touch.min,
@@ -584,6 +621,23 @@ const styles = StyleSheet.create({
   teachingOnlyBanner: { borderLeftWidth: 4, borderLeftColor: theme.color.textMid, paddingLeft: theme.space[3] },
   teachingOnlyBannerText: { ...theme.font.body, color: theme.color.textMid },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space[2] },
+  detailTag: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: theme.space[1],
+    paddingHorizontal: theme.space[3],
+    borderRadius: theme.radius.chip,
+    borderWidth: 1,
+    borderColor: theme.color.line,
+    backgroundColor: 'transparent',
+    flexShrink: 1,
+  },
+  detailTagLabel: {
+    ...theme.font.label,
+    fontFamily: theme.font.family,
+    color: theme.color.textMid,
+    flexShrink: 1,
+  },
   targetMuscles: { ...theme.font.label, color: theme.color.textMid },
   sectionBlock: { gap: theme.space[2] },
   sectionTitle: { ...theme.font.cue, color: theme.color.textHi },

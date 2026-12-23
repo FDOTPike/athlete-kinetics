@@ -6,6 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AppState,
+  Dimensions,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -14,11 +15,13 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { tryCreateBiometricsBridge } from '@ak/biometrics';
 import { palette, useStore } from './state/useStore';
 import { tryCreateDeviceEmbedder } from './inference/deviceEmbedder';
-import { NavigationProvider, useNavigation, type Tab } from './navigation/navigation';
+import { tryCreateDeviceSafetyReader } from './inference/deviceSafetyReader';
+import { NavigationProvider, useNavigation, useSubViewBack, type Tab } from './navigation/navigation';
 import TodayScreen from './screens/TodayScreen';
 import ReadinessScreen from './screens/ReadinessScreen';
 import SessionScreen from './screens/SessionScreen';
@@ -29,12 +32,14 @@ import LibraryScreen from './screens/LibraryScreen';
 import ProfileScreen from './screens/ProfileScreen';
 import OnboardingScreen from './screens/OnboardingScreen';
 import { statusBarPaddingTop } from './layout/statusBarPadding';
+import { theme } from './theme/theme';
 import { useBackupStore } from './state/backupStore';
 import { bootAfterSafeRecovery } from './state/backupStartup';
 import { authorizeAthleteDataBoot } from './state/dataMaintenanceLock';
 import { startDeviceBackupExclusion } from './state/deviceBackupPolicy';
 import { nativeSmokeRequested, runNativeSmoke } from './diagnostics/nativeSmoke';
 import { QuietAction } from './components/ui';
+import { shellKeyboardAvoidance, useKeyboardShown } from './components/KeyboardAwareScrollView';
 
 /**
  * W4: exactly THREE primary destinations. PLAN is the coach/program-management
@@ -44,29 +49,10 @@ import { QuietAction } from './components/ui';
  * from the header controls, so no capability is unreachable.
  */
 const PRIMARY_TABS: readonly { key: Tab; label: string }[] = [
-  { key: 'today', label: 'TODAY' },
-  { key: 'coach', label: 'PLAN' },
-  { key: 'progress', label: 'PROGRESS' },
+  { key: 'today', label: 'Today' },
+  { key: 'coach', label: 'Plan' },
+  { key: 'progress', label: 'Progress' },
 ];
-
-/** Header controls: every non-primary surface keeps one stable way back. */
-const HEADER_CONTROLS: readonly { key: Tab; label: string }[] = [
-  { key: 'readiness', label: 'READY' },
-  { key: 'session', label: 'WORKOUT' },
-  { key: 'library', label: 'LIBRARY' },
-  { key: 'athlete', label: 'PROFILE' },
-];
-
-/** D7: descriptive accessible names for the header controls. */
-const HEADER_ACCESS: Record<Tab, string> = {
-  readiness: 'Open readiness details',
-  session: 'Open the workout',
-  library: 'Open the exercise library',
-  athlete: 'Open profile and settings',
-  today: 'Today',
-  coach: 'Plan',
-  progress: 'Progress',
-};
 
 /** Root boundary: a render-time throw becomes a readable screen with the
  *  actual error message — release builds otherwise die silently. */
@@ -109,6 +95,16 @@ export default function App(): React.JSX.Element {
 }
 
 export function AppShell(): React.JSX.Element {
+  const keyboardShown = useKeyboardShown();
+  const keyboardAvoidance = shellKeyboardAvoidance(Platform.OS, keyboardShown);
+  const { height: windowHeight, fontScale: _fontScale } = useWindowDimensions();
+  // Android 15+ may draw under the gesture bar. Credit any space the OS
+  // already withheld from the window below the reported status bar.
+  const androidGestureClearance = Platform.OS === 'android' && Number(Platform.Version) >= 35 && !keyboardShown
+    ? Math.max(0, theme.space[6] - Math.max(
+      0, Dimensions.get('screen').height - windowHeight - (StatusBar.currentHeight ?? 0),
+    ))
+    : undefined;
   const programSetupPending = useStore((s) =>
     s.status === 'ready' && s.onboarded && s.block === null && s.program === null);
   // "No block and no program" is NOT only a first-run state: archiving a
@@ -133,6 +129,7 @@ export function AppShell(): React.JSX.Element {
     setSetupDismissed(false);
   }, [activeAthleteId]);
   const showProgramSetup = programSetupPending && !setupDismissed;
+  useSubViewBack(showProgramSetup, () => setSetupDismissed(true));
   const { tab, setTab } = useNavigation();
   const boot = useStore((s) => s.boot);
   const backupStartupSafe = useBackupStore((s) => s.startupSafe);
@@ -161,6 +158,15 @@ export function AppShell(): React.JSX.Element {
   // First run (or a fresh Coach Mode athlete): the questionnaire replaces the
   // tabbed app until the profile is saved once. Existing installs never see it.
   const showOnboarding = status === 'ready' && !onboarded;
+  // Walk 1 (W1-10): an athlete added from the Profile tab finished
+  // onboarding on ATHLETE PROFILE, because the tab under the questionnaire was
+  // still Profile. Finishing onboarding opens Today, where the review says the
+  // first prescription is waiting.
+  const wasOnboarding = useRef(showOnboarding);
+  useEffect(() => {
+    if (wasOnboarding.current && !showOnboarding && status === 'ready') setTab('today');
+    wasOnboarding.current = showOnboarding;
+  }, [showOnboarding, status]);
 
   useEffect(() => {
     // iOS: keep health databases, registry and recovery files out of iCloud
@@ -180,6 +186,9 @@ export function AppShell(): React.JSX.Element {
     // model is reachable; the app is fully functional without it.
     void tryCreateDeviceEmbedder().then((e) => {
       useStore.getState().setEmbedder(e);
+    });
+    void tryCreateDeviceSafetyReader().then((r) => {
+      useStore.getState().setSafetyReader?.(r);
     });
     // Health data is optional by contract: Health Connect on Android, Apple
     // Health on iOS. A null bridge (service missing, permission machinery
@@ -220,6 +229,10 @@ export function AppShell(): React.JSX.Element {
     );
   }
 
+  const focusedSession = tab === 'session' && status === 'ready' && !showOnboarding && !showProgramSetup;
+  const showShellChrome = !showOnboarding && !showProgramSetup && !focusedSession;
+  const sessionLive = session !== null;
+
   // The shell root stays a SafeAreaView. `styles.root.paddingTop` only covers
   // Android (statusBarPaddingTop returns 0 off-Android), so SafeAreaView is the
   // ONLY source of the iOS notch and home-indicator insets; replacing it with a
@@ -227,56 +240,59 @@ export function AppShell(): React.JSX.Element {
   // under the home indicator. The `shell-root` testID belongs on it directly —
   // the shell-order test walks HOST ancestors and does not require a plain View.
   return (
-    <SafeAreaView style={styles.root} testID="shell-root">
+    <SafeAreaView style={[styles.root, androidGestureClearance === undefined ? undefined : { paddingBottom: androidGestureClearance }]} testID="shell-root">
       <StatusBar barStyle="light-content" backgroundColor={palette.bg} />
-      {/* D7: the secondary control bar is a real TOP HEADER, above the body.
-          Visible labels are the beginner-readable short forms; accessibility
-          labels stay descriptive. No truncation, no font-scale capping. */}
-      {!showOnboarding && !showProgramSetup && (
+      {/* Focused header: brand + ongoing workout return when live + labelled
+          Profile button. Readiness lives on Today; Library lives in Plan and
+          Today. Starting a workout replaces both navigation bars. */}
+      {showShellChrome && (
         <View style={styles.headerBar} accessibilityRole="toolbar" testID="shell-top-header">
-          {HEADER_CONTROLS.map((t) => {
-            const active = t.key === tab;
-            const sessionLive = t.key === 'session' && session !== null;
-            return (
-              <Pressable
-                key={t.key}
-                onPress={() => setTab(t.key)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                accessibilityLabel={sessionLive
-                  ? 'Open the workout — workout in progress'
-                  : HEADER_ACCESS[t.key]}
-                accessibilityLiveRegion={t.key === 'session' ? 'polite' : undefined}
-                testID={`header-${t.key}`}
-                style={({ pressed }) => [styles.headerBtn, pressed && styles.tabBtnPressed]}
-              >
-                {/* R1: the active dot is a separate badge beside the label, not
-                    part of the accessible text. It is decorative, so it is
-                    hidden from accessibility and consumes no label width the
-                    screen reader would announce. */}
-                {sessionLive && (
-                  <View
-                    testID="header-session-live-dot"
-                    style={styles.liveDot}
-                    accessibilityElementsHidden={true}
-                    importantForAccessibility="no-hide-descendants"
-                  />
-                )}
-                <Text style={[styles.headerText, active && styles.headerTextActive]}>
-                  {t.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+          <View style={styles.headerBrandSlot}>
+            <Text style={styles.headerBrand} accessibilityRole="text">pikeMethods</Text>
+          </View>
+          {sessionLive && (
+            <Pressable
+              onPress={() => setTab('session')}
+              accessibilityRole="button"
+              accessibilityState={{ selected: false }}
+              accessibilityLabel="Open the workout — workout in progress"
+              accessibilityLiveRegion="polite"
+              testID="header-session"
+              style={({ pressed }) => [styles.headerBtn, styles.headerLiveBtn, pressed && styles.tabBtnPressed]}
+            >
+              <View
+                testID="header-session-live-dot"
+                style={styles.liveDot}
+                accessibilityElementsHidden={true}
+                importantForAccessibility="no-hide-descendants"
+              />
+              <Text style={[styles.headerText, styles.headerTextActive]}>
+                Resume workout
+              </Text>
+            </Pressable>
+          )}
+          <Pressable
+            onPress={() => setTab('athlete')}
+            accessibilityRole="button"
+            accessibilityState={{ selected: tab === 'athlete' }}
+            accessibilityLabel="Open profile and settings"
+            testID="header-athlete"
+            style={({ pressed }) => [styles.headerBtn, pressed && styles.tabBtnPressed]}
+          >
+            <Text style={[styles.headerText, tab === 'athlete' && styles.headerTextActive]}>
+              Profile
+            </Text>
+          </Pressable>
         </View>
       )}
       <KeyboardAvoidingView
         style={styles.body}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={keyboardAvoidance.behavior}
+        enabled={keyboardAvoidance.enabled}
         testID="shell-body"
       >
         {showOnboarding ? (
-          <OnboardingScreen />
+          <OnboardingScreen onSkipProgram={() => setSetupDismissed(true)} />
         ) : showProgramSetup ? (
           <ProgramSetupScreen onCancel={() => setSetupDismissed(true)} />
         ) : (
@@ -287,6 +303,8 @@ export function AppShell(): React.JSX.Element {
               <TodayScreen
                 onOpenSession={() => setTab('session')}
                 onOpenPlan={() => setTab('coach')}
+                onOpenReadiness={() => setTab('readiness')}
+                onOpenLibrary={() => setTab('library')}
               />
             )}
             {tab === 'readiness' && (
@@ -303,7 +321,7 @@ export function AppShell(): React.JSX.Element {
                 database is ready. */}
             {tab === 'session' && status === 'ready' && (
               <View style={{ flex: 1 }} testID="session-screen-shown">
-                <SessionScreen onReturnToToday={() => setTab('today')} />
+                <SessionScreen onReturnToToday={() => setTab('today')} onOpenPlan={() => setTab('coach')} />
               </View>
             )}
             {/* PR #13 review: ProgressScreen's loaders read the database on
@@ -311,7 +329,10 @@ export function AppShell(): React.JSX.Element {
                 — so, like Coach, it mounts only once the database is ready. */}
             {tab === 'progress' && status === 'ready' && <ProgressScreen />}
             {tab === 'coach' && status === 'ready' && (
-              <BlockScreen onSessionStarted={() => setTab('session')} />
+              <BlockScreen
+                onSessionStarted={() => setTab('session')}
+                onOpenLibrary={() => setTab('library')}
+              />
             )}
             {tab === 'library' && status === 'ready' && <LibraryScreen />}
             {tab === 'athlete' && (
@@ -322,7 +343,7 @@ export function AppShell(): React.JSX.Element {
           </>
         )}
       </KeyboardAvoidingView>
-      {!showOnboarding && !showProgramSetup && (
+      {showShellChrome && (
         <View style={styles.tabBar} accessibilityRole="tablist" testID="shell-primary-tabs">
           {PRIMARY_TABS.map((t) => {
             const active = t.key === tab;
@@ -364,47 +385,74 @@ const styles = StyleSheet.create({
   },
   headerBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.space[4],
     borderBottomWidth: 1,
     borderBottomColor: palette.line,
     backgroundColor: palette.bg,
+    gap: theme.space[2],
+  },
+  headerBrandSlot: {
+    flex: 1,
+    minHeight: 48,
+    justifyContent: 'center',
+  },
+  headerBrand: {
+    color: palette.text,
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.4,
   },
   liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: palette.text,
-    marginRight: 4,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: theme.color.chalk,
+    marginRight: 6,
   },
   headerBtn: {
-    flex: 1,
-    minHeight: 56,
+    flexDirection: 'row',
+    minHeight: theme.touch.min,
+    minWidth: theme.touch.min,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: theme.space[3],
+    paddingVertical: theme.space[2],
+  },
+  headerLiveBtn: {
+    borderWidth: 1,
+    borderColor: theme.color.chalk,
+    borderRadius: theme.radius.control,
   },
   headerText: {
-    color: palette.faint,
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.2,
+    flexShrink: 1,
+    color: palette.dim,
+    fontSize: 14,
+    fontWeight: '600',
+    letterSpacing: 0,
+    textAlign: 'center',
   },
   headerTextActive: {
-    color: palette.text,
+    color: theme.color.chalk,
   },
   tabBtn: {
     flex: 1,
-    minHeight: 64,
+    minHeight: 60,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 4,
+    paddingVertical: 6,
     gap: 6,
   },
   tabBtnPressed: {
     opacity: 0.7,
   },
-  tabText: { color: palette.faint, fontSize: 11, fontWeight: '700', letterSpacing: 1.6 },
-  tabTextActive: { color: palette.text, fontWeight: '800' },
+  tabText: { flexShrink: 1, color: palette.dim, fontSize: 14, fontWeight: '600', letterSpacing: 0, textAlign: 'center' },
+  tabTextActive: { color: theme.color.chalk, fontWeight: '700' },
   tabIndicator: { height: 3, width: 32, backgroundColor: 'transparent' },
-  tabIndicatorActive: { backgroundColor: palette.chalk },
+  tabIndicatorActive: { backgroundColor: theme.color.chalk },
   crashBox: { flex: 1, justifyContent: 'center', padding: 28, gap: 12 },
   crashTitle: { color: palette.red, fontSize: 22, fontWeight: '800', letterSpacing: 3 },
   crashText: { color: palette.text, fontSize: 15, lineHeight: 21 },

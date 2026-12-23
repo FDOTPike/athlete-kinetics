@@ -15,11 +15,13 @@
  *
  * Run: node tools/test_verify_qa_artifact.mjs [path-to-real-qa-apk]
  */
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import childProcess, { execFileSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { mock } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -27,6 +29,9 @@ import {
   ANDROID_DEBUG_CN,
   DEBUG_CLASS_DESCRIPTION,
   QaRejectionError,
+  SAFETY_READER_ASSET,
+  SAFETY_READER_SHA256,
+  SAFETY_READER_SIZE,
   classifySigningCertificate,
   discoverAndroidTools,
   extractSigningCertificate,
@@ -243,7 +248,8 @@ const ELF_BAD = (() => {
 
 const fixtureEntries = (overrides = {},
   { includeBundle = true, includeModel = true, includeLibs = true, includeArchivo = true,
-    archivoBytes = ARCHIVO_BYTES, elf = ELF_OK, rawManifest = null } = {}) => {
+    archivoBytes = ARCHIVO_BYTES, includeSafetyReader = false, safetyReaderBytes = null,
+    elf = ELF_OK, rawManifest = null } = {}) => {
   const manifest = { ...VALID_MANIFEST, ...overrides };
   const entries = [{
     name: 'assets/candidate_manifest.json',
@@ -251,6 +257,12 @@ const fixtureEntries = (overrides = {},
   }];
   if (includeBundle) entries.push({ name: 'assets/index.android.bundle', data: BUNDLE_BYTES });
   if (includeModel) entries.push({ name: 'assets/minilm.onnx', data: MODEL_BYTES });
+  if (includeSafetyReader) {
+    entries.push({
+      name: SAFETY_READER_ASSET,
+      data: safetyReaderBytes ?? Buffer.alloc(SAFETY_READER_SIZE, 0x5a),
+    });
+  }
   if (includeArchivo) {
     entries.push({ name: 'assets/fonts/Archivo.ttf', data: archivoBytes });
   }
@@ -279,12 +291,16 @@ async function withScratch(fn) {
   try { return await fn(scratch); } finally { rmSync(scratch, { recursive: true, force: true }); }
 }
 
-async function expectRejected(label, buffer, opts = FIXTURE_OPTS) {
+async function expectRejected(label, buffer, opts = FIXTURE_OPTS, diagnostic = null) {
   await withScratch(async (scratch) => {
     const p = join(scratch, 'fixture.apk');
     writeFileSync(p, buffer);
-    const { outcome } = await runVerify(p, opts);
-    check(label, outcome === 'threw' || outcome === 'failed', outcome);
+    const { outcome, error } = await runVerify(p, opts);
+    const matches = diagnostic === null
+      ? outcome === 'threw' || outcome === 'failed'
+      : outcome === 'threw' && error.message.startsWith('manifest.safetyReader missing or disagrees with ratified pin: ')
+        && error.message.includes(diagnostic);
+    check(label, matches, error?.message ?? outcome);
   });
 }
 
@@ -378,6 +394,282 @@ async function main() {
       entries.push({ name: 'assets/minilm.onnx', data: corrupt.subarray(0, MODEL_BYTES.length - 1) });
       await expectRejected('wrong-size model rejected even when the manifest declares the short size',
         buildZip(entries));
+    }
+    // Stream 2 PR 2: bidirectional safety_reader.onnx packaging contract
+    {
+      // All 8 manifest.safetyReader fields, written as literals independent of
+      // the verifier's constants so a drift on either side is caught.
+      const VALID_READER_MANIFEST = {
+        id: 'm10-r15-reader-seed3',
+        policyId: 'r15/denial-floor',
+        releaseTag: 'ml-reader-m10-r15-s3',
+        releaseCommit: 'b6ceee70c7b7a9afd793968e8ca15ba17704b572',
+        assetId: 775095775,
+        assetPath: 'assets/safety_reader.onnx',
+        sha256: 'a0fa76e40e10246a9caf9d1be463b72b34f03174c68b017d6673fe9f165cb5cf',
+        sizeBytes: 22881187,
+      };
+      check(
+        'verifier SAFETY_READER_ASSET / SIZE / SHA256 agree with the literal 8-field fixture',
+        SAFETY_READER_ASSET === VALID_READER_MANIFEST.assetPath
+          && SAFETY_READER_SIZE === VALID_READER_MANIFEST.sizeBytes
+          && SAFETY_READER_SHA256 === VALID_READER_MANIFEST.sha256,
+        `${SAFETY_READER_ASSET} ${SAFETY_READER_SIZE} ${SAFETY_READER_SHA256}`,
+      );
+      {
+        // Drift guard: the verifier's self-contained 8-field pin must equal the
+        // single source of truth in scripts/safety-reader-integrity.mjs.
+        const integrity = await import('../scripts/safety-reader-integrity.mjs');
+        const { SAFETY_READER_MANIFEST_PIN } = await import('./verify_qa_artifact.mjs');
+        const fromSource = {
+          id: integrity.SAFETY_READER_MODEL_ID,
+          policyId: integrity.SAFETY_READER_POLICY_ID,
+          releaseTag: integrity.PINNED_RELEASE_TAG,
+          releaseCommit: integrity.PINNED_RELEASE_COMMIT,
+          assetId: integrity.PINNED_ASSET_ID,
+          assetPath: 'assets/safety_reader.onnx',
+          sha256: integrity.KNOWN_SHA256[integrity.SAFETY_READER_ARTIFACT],
+          sizeBytes: integrity.KNOWN_BYTES[integrity.SAFETY_READER_ARTIFACT],
+        };
+        check(
+          'verifier SAFETY_READER_MANIFEST_PIN equals scripts/safety-reader-integrity.mjs (exact 8 keys, strict values)',
+          SAFETY_READER_MANIFEST_PIN !== undefined
+            && JSON.stringify(Object.keys(SAFETY_READER_MANIFEST_PIN))
+              === JSON.stringify(Object.keys(fromSource))
+            && Object.keys(fromSource).every((k) => SAFETY_READER_MANIFEST_PIN[k] === fromSource[k])
+            && Object.keys(fromSource).every((k) => VALID_READER_MANIFEST[k] === fromSource[k]),
+          JSON.stringify(SAFETY_READER_MANIFEST_PIN ?? null).slice(0, 120),
+        );
+      }
+      // 0. Each of the 8 pinned fields tampered individually, a missing field,
+      //    and an unexpected 9th field -> REJECTED (exact 8-key set).
+      const READER_FIELD_TAMPERS = {
+        id: 'm10-r15-reader-seed4',
+        policyId: 'r15/denial-floor-x',
+        releaseTag: 'ml-reader-m10-r15-s4',
+        releaseCommit: 'c'.repeat(40),
+        assetId: 775095776,
+        assetPath: 'assets/safety_reader_x.onnx',
+        sha256: 'f'.repeat(64),
+        sizeBytes: 22881188,
+      };
+      check(
+        'reader tamper table covers exactly the 8 pinned fields',
+        JSON.stringify(Object.keys(READER_FIELD_TAMPERS).sort())
+          === JSON.stringify(Object.keys(VALID_READER_MANIFEST).sort())
+          && Object.keys(VALID_READER_MANIFEST).length === 8,
+        Object.keys(READER_FIELD_TAMPERS).join(','),
+      );
+      for (const [field, bad] of Object.entries(READER_FIELD_TAMPERS)) {
+        await expectRejected(
+          `manifest.safetyReader with tampered ${field} rejected`,
+          fixtureApk(
+            { safetyReader: { ...VALID_READER_MANIFEST, [field]: bad } },
+            { includeSafetyReader: true },
+          ),
+          { ...FIXTURE_OPTS, requireSafetyReader: true },
+          `${field}=${JSON.stringify(bad)}`,
+        );
+      }
+      for (const field of Object.keys(VALID_READER_MANIFEST)) {
+        const { [field]: _omitted, ...missing } = VALID_READER_MANIFEST;
+        await expectRejected(
+          `manifest.safetyReader missing ${field} rejected`,
+          fixtureApk({ safetyReader: missing }, { includeSafetyReader: true }),
+          { ...FIXTURE_OPTS, requireSafetyReader: true },
+          `missing key ${field}`,
+        );
+      }
+      await expectRejected(
+        'manifest.safetyReader with unexpected 9th field rejected',
+        fixtureApk(
+          { safetyReader: { ...VALID_READER_MANIFEST, tag: 'ml-reader-m10-r15-s3' } },
+          { includeSafetyReader: true },
+        ),
+        { ...FIXTURE_OPTS, requireSafetyReader: true },
+        'unexpected key tag',
+      );
+      await expectRejected(
+        'manifest.safetyReader with stringified assetId rejected (type-exact)',
+        fixtureApk(
+          { safetyReader: { ...VALID_READER_MANIFEST, assetId: '775095775' } },
+          { includeSafetyReader: true },
+        ),
+        { ...FIXTURE_OPTS, requireSafetyReader: true },
+        'assetId="775095775"',
+      );
+      // 1. Undeclared safety_reader.onnx in APK without manifest.safetyReader -> REJECTED (AGENT_WORKFLOW §1.2)
+      await expectRejected(
+        'undeclared assets/safety_reader.onnx without manifest.safetyReader rejected',
+        fixtureApk({}, { includeSafetyReader: true }),
+      );
+      // 2. Declared manifest.safetyReader when assets/safety_reader.onnx missing -> REJECTED
+      await expectRejected(
+        'declared manifest.safetyReader with missing assets/safety_reader.onnx rejected',
+        fixtureApk({ safetyReader: VALID_READER_MANIFEST }, { includeSafetyReader: false }),
+      );
+      // 3. Explicit requireSafetyReader option rejects APK missing safetyReader
+      await expectRejected(
+        'requireSafetyReader: true rejects APK without safety_reader.onnx',
+        fixtureApk(),
+        { ...FIXTURE_OPTS, requireSafetyReader: true },
+      );
+      // 4. Declared manifest.safetyReader with wrong assetPath / sha256 / sizeBytes -> REJECTED
+      await expectRejected(
+        'manifest.safetyReader with wrong sha256 rejected',
+        fixtureApk(
+          { safetyReader: { ...VALID_READER_MANIFEST, sha256: '0'.repeat(64) } },
+          { includeSafetyReader: true },
+        ),
+      );
+      await expectRejected(
+        'wrong-size safety_reader.onnx rejected even when manifest.safetyReader declares the short size',
+        fixtureApk(
+          { safetyReader: { ...VALID_READER_MANIFEST, sizeBytes: SAFETY_READER_SIZE - 1 } },
+          { includeSafetyReader: true, safetyReaderBytes: Buffer.alloc(SAFETY_READER_SIZE - 1, 0x5a) },
+        ),
+      );
+      // 5. Duplicate central-directory entry for assets/safety_reader.onnx -> REJECTED structurally
+      {
+        const dupEntries = [
+          ...fixtureEntries(
+            { safetyReader: VALID_READER_MANIFEST },
+            { includeSafetyReader: false },
+          ),
+          { name: SAFETY_READER_ASSET, data: Buffer.from('corrupt-first-entry') },
+          { name: SAFETY_READER_ASSET, data: Buffer.alloc(SAFETY_READER_SIZE, 0x5a) },
+        ];
+        const dupPath = join(scratch, 'dup-safety-reader.apk');
+        writeFileSync(dupPath, buildZip(dupEntries));
+        const dupRes = await runVerify(dupPath, { ...FIXTURE_OPTS, requireSafetyReader: true });
+        check(
+          'duplicate assets/safety_reader.onnx ZIP entries rejected structurally (no overwrite shadowing)',
+          dupRes.outcome === 'threw'
+            && dupRes.error instanceof QaRejectionError
+            && /duplicate central directory entry: assets\/safety_reader\.onnx/.test(dupRes.error.message),
+          dupRes.error?.message ?? dupRes.outcome,
+        );
+      }
+      // 6. Isolated hash controls with REAL MiniLM + REAL Safety Reader bytes (`requireModelHash: true`):
+      //    - Positive control: both real models pass `requireModelHash: true` with 0 failures.
+      //    - Negative control: real MiniLM + 1-byte-flipped Safety Reader passes MiniLM hash and fails
+      //      EXACTLY AND ONLY `'safety reader asset sha256 matches ratified pin'`.
+      {
+        const repoRootDir = dirname(dirname(VERIFIER));
+        const realMinilmBytes = readFileSync(
+          join(repoRootDir, 'packages', 'inference', 'assets', 'minilm', 'model_quantized.onnx'),
+        );
+        const realReaderBytes = readFileSync(
+          join(repoRootDir, 'packages', 'inference', 'assets', 'safety-reader', 'reader_quantized.onnx'),
+        );
+        const buildRealHashFixture = (readerBuf) => {
+          const base = fixtureEntries(
+            { safetyReader: VALID_READER_MANIFEST },
+            { includeModel: false, includeSafetyReader: false },
+          );
+          base.push({ name: 'assets/minilm.onnx', data: realMinilmBytes });
+          base.push({ name: SAFETY_READER_ASSET, data: readerBuf });
+          return buildZip(base);
+        };
+
+        const bothValidHashPath = join(scratch, 'both-real-hashes-valid.apk');
+        writeFileSync(bothValidHashPath, buildRealHashFixture(realReaderBytes));
+        const bothValidRes = await runVerify(bothValidHashPath, {
+          ...FIXTURE_OPTS,
+          requireModelHash: true,
+          requireSafetyReader: true,
+        });
+        check(
+          'both-assets-valid hash control passes requireModelHash: true with zero failures',
+          bothValidRes.outcome === 'ok'
+            && bothValidRes.result.failures.length === 0
+            && bothValidRes.result.checks.some(
+              (c) => c.label === 'model asset sha256 matches ratified pin' && c.ok === true,
+            )
+            && bothValidRes.result.checks.some(
+              (c) => c.label === 'safety reader asset sha256 matches ratified pin' && c.ok === true,
+            ),
+          bothValidRes.result?.failures?.join('; ') ?? bothValidRes.outcome,
+        );
+
+        const flippedReader = Buffer.from(realReaderBytes);
+        flippedReader[1024] ^= 0xff;
+        const badReaderOnlyPath = join(scratch, 'bad-reader-hash-only.apk');
+        writeFileSync(badReaderOnlyPath, buildRealHashFixture(flippedReader));
+        const badReaderRes = await runVerify(badReaderOnlyPath, {
+          ...FIXTURE_OPTS,
+          requireModelHash: true,
+          requireSafetyReader: true,
+        });
+        check(
+          'corrupt safety_reader.onnx with valid minilm.onnx fails ONLY safety reader sha256 check',
+          badReaderRes.outcome === 'failed'
+            && badReaderRes.result.failures.length === 1
+            && badReaderRes.result.failures[0] === 'safety reader asset sha256 matches ratified pin'
+            && badReaderRes.result.checks.some(
+              (c) => c.label === 'model asset sha256 matches ratified pin' && c.ok === true,
+            ),
+          JSON.stringify(badReaderRes.result?.failures ?? badReaderRes.outcome),
+        );
+
+        const hashDisabledRes = await runVerify(badReaderOnlyPath, {
+          ...FIXTURE_OPTS,
+          requireModelHash: false,
+          requireSafetyReader: true,
+        });
+        check(
+          'falsifier: disabling model hash checks allows the altered reader fixture to pass (proving reader hash check was decisive)',
+          hashDisabledRes.outcome === 'ok' && hashDisabledRes.result.failures.length === 0,
+          hashDisabledRes.outcome,
+        );
+      }
+      // 7. Positive fixture control (fixtureMode bypasses synthetic byte hash, checks exact size + manifest pins)
+      const readerValidPath = join(scratch, 'valid-with-reader.apk');
+      writeFileSync(
+        readerValidPath,
+        fixtureApk({ safetyReader: VALID_READER_MANIFEST }, { includeSafetyReader: true }),
+      );
+      const readerOk = await runVerify(readerValidPath, { ...FIXTURE_OPTS, requireSafetyReader: true });
+      check(
+        'declared valid manifest.safetyReader + exact-size assets/safety_reader.onnx accepted in fixture mode',
+        readerOk.outcome === 'ok',
+        readerOk.result?.failures?.join('; ') ?? readerOk.outcome,
+      );
+
+      // Omitting the reader option exercises the real and fixture defaults.
+      const apkWithoutReaderPath = join(scratch, 'real-mode-without-reader.apk');
+      const entriesWithoutReader = fixtureEntries({}, { includeModel: false });
+      entriesWithoutReader.push({
+        name: 'assets/minilm.onnx',
+        data: readFileSync(new URL('../packages/inference/assets/minilm/model_quantized.onnx', import.meta.url)),
+      });
+      writeFileSync(apkWithoutReaderPath, buildZip(entriesWithoutReader));
+      // Supply binary badging for the synthetic APK. Never bypass the real-mode reader default.
+      const badging = mock.method(childProcess, 'execFileSync', (path, args) => {
+        if (path === process.execPath && args.join('|') === `dump|badging|${apkWithoutReaderPath}`) {
+          return "package: name='com.pikemethods.training.qa'\n";
+        }
+        throw new Error(`unexpected Android SDK invocation: ${args.join(' ')}`);
+      });
+      syncBuiltinESMExports();
+      try {
+        const rejected = await runVerify(apkWithoutReaderPath, {
+          fixtureMode: false,
+          requireProvenance: false,
+          env: { AAPT_PATH: process.execPath, APKSIGNER_PATH: process.execPath, ZIPALIGN_PATH: process.execPath },
+        });
+        check('real-candidate defaults reject missing manifest.safetyReader',
+          badging.mock.callCount() === 1 && rejected.outcome === 'threw'
+            && rejected.error.message.startsWith('manifest.safetyReader missing or disagrees with ratified pin: ')
+            && rejected.error.message.includes('manifest.safetyReader is not an object'),
+          rejected.error?.message ?? rejected.outcome);
+      } finally {
+        badging.mock.restore();
+        syncBuiltinESMExports();
+      }
+      const noReaderFixture = await runVerify(apkWithoutReaderPath);
+      check('fixture defaults accept an APK with neither reader declaration nor asset',
+        noReaderFixture.outcome === 'ok', noReaderFixture.outcome);
     }
     check('ELF parser: 4 KB fixture reports min alignment 0x1000',
       minElfLoadAlignment(ELF_BAD) === 0x1000);
@@ -602,11 +894,29 @@ async function main() {
       check('SUBPROCESS: CLI with no arguments exits 2 with usage',
         usageRun.code === 2 && usageRun.stderr.includes('usage:'), `exit=${usageRun.code}`);
 
+      const flagOnlyRun = run(['--fixture-mode']);
+      check('SUBPROCESS: CLI with flag-only argument exits 2 with usage',
+        flagOnlyRun.code === 2 && flagOnlyRun.stderr.includes('usage:')
+          && !flagOnlyRun.stdout.includes('QA ARTIFACT'),
+        `exit=${flagOnlyRun.code}`);
+
       // ...and the CLI at its real in-repo location behaves identically.
       const inRepo = runFrom(VERIFIER, [validPath, '--fixture-mode']);
       check('SUBPROCESS: the in-repo CLI path also runs and verifies',
         inRepo.code === 0 && inRepo.stdout.includes('QA ARTIFACT VERIFIED'),
         `exit=${inRepo.code}`);
+
+      // Negative invariant (nodejs/node#67596): the CLI must drain the event
+      // loop via process.exitCode rather than calling process.exit(), which can
+      // deadlock MainThread joining a V8 background worker after heavy buffer
+      // allocation in Node 24.
+      const verifierSource = readFileSync(VERIFIER, 'utf8');
+      const cliEntryIdx = verifierSource.indexOf('if (isMainModule)');
+      const cliSource = cliEntryIdx >= 0 ? verifierSource.slice(cliEntryIdx) : '';
+      const forcedExitMatches = [...verifierSource.matchAll(/\bprocess\.exit\s*\(/g)];
+      check('CLI entry avoids forced process.exit() and drains via process.exitCode',
+        cliEntryIdx >= 0 && forcedExitMatches.length === 0 && /\bprocess\.exitCode\s*=/.test(cliSource),
+        `cliEntry=${cliEntryIdx >= 0} forcedExit=${forcedExitMatches.length}`);
     }
 
     // =====================================================================
@@ -683,6 +993,104 @@ async function main() {
     }
 
     {
+      const repo = join(scratch, 'provenance-repo');
+      const outside = join(scratch, 'outside');
+      mkdirSync(repo);
+      mkdirSync(outside);
+      const git = (args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+      git(['init', '-q']);
+      git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+        '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture', '--allow-empty']);
+      const manifest = {
+        head: git(['rev-parse', 'HEAD']), branch: git(['rev-parse', '--abbrev-ref', 'HEAD']),
+        trackedDiffFingerprint: { method: FINGERPRINT_METHOD, value: createHash('sha256').update('').digest('hex') },
+        newFiles: [],
+      };
+      const verifyFiles = (newFiles) => verifyProvenance({ ...manifest, newFiles }, { repoRoot: repo });
+      const content = Buffer.from('provenance fixture');
+      const sha256 = createHash('sha256').update(content).digest('hex');
+      writeFileSync(join(outside, 'file'), content);
+      mkdirSync(join(repo, 'files'));
+      writeFileSync(join(repo, 'files', 'file'), content);
+      symlinkSync(outside, join(repo, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
+      symlinkSync(join(repo, 'files'), join(repo, 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
+
+      const escape = verifyFiles([{ path: 'escape/file', sha256 }]);
+      check('provenance REJECTS a canonical target outside the repository',
+        !escape.ok && escape.filesChecked === 0 && escape.problems.some((p) => p.includes('escapes the repository')));
+      const alias = verifyFiles([{ path: 'files/file', sha256 }, { path: 'alias/file', sha256 }]);
+      check('provenance REJECTS distinct paths to the same canonical file',
+        !alias.ok && alias.filesChecked === 1 && alias.problems.some((p) => p.includes('repeats a file')));
+
+      const chunk = Buffer.alloc(1024 * 1024);
+      const hash = createHash('sha256');
+      for (let i = 0; i < 256; i += 1) hash.update(chunk);
+      const largeHash = hash.digest('hex');
+      for (const [path, size] of [['large-a', 256 * 1024 * 1024], ['large-b', 256 * 1024 * 1024 + 1]]) {
+        const fd = openSync(join(repo, path), 'w');
+        try { ftruncateSync(fd, size); } finally { closeSync(fd); }
+      }
+      const budget = verifyFiles([{ path: 'large-a', sha256: largeHash }, { path: 'large-b', sha256: largeHash }]);
+      check('provenance REJECTS aggregate content above 512 MiB before hashing the second file',
+        !budget.ok && budget.filesChecked === 1 && budget.problems.length === 1
+          && budget.problems[0] === 'newFiles exceeds regular-file or aggregate byte budget');
+
+      const cwd = process.cwd();
+      try {
+        process.chdir(repo);
+        const clean = verifyProvenance(manifest);
+        check('provenance uses cwd when repoRoot is omitted for an empty newFiles list',
+          clean.ok && clean.filesChecked === 0);
+        const file = verifyProvenance({ ...manifest, newFiles: [{ path: 'files/file', sha256 }] });
+        check('provenance uses cwd for git and file hashing when repoRoot is omitted',
+          file.ok && file.filesChecked === 1);
+      } finally { process.chdir(cwd); }
+
+      // Exercise POSIX open flags on every host, including Windows without FIFOs.
+      const flagsTest = `
+        import assert from 'node:assert/strict';
+        import fs from 'node:fs';
+        import { syncBuiltinESMExports } from 'node:module';
+        const { verifyProvenance } = await import(${JSON.stringify(pathToFileURL(VERIFIER).href)});
+        const nonblock = fs.constants.O_NONBLOCK ?? 2048;
+        if (fs.constants.O_NONBLOCK === undefined) {
+          try { fs.constants.O_NONBLOCK = nonblock; } catch {}
+        }
+        const openSync = fs.openSync;
+        const fstatSync = fs.fstatSync;
+        let checked = false;
+        fs.openSync = (path, flags) => {
+          assert.equal(flags & nonblock, nonblock, 'provenance must open without blocking');
+          checked = true;
+          return openSync(path, 'r');
+        };
+        fs.fstatSync = (fd) => ({ ...fstatSync(fd), isFile: () => false });
+        syncBuiltinESMExports();
+        const result = verifyProvenance(${JSON.stringify({ ...manifest, newFiles: [{ path: 'files/file', sha256 }] })},
+          { repoRoot: ${JSON.stringify(repo)} });
+        assert.ok(checked);
+        assert.equal(result.ok, false);
+        assert.deepEqual(result.problems, ['newFiles exceeds regular-file or aggregate byte budget']);
+      `;
+      execFileSync(process.execPath, ['--input-type=module', '-e', flagsTest],
+        { timeout: 10000, stdio: 'pipe' });
+      check('provenance opens without blocking and rejects a non-regular descriptor', true);
+      if (process.platform !== 'win32') {
+        execFileSync('mkfifo', [join(repo, 'fifo')]);
+        const fifoTest = `
+          import assert from 'node:assert/strict';
+          import { verifyProvenance } from ${JSON.stringify(pathToFileURL(VERIFIER).href)};
+          const result = verifyProvenance(${JSON.stringify({ ...manifest, newFiles: [{ path: 'fifo', sha256 }] })},
+            { repoRoot: ${JSON.stringify(repo)} });
+          assert.equal(result.ok, false);
+          assert.deepEqual(result.problems, ['newFiles exceeds regular-file or aggregate byte budget']);
+        `;
+        execFileSync(process.execPath, ['--input-type=module', '-e', fifoTest], { timeout: 10000, stdio: 'pipe' });
+        check('provenance rejects an actual FIFO with no writer without hanging', true);
+      }
+    }
+
+    {
       // The synthetic fixture APK names a fabricated HEAD, so real-candidate
       // mode must reject it rather than accept a self-consistent stranger.
       const r = await runVerify(validPath, { fixtureMode: false, env: process.env });
@@ -705,7 +1113,9 @@ async function main() {
   }
 
   console.log(`\n${fail === 0 ? 'ALL FIXTURE CHECKS PASSED' : `${fail} FIXTURE CHECK(S) FAILED`}`);
-  process.exit(fail ? 1 : 0);
+  process.exitCode = fail ? 1 : 0;
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((e) => { console.error(e); process.exitCode = 1; });
+}

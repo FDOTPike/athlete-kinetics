@@ -101,6 +101,107 @@ export const SUPPORTED_BACKUP_SCHEMA_CONTRACTS: readonly BackupSchemaContract[] 
     objectCount: 207,
     fingerprint: '19a684a3b413a3ae15ae3f919851a803e27a36a02d1e77d52f000672d35f4d53',
   },
+  // Through 072_question_log: local questions and the one card or fixed message shown.
+  {
+    userVersion: 71,
+    migrationSlot: 72,
+    tableCount: 122,
+    objectCount: 208,
+    fingerprint: '15aaa4b3bc4d575a2a9b28f4b29da543ce598a843455a43b73dbfbc161e3aa37',
+  },
+  // Through 073_session_slot_replaced_by: adds session_plan_slot_replacement side-car table.
+  {
+    userVersion: 72,
+    migrationSlot: 73,
+    tableCount: 123,
+    objectCount: 209,
+    fingerprint: 'ddb63af34a12943836b43c5392ac22ceb5f1a720e92d14280e35483ec531164c',
+  },
+  // Through 074_session_feel_reasons: session_feel rebuilt with a looser CHECK,
+  // and the session_feel_extra_reason side-car table.
+  {
+    userVersion: 73,
+    migrationSlot: 74,
+    tableCount: 124,
+    objectCount: 210,
+    fingerprint: 'bddf9047a966fd3bdb50db09d99754130cc506f69c4625e171c4cf3ec0402ee0',
+  },
+  // Through 075_session_plan_slot_planned_count: adds the
+  // session_plan_slot_planned_count side-car table.
+  {
+    userVersion: 74,
+    migrationSlot: 75,
+    tableCount: 125,
+    objectCount: 211,
+    fingerprint: 'ba1fe3146a91547dc3804f1ad765cc32d7f2cc5e389841fceac3a376045456d4',
+  },
+  // Through 076_sport_taxonomy_expansion: athlete_sport_profile rebuilt with the
+  // 22 proposed SportIds. Same table and object counts, new schema fingerprint.
+  {
+    userVersion: 75,
+    migrationSlot: 76,
+    tableCount: 125,
+    objectCount: 211,
+    fingerprint: '00aca47da3d6e7be422b674e70d8ba000f4f685527b362f09089cda08f932be8',
+  },
+  // Through 077_multisport_and_flexibility: two side-car tables and six guards.
+  {
+    userVersion: 76,
+    migrationSlot: 77,
+    tableCount: 127,
+    objectCount: 216,
+    fingerprint: '88daea365fb6f4d9d6414c1ab2c267af5aa0aa0149c7b5b3a69a3b0b804be294',
+  },
+  // Through 078_kinestrike_telemetry: adds the state_vector_kinestrike side-car table.
+  {
+    userVersion: 77,
+    migrationSlot: 78,
+    tableCount: 128,
+    objectCount: 217,
+    fingerprint: 'eab1ec16b39fb6cf884344340a726775960bfc0af5c0828c4d68ac76691c89b2',
+  },
+  // Through 079_session_slot_swap_cause: adds the session_slot_swap_cause side-car table.
+  {
+    userVersion: 78,
+    migrationSlot: 79,
+    tableCount: 129,
+    objectCount: 218,
+    fingerprint: 'c3debf653091b89f0d4f7703ea39a1543b83baa1a7f810c77848ef20aea143cc',
+  },
+  // Through 080_sport_peaking_and_lifting_taxonomy: widens primary & secondary
+  // sport tables to 24 sports and 0..52 matches_per_week for lifting sports, and
+  // adds sport_peaking_movement plus 4 Phase 2 side-car tables.
+  {
+    userVersion: 79,
+    migrationSlot: 80,
+    tableCount: 134,
+    objectCount: 223,
+    fingerprint: 'a098fc6fe8d1d0ab3851d3ce06aaf007c09ab3e3d348f6b0dd1bd8bc04ccaf2d',
+  },
+  // Through 081_advanced_program_control: six side-car tables for Phase 2 (#228 + A7).
+  {
+    userVersion: 80,
+    migrationSlot: 81,
+    tableCount: 140,
+    objectCount: 229,
+    fingerprint: '18e8e595edc07baf10fd1c4ae85de155830f99859b2936d990dbaf78bdeae892',
+  },
+  // Through 082: per-profile description display preference.
+  {
+    userVersion: 81,
+    migrationSlot: 82,
+    tableCount: 141,
+    objectCount: 230,
+    fingerprint: 'feae0da792ded0c3b07b073d502023487d3b8ac25890c9006917f87de9ac3bba',
+  },
+  // Through 083: personalised warm-up presets, overrides, grip/stance & conditioning preferences.
+  {
+    userVersion: 82,
+    migrationSlot: 83,
+    tableCount: 147,
+    objectCount: 236,
+    fingerprint: '25fc2e8606f5686fa7ac03c9b928bd6f33b67082e70d21e284bf325bf7df5626',
+  },
 ];
 
 export const CURRENT_BACKUP_SCHEMA_CONTRACT: BackupSchemaContract =
@@ -151,13 +252,13 @@ export function backupSchemaContractFor(userVersion: number, migrationSlot: numb
  * for `suspension_episode`, and its exact fingerprint differs from a fresh
  * install's even though columns, CHECKs, indexes and triggers are identical.
  *
- * This table maps that ONE exact stored text to the canonical (feature) text
- * before fingerprinting. It is an exact string match — not comment stripping,
+ * The registry maps each exact stored text to its canonical text before
+ * fingerprinting. It is an exact string match — not comment stripping,
  * not whitespace folding, not a relaxed comparison — so any other text,
  * including a one-byte change to either variant, still fails the contract.
  * Columns are compared unchanged. Adding an entry here requires the same
- * review as adding a migration: verify:backup pins both texts against the
- * real chains (fixtures under packages/core-db/test/fixtures/lineage/).
+ * review as adding a migration. The migration-lineage and backup gates
+ * exercise both texts against SQLite.
  */
 export const MASTER_058_SUSPENSION_EPISODE_SQL = 'CREATE TABLE suspension_episode (\n'
   + '  episode_id         INTEGER PRIMARY KEY,\n'

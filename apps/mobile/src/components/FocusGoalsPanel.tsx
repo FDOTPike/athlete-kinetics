@@ -9,7 +9,7 @@
  *   - progress is shown only from measurements they recorded;
  *   - nothing here promises an outcome.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   MAX_ACTIVE_GOALS,
@@ -21,9 +21,10 @@ import {
   type MuscleGroupId,
 } from '@ak/inference';
 import { useStore } from '../state/useStore';
+import { useSubViewBack } from '../navigation/navigation';
 import type { StoredFocus, StoredGoal } from '../state/focusGoalStore';
 import { theme } from '../theme/theme';
-import { Disclosure, PrimaryButton, SecondaryButton } from './ui';
+import { CompactDescription, Disclosure, PrimaryButton, SecondaryButton } from './ui';
 import {
   BALANCED_FOCUS_DRAFT,
   EMPTY_GOAL_FIELDS,
@@ -41,7 +42,11 @@ const draftFromFocus = (focus: StoredFocus | null): FocusDraft => focus === null
   ? BALANCED_FOCUS_DRAFT
   : { bundleId: focus.bundleId as FocusBundleId | null, muscles: focus.muscles as readonly MuscleGroupId[] };
 
-export function FocusGoalsPanel(): React.JSX.Element | null {
+export interface FocusGoalsPanelProps {
+  readonly onDirtyChange?: (dirty: boolean) => void;
+}
+
+export function FocusGoalsPanel({ onDirtyChange }: FocusGoalsPanelProps = {}): React.JSX.Element | null {
   const ready = useStore((s) => s.status === 'ready');
   const focus = useStore((s) => s.focus) ?? null;
   const goals = useStore((s) => s.goals) ?? [];
@@ -60,10 +65,31 @@ export function FocusGoalsPanel(): React.JSX.Element | null {
   const [goalFields, setGoalFields] = useState<GoalFields>(EMPTY_GOAL_FIELDS);
   const [showErrors, setShowErrors] = useState(false);
   const [goalExerciseId, setGoalExerciseId] = useState<number | null>(null);
+  // What the open goal form held when it was opened: Back asks before a changed
+  // form is discarded (issue #139).
+  const [goalSnapshot, setGoalSnapshot] = useState<string | null>(null);
+  const [confirmDiscardGoal, setConfirmDiscardGoal] = useState(false);
   const [measuringGoalId, setMeasuringGoalId] = useState<string | null>(null);
   const [measureValue, setMeasureValue] = useState('');
   const [measureDate, setMeasureDate] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+
+  const goalFormOpen = editingGoalId !== null;
+  const goalFormChanged = goalFormOpen && goalSnapshot !== JSON.stringify({ goalFields, goalExerciseId });
+  const focusDraftChanged = focusDraft !== null
+    && JSON.stringify(focusDraft) !== JSON.stringify(draftFromFocus(focus));
+  const measureDraftDirty = measuringGoalId !== null && measureValue.trim().length > 0;
+  const panelDirty = focusDraftChanged || goalFormChanged || measureDraftDirty;
+  useEffect(() => { onDirtyChange?.(panelDirty); }, [panelDirty, onDirtyChange]);
+  useEffect(() => () => { onDirtyChange?.(false); }, [onDirtyChange]);
+  useSubViewBack(goalFormOpen, () => {
+    if (!goalFormChanged) {
+      setEditingGoalId(null);
+      setConfirmDiscardGoal(false);
+      return;
+    }
+    setConfirmDiscardGoal(true);
+  });
 
   // Component tests drive the profile screen with partial store states; the
   // panel needs the real actions to be useful and renders nothing without them.
@@ -83,9 +109,13 @@ export function FocusGoalsPanel(): React.JSX.Element | null {
   };
 
   const beginGoalEdit = (goal: StoredGoal | null): void => {
+    const fields = goal === null ? EMPTY_GOAL_FIELDS : goalFieldsFromGoal(goal.goal);
+    const exerciseId = goal === null ? null : goalMovements[goal.goalId] ?? null;
     setEditingGoalId(goal === null ? 'new' : goal.goalId);
-    setGoalFields(goal === null ? EMPTY_GOAL_FIELDS : goalFieldsFromGoal(goal.goal));
-    setGoalExerciseId(goal === null ? null : goalMovements[goal.goalId] ?? null);
+    setGoalFields(fields);
+    setGoalExerciseId(exerciseId);
+    setGoalSnapshot(JSON.stringify({ goalFields: fields, goalExerciseId: exerciseId }));
+    setConfirmDiscardGoal(false);
     setShowErrors(false);
     setMessage(null);
   };
@@ -135,9 +165,11 @@ export function FocusGoalsPanel(): React.JSX.Element | null {
         <View>
           <FocusPicker value={focusDraft} onChange={setFocusDraft}
             showMuscles={showMuscles} onToggleMuscles={() => setShowMuscles((visible) => !visible)} />
-          <Text style={styles.dim}>
-            Saving does not change your current plan. The focus is used when your next block is created.
-          </Text>
+          <CompactDescription label="Save focus">
+            <Text style={styles.dim}>
+              Saving does not change your current plan. The focus is used when your next block is created.
+            </Text>
+          </CompactDescription>
           <View style={styles.actions}>
             <PrimaryButton label="SAVE FOCUS" onPress={commitFocus}
               accessibilityLabel="Save your training focus" testID="profile-focus-save" />
@@ -259,6 +291,15 @@ export function FocusGoalsPanel(): React.JSX.Element | null {
           <Text style={styles.dim}>
             A goal does not change your current plan or its four-week reviews. An exercise it names is used when your next block is created. Editing keeps the earlier version and your measurements.
           </Text>
+          {confirmDiscardGoal && (
+            <View style={styles.actions} testID="profile-goal-discard-prompt" accessibilityLiveRegion="polite">
+              <Text style={styles.body}>Discard the changes you have not saved to this goal?</Text>
+              <PrimaryButton label="DISCARD CHANGES" onPress={() => { setEditingGoalId(null); setConfirmDiscardGoal(false); }}
+                accessibilityLabel="Discard the unsaved changes to this goal" testID="profile-goal-discard" />
+              <SecondaryButton label="KEEP EDITING" fullWidth onPress={() => setConfirmDiscardGoal(false)}
+                accessibilityLabel="Keep editing this goal" testID="profile-goal-keep-editing" />
+            </View>
+          )}
           <View style={styles.actions}>
             <PrimaryButton label="SAVE GOAL" onPress={commitGoal}
               accessibilityLabel="Save this goal" testID="profile-goal-save" />

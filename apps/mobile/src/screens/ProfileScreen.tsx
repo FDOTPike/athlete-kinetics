@@ -11,10 +11,11 @@
  * Law 3: Zero red/amber/green anywhere.
  * Law 4: Touch targets >= 56pt.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import {
   BIG4_LIFTS,
+  effectiveRpeCeiling,
   ENERGY_SYSTEMS,
   STANDARD_EQUIPMENT_ITEMS,
   SPECIALIST_EQUIPMENT_ITEMS,
@@ -31,18 +32,30 @@ import {
 } from '@ak/inference';
 import { FocusGoalsPanel } from '../components/FocusGoalsPanel';
 import { SportPanel } from '../components/SportPanel';
+import { WarmupPresetsPanel } from '../components/WarmupPresetsPanel';
+import appJson from '../../app.json';
 import { theme } from '../theme/theme';
 import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
 import { useStore } from '../state/useStore';
+import { coachModeAthleteName } from '../state/coachModeAthlete';
+import { useBackupStore } from '../state/backupStore';
+import {
+  ADD_ATHLETE_BACKUP_WARNING, addingAthleteExceedsBackupCap, measureBackupSize, type BackupSizeEstimate,
+} from '../state/backupCapacity';
 import { useSubViewBack } from '../navigation/navigation';
-import { Chip, Stepper, QuietAction, Disclosure, ListRow } from '../components/ui';
+import { formatAthleteDate } from '../state/athleteDate';
+import { CompactDescription, Chip, Stepper, QuietAction, Disclosure, ListRow, PrimaryButton, SecondaryButton } from '../components/ui';
+import { measuredDayDetail } from './measuredDayDetail';
 import InfoTip from '../components/InfoTip';
+import { OneRmRow, oneRmClampNote } from '../components/OneRmRow';
 import { biometricsCopy, providerForPlatform } from '../state/biometricsCopy';
 import CoachVerificationLabScreen from './CoachVerificationLabScreen';
 import GlossaryScreen from './GlossaryScreen';
 import ActivitiesScreen from './ActivitiesScreen';
+import { OBJECTIVE_LABEL } from './OnboardingScreen';
 import HealthTrainingSupportForm from '../components/HealthTrainingSupportForm';
 import BackupTransferPanel from '../components/BackupTransferPanel';
+import { IS_BETA_BUILD } from '../config/features';
 
 const OUTCOME_LABELS: Record<string, string> = {
   followed_plan: 'Plan followed',
@@ -53,16 +66,50 @@ const OUTCOME_LABELS: Record<string, string> = {
 
 const formatFinalizedDate = (ms: number): string => {
   if (ms <= 0) return '—';
-  const d = new Date(ms);
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return formatAthleteDate(ms);
 };
-
 // ---------------------------------------------------------------------------
 // Primitives consuming frozen components from components/ui
 // ---------------------------------------------------------------------------
+/** Walk W3 (for W4): the objective info button always asked "What does GPP
+ *  mean?". It now explains the objective that is selected. Weight loss has no
+ *  glossary entry, so it shows no button rather than a wrong one. */
+/** Walk W4-4: no preset ever showed as chosen. A preset is shown selected when
+ *  the athlete's standard equipment is exactly that preset (specialist items,
+ *  which no preset includes, are left out of the comparison). */
+export const presetMatches = (inventory: readonly string[], preset: readonly string[]): boolean => {
+  const standard = new Set(inventory.filter((item) => (STANDARD_EQUIPMENT_ITEMS as readonly string[]).includes(item)));
+  return standard.size === new Set(preset).size && preset.every((item) => standard.has(item));
+};
+
+/** Walk W4-6 / #302 194f: the reset did not say whose data it removes (only the
+ *  active athlete's), omitted one-rep maxes and prior-date reports, and overstated
+ *  that the whole profile stays unchanged. */
+export const resetScopeText = (name: string | undefined): string =>
+  `This removes ${name ? `${name}'s` : "this athlete's"} training history, telemetry, blocks, one-rep maxes, and reports from every date. Their other profile settings, saved profile slots and other athletes are not changed.`;
+export const resetConfirmText = (name: string | undefined): string =>
+  `This cannot be undone. Reset ${name ? `${name}'s` : "this athlete's"} training data?`;
+
+/** Walk W4-9: the energy system "i" always explained ATP-PC. It now explains
+ *  the chosen system; the glossary has an entry only for ATP-PC so far. */
+export const ENERGY_SYSTEM_TIP: Partial<Record<(typeof ENERGY_SYSTEMS)[number], string>> = {
+  atp_pc: 'ATP-PC',
+};
+
+export const OBJECTIVE_TIP: Partial<Record<(typeof OBJECTIVES)[number], string>> = {
+  strength: 'STRENGTH',
+  hypertrophy: 'HYPERTROPHY',
+  power: 'POWER',
+  endurance: 'ENDURANCE',
+  gpp: 'GPP',
+  hybrid: 'HYBRID',
+  rehab: 'RETURN TO TRAINING',
+};
+
 interface ChipRowProps<T extends string> {
   label: string;
   options: readonly T[];
+  optionLabels?: Readonly<Record<T, string>>;
   value: T;
   onSelect: (v: T) => void;
   /** Glossary key — renders an ⓘ tooltip next to the label. */
@@ -70,7 +117,7 @@ interface ChipRowProps<T extends string> {
   /** When true, every chip renders disabled and onSelect is not called. */
   disabled?: boolean;
 }
-function ChipRow<T extends string>({ label, options, value, onSelect, tip, disabled = false }: ChipRowProps<T>): React.JSX.Element {
+function ChipRow<T extends string>({ label, options, optionLabels, value, onSelect, tip, disabled = false }: ChipRowProps<T>): React.JSX.Element {
   return (
     <View style={styles.field}>
       <View style={styles.fieldLabelRow}>
@@ -78,107 +125,87 @@ function ChipRow<T extends string>({ label, options, value, onSelect, tip, disab
         {tip !== undefined && <InfoTip term={tip} />}
       </View>
       <View style={styles.chipWrap}>
-        {options.map((opt) => (
-          <Chip
-            key={opt}
-            label={opt.replace(/_/g, ' ').toUpperCase()}
-            selected={opt === value}
-            disabled={disabled}
-            onPress={() => { if (!disabled) onSelect(opt); }}
-            accessibilityLabel={`${label}: ${opt.replace(/_/g, ' ')}`}
-          />
-        ))}
+        {options.map((opt) => {
+          const text = optionLabels?.[opt] ?? opt.replace(/_/g, ' ').toUpperCase();
+          const a11yOption = optionLabels?.[opt] ?? opt.replace(/_/g, ' ');
+          return (
+            <Chip
+              key={opt}
+              label={text}
+              selected={opt === value}
+              disabled={disabled}
+              onPress={() => { if (!disabled) onSelect(opt); }}
+              accessibilityLabel={`${label}: ${a11yOption}`}
+            />
+          );
+        })}
       </View>
     </View>
   );
 }
+
+/**
+ * #176: what an objective change will do, said before it is saved. A running
+ * program keeps the objective it was built with (its next blocks too); without
+ * one, the next block is built for the new objective. The current block never
+ * changes. `programObjective` is the running program's own objective (null with
+ * no program): after an earlier change it can differ from `from`.
+ * `programFinished` is a program in review_due: it has finished, so there is no
+ * current block or rest of the program to keep the old objective (owner ruling).
+ */
+const objectiveDisplayLabel = (objective: string): string =>
+  OBJECTIVE_LABEL[objective as keyof typeof OBJECTIVE_LABEL] ?? objective.replace(/_/g, ' ');
+
+export const objectiveChangeText = (
+  from: string,
+  to: string,
+  programObjective: string | null,
+  hasBlock: boolean,
+  hasArchivedBlock = false,
+  programFinished = false,
+): string => {
+  const fromLabel = objectiveDisplayLabel(from);
+  const toLabel = objectiveDisplayLabel(to);
+  const question = `Change your objective from ${fromLabel} to ${toLabel}?`;
+  if (programFinished) {
+    return `${question} Your program has finished. Your next program will be built for ${toLabel}.`;
+  }
+  if (programObjective !== null) {
+    const programLabel = objectiveDisplayLabel(programObjective);
+    return `${question} Your current block and the rest of your program stay ${programLabel}. ${toLabel.charAt(0).toUpperCase()}${toLabel.slice(1)} is used when you build your next program.`;
+  }
+  if (hasBlock) return `${question} Your current block stays as it is. Your next block will be built for ${toLabel}.`;
+  // Earlier blocks ended: the next block is not the first.
+  if (hasArchivedBlock) return `${question} Your next block will be built for ${toLabel}.`;
+  return `${question} Your first block will be built for ${toLabel}.`;
+};
 
 interface NumberRowProps {
   label: string;
   display: string;
   onDec: () => void;
   onInc: () => void;
-  tip?: string;
+  tip?: React.ComponentProps<typeof Stepper>['tip'];
 }
 function NumberRow({ label, display, onDec, onInc, tip }: NumberRowProps): React.JSX.Element {
+  // #161: the info button rides on the stepper's own label row, beside its
+  // label, like every other "i" on this screen.
   return (
     <View style={styles.field}>
-      {tip !== undefined && (
-        <View style={styles.fieldLabelRow}>
-          <InfoTip term={tip} />
-        </View>
-      )}
       <Stepper
         label={label}
         value={display}
         onDecrement={onDec}
         onIncrement={onInc}
+        tip={tip}
       />
     </View>
   );
 }
 
-// ---------------------------------------------------------------------------
-// One-rep-max row: type the number directly (a 300 kg deadlifter must not
-// tap +2.5 a hundred times); ± buttons remain for fine adjustment.
-// ---------------------------------------------------------------------------
-interface OneRmRowProps {
-  label: string;
-  valueKg: number | undefined;
-  onChange: (kg: number | null) => void;
-}
-function OneRmRow({ label, valueKg, onChange }: OneRmRowProps): React.JSX.Element {
-  const [text, setText] = useState(valueKg !== undefined ? valueKg.toFixed(1) : '');
-  useEffect(() => {
-    setText(valueKg !== undefined ? valueKg.toFixed(1) : '');
-  }, [valueKg]);
-  const commitText = (): void => {
-    const parsed = Number.parseFloat(text.replace(',', '.'));
-    if (!Number.isFinite(parsed) || parsed < 20) {
-      onChange(null); // empty/garbage/sub-20 clears the max
-      setText('');
-      return;
-    }
-    onChange(parsed); // store snaps to 2.5 and clamps 20..500
-  };
-  return (
-    <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <View style={styles.numberRow}>
-        <Pressable
-          onPress={() => { if (valueKg !== undefined) onChange(valueKg - 2.5 < 20 ? null : valueKg - 2.5); }}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={`Decrease ${label} one rep max`}
-          style={({ pressed }) => [styles.numBtn, pressed && styles.numBtnPressed]}
-        >
-          <Text style={styles.numBtnText}>−</Text>
-        </Pressable>
-        <TextInput
-          disableFullscreenUI
-          style={styles.oneRmInput}
-          value={text}
-          onChangeText={setText}
-          onEndEditing={commitText}
-          keyboardType="numeric"
-          placeholder="—"
-          placeholderTextColor={theme.color.textLow}
-          maxLength={6}
-          accessibilityLabel={`${label} one rep max in kilograms, type to set`}
-        />
-        <Pressable
-          onPress={() => onChange((valueKg ?? 57.5) + 2.5)}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={`Increase ${label} one rep max`}
-          style={({ pressed }) => [styles.numBtn, pressed && styles.numBtnPressed]}
-        >
-          <Text style={styles.numBtnText}>+</Text>
-        </Pressable>
-      </View>
-    </View>
-  );
-}
+// One-rep-max rows live in ../components/OneRmRow (shared with onboarding,
+// issue #218); the clamp note stays exported here for existing callers.
+export { oneRmClampNote };
 
 // ---------------------------------------------------------------------------
 // Screen
@@ -193,6 +220,8 @@ const inertWhileClosed = (): void => undefined;
 const refusedWhileClosed = (): boolean => false;
 
 export default function ProfileScreen(): React.JSX.Element {
+  // Large text (issue 158): an athlete's name gets a full row, so it is not cut inside a word.
+  const { fontScale } = useWindowDimensions();
   const profile = useStore((s) => s.profile);
   const saveProfile = useStore((s) => (s.status === 'ready' ? s.saveProfile : inertWhileClosed));
   const uiPreferences = useStore((s) => s.uiPreferences);
@@ -257,7 +286,7 @@ export default function ProfileScreen(): React.JSX.Element {
     [databaseReady, movements, getMovementAvailabilityVerdicts, movementAvailabilityRevision, niggles, profile],
   );
   const oneRepMaxes = useStore((s) => s.oneRepMaxes);
-  const saveOneRepMax = useStore((s) => (s.status === 'ready' ? s.saveOneRepMax : inertWhileClosed));
+  const saveOneRepMax = useStore((s) => (s.status === 'ready' ? s.saveOneRepMax : refusedWhileClosed));
   const biometricsStatus = useStore((s) => s.biometricsStatus);
   const healthCopy = biometricsCopy(providerForPlatform(Platform.OS), biometricsStatus);
   const syncBiometrics = useStore((s) => s.syncBiometrics);
@@ -266,9 +295,33 @@ export default function ProfileScreen(): React.JSX.Element {
   const switchProfile = useStore((s) => (s.status === 'ready' ? s.switchProfile : inertWhileClosed));
   const wipeActiveBlockState = useStore((s) => (s.status === 'ready' ? s.wipeActiveBlockState : inertWhileClosed));
   const session = useStore((s) => s.session);
+  const activeProgram = useStore((s) => s.program) ?? null;
+  const activeBlock = useStore((s) => s.block) ?? null;
+  const hasArchivedBlock = useStore((s) => s.hasArchivedBlock) === true;
+  // The objective chosen but not yet confirmed, tied to the athlete and profile
+  // slot it was chosen for, so a switch never confirms it for someone else.
+  const [pendingObjectiveChoice, setPendingObjectiveChoice] = useState<{ objective: UserProfile['objective']; scope: string } | null>(null);
+  const resetTrainingData = useStore((s) => s.resetTrainingData);
+  const backupWorking = useBackupStore((s) => s.status === 'working');
+  const backupHasPreview = useBackupStore((s) => (s.preview ?? null) !== null);
+  const restoreRevision = useBackupStore((s) => s.restoreRevision ?? 0);
+  const backupActive = backupWorking || backupHasPreview;
+  const backupActiveRef = useRef(backupActive);
+  useEffect(() => {
+    backupActiveRef.current = backupActive;
+  }, [backupActive]);
   const athletes = useStore((s) => s.athletes);
   const activeAthleteId = useStore((s) => s.activeAthleteId);
+  const athleteContextRevision = useStore((s) => s.athleteContextRevision) ?? 0;
+  const activeAthleteName = coachModeAthleteName(athletes, activeAthleteId);
   const switchAthlete = useStore((s) => s.switchAthlete);
+  // #224: a one-rep max typed with the keyboard still open is saved for the
+  // current athlete before a Coach Mode switch closes its database.
+  const oneRmCommits = useRef(new Set<() => void>());
+  const registerOneRmCommit = useCallback((commit: () => void) => {
+    oneRmCommits.current.add(commit);
+    return () => { oneRmCommits.current.delete(commit); };
+  }, []);
   const createAthlete = useStore((s) => s.createAthlete);
   const renameAthleteEntry = useStore((s) => s.renameAthleteEntry);
   const deleteAthlete = useStore((s) => s.deleteAthlete);
@@ -289,13 +342,66 @@ export default function ProfileScreen(): React.JSX.Element {
   }, [activeAthleteId, session, loadRecentOutcomes, databaseReady]);
 
   useEffect(() => {
-    setRecentMeasures(databaseReady ? loadMeasuredHistory(14) : []);
-  }, [activeAthleteId, loadMeasuredHistory, databaseReady]);
+    const measures = databaseReady ? loadMeasuredHistory(14) : [];
+    setRecentMeasures(measures);
+    const todayBw = measures.find((row) => row.date === today)?.bodyweightKg ?? null;
+    const hydrated = todayBw !== null ? todayBw.toFixed(1) : '';
+    savedBodyweightText.current = hydrated;
+    setBodyweightText(hydrated);
+  }, [activeAthleteId, today, loadMeasuredHistory, databaseReady]);
   // In-canvas double-confirm states (P2 & P5)
   const [confirmingDeleteAthleteId, setConfirmingDeleteAthleteId] = useState<string | null>(null);
   const [confirmingWipeBlock, setConfirmingWipeBlock] = useState(false);
+  const [resetAthleteId, setResetAthleteId] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [coachError, setCoachError] = useState<string | null>(null);
+  const [coachErrorAthleteId, setCoachErrorAthleteId] = useState<string | null>(null);
+  const profileScrollRef = useRef<ScrollView | null>(null);
+  const profileScrollOffsetY = useRef<number>(0);
   const [confirmingSwitchProfileId, setConfirmingSwitchProfileId] = useState<number | null>(null);
   const [confirmingDeleteBandLevel, setConfirmingDeleteBandLevel] = useState<number | null>(null);
+  const [equipmentItemsOpen, setEquipmentItemsOpen] = useState(false);
+  const [trainingOpen, setTrainingOpen] = useState(false);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const [historyDataOpen, setHistoryDataOpen] = useState(backupActive);
+  const [focusGoalsDirty, setFocusGoalsDirty] = useState(false);
+  const [sportDirty, setSportDirty] = useState(false);
+  const [warmupDirty, setWarmupDirty] = useState(false);
+  const [pendingTrainingLeave, setPendingTrainingLeave] = useState<
+    | { kind: 'close' }
+    | { kind: 'open_activities' }
+    | { kind: 'open_glossary' }
+    | { kind: 'open_lab' }
+    | { kind: 'switch_profile'; slotId: number }
+    | { kind: 'switch_athlete'; athleteId: string }
+    | { kind: 'create_athlete' }
+    | null
+  >(null);
+  const [historyCloseBlockedNotice, setHistoryCloseBlockedNotice] = useState(false);
+  const bandDraftsRef = useRef<Map<number, { generation: string; label: string }>>(new Map());
+  const hasUnsavedTrainingDraft = focusGoalsDirty || sportDirty || warmupDirty;
+  useEffect(() => {
+    if (!hasUnsavedTrainingDraft) setPendingTrainingLeave(null);
+  }, [hasUnsavedTrainingDraft]);
+  useEffect(() => {
+    if (backupActive) {
+      setHistoryDataOpen(true);
+    } else {
+      setHistoryCloseBlockedNotice(false);
+    }
+  }, [backupActive]);
+  useEffect(() => {
+    setConfirmingDeleteAthleteId(null);
+    setConfirmingWipeBlock(false);
+    setResetAthleteId(null);
+    setResetError(null);
+    setConfirmingSwitchProfileId(null);
+    setConfirmingDeleteBandLevel(null);
+    setPendingTrainingLeave(null);
+    setCoachError(null);
+    setCoachErrorAthleteId(null);
+    setIntentError(null);
+  }, [activeAthleteId]);
   const [historyText, setHistoryText] = useState('');
   const [historyPreview, setHistoryPreview] = useState<HistoryParseResult | null>(null);
   const [historyNotice, setHistoryNotice] = useState<string | null>(null);
@@ -303,6 +409,7 @@ export default function ProfileScreen(): React.JSX.Element {
   const [includeImportReadiness, setIncludeImportReadiness] = useState(false);
   const [recentMeasures, setRecentMeasures] = useState<ReturnType<typeof loadMeasuredHistory>>([]);
   const [bodyweightText, setBodyweightText] = useState('');
+  const savedBodyweightText = useRef('');
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [activitiesOpen, setActivitiesOpen] = useState(false);
   const [labOpen, setLabOpen] = useState(false);
@@ -316,6 +423,7 @@ export default function ProfileScreen(): React.JSX.Element {
     glossaryOpen ||
     activitiesOpen ||
     labOpen ||
+    pendingTrainingLeave !== null ||
     confirmingDeleteAthleteId !== null ||
     confirmingWipeBlock ||
     confirmingSwitchProfileId !== null ||
@@ -324,6 +432,7 @@ export default function ProfileScreen(): React.JSX.Element {
     if (glossaryOpen) setGlossaryOpen(false);
     else if (activitiesOpen) setActivitiesOpen(false);
     else if (labOpen) setLabOpen(false);
+    else if (pendingTrainingLeave !== null) setPendingTrainingLeave(null);
     else if (confirmingDeleteAthleteId !== null) setConfirmingDeleteAthleteId(null);
     else if (confirmingWipeBlock) setConfirmingWipeBlock(false);
     else if (confirmingSwitchProfileId !== null) setConfirmingSwitchProfileId(null);
@@ -332,6 +441,19 @@ export default function ProfileScreen(): React.JSX.Element {
 
   // Coach Mode local UI state (collapsed by default — a beginner never needs it).
   const [coachOpen, setCoachOpen] = useState(false);
+  // #173: read the athlete database sizes whenever Coach mode is open, so the
+  // warning before another athlete is added reflects the athletes on the phone.
+  const [backupEstimate, setBackupEstimate] = useState<BackupSizeEstimate | null>(null);
+  useEffect(() => {
+    if (!coachOpen) return undefined;
+    let live = true;
+    void measureBackupSize().then((estimate) => { if (live) setBackupEstimate(estimate); });
+    return () => { live = false; };
+  }, [coachOpen, athletes.length]);
+  // An estimate measured for a different athlete count is stale (an athlete was
+  // just added or deleted and the new reading has not finished): use the count.
+  const currentBackupEstimate = backupEstimate?.athleteCount === athletes.length ? backupEstimate : null;
+  const addWouldExceedBackup = addingAthleteExceedsBackupCap(currentBackupEstimate, athletes.length);
   const [newAthleteName, setNewAthleteName] = useState('');
   const [editingAthleteId, setEditingAthleteId] = useState<string | null>(null);
   const [editAthleteName, setEditAthleteName] = useState('');
@@ -346,10 +468,231 @@ export default function ProfileScreen(): React.JSX.Element {
     profile.mobility_limits.map((f) => `${f.region}: ${f.note}`).join('\n'),
   );
   const activeSlotId = profileSlots.find((p) => p.isActive)?.slotId ?? null;
+  const [settledSlotId, setSettledSlotId] = useState<number | null>(activeSlotId);
+  useEffect(() => {
+    if (databaseReady && activeSlotId !== null) setSettledSlotId(activeSlotId);
+  }, [databaseReady, activeSlotId]);
+  const effectiveSlotId = databaseReady && activeSlotId !== null ? activeSlotId : settledSlotId;
+  const objectiveScope = `${activeAthleteId ?? ''}|${activeSlotId ?? ''}`;
+  const bandGeneration = `${objectiveScope}|${athleteContextRevision}`;
+  const editorGeneration = `${activeAthleteId ?? ''}|${effectiveSlotId ?? ''}|${restoreRevision}`;
+  useEffect(() => {
+    bandDraftsRef.current.clear();
+  }, [databaseReady, bandGeneration]);
+  useEffect(() => {
+    setPendingTrainingLeave(null);
+    setConfirmingSwitchProfileId(null);
+  }, [editorGeneration]);
+  const pendingObjective = pendingObjectiveChoice !== null && pendingObjectiveChoice.scope === objectiveScope
+    ? pendingObjectiveChoice.objective
+    : null;
+  const setPendingObjective = (objective: UserProfile['objective'] | null): void => {
+    setPendingObjectiveChoice(objective === null ? null : { objective, scope: objectiveScope });
+  };
+  const resetDisclosureState = useCallback(() => {
+    setEquipmentItemsOpen(false);
+    setTrainingOpen(false);
+    setDisplayOpen(false);
+    setHistoryDataOpen(backupActiveRef.current);
+    setPendingTrainingLeave(null);
+    setHistoryCloseBlockedNotice(false);
+    setFocusGoalsDirty(false);
+    setSportDirty(false);
+    setWarmupDirty(false);
+    bandDraftsRef.current.clear();
+  }, []);
+  const prevAthleteIdRef = useRef(activeAthleteId);
+  const prevReadyScopeRef = useRef<string | null>(databaseReady && activeSlotId !== null ? objectiveScope : null);
+  useEffect(() => {
+    setPendingObjectiveChoice(null);
+    if (prevAthleteIdRef.current !== activeAthleteId) {
+      prevAthleteIdRef.current = activeAthleteId;
+      prevReadyScopeRef.current = databaseReady && activeSlotId !== null ? objectiveScope : null;
+      resetDisclosureState();
+      return;
+    }
+    if (!databaseReady || activeSlotId === null) return;
+    const prev = prevReadyScopeRef.current;
+    prevReadyScopeRef.current = objectiveScope;
+    if (prev !== null && prev !== objectiveScope) {
+      resetDisclosureState();
+    }
+  }, [activeAthleteId, activeSlotId, databaseReady, objectiveScope, resetDisclosureState]);
+
+  const commitBodyweight = useCallback(() => {
+    // A focused input can still end editing after the database closed.
+    if (!databaseReady) return;
+    if (bodyweightText === savedBodyweightText.current) return;
+    const trimmed = bodyweightText.trim();
+    if (trimmed === '') {
+      saveBodyweight(today, null);
+      savedBodyweightText.current = '';
+      setBodyweightText('');
+      setRecentMeasures(loadMeasuredHistory(14));
+      return;
+    }
+    const value = Number.parseFloat(trimmed.replace(',', '.'));
+    if (!Number.isFinite(value) || value < 20 || value > 500) {
+      setBodyweightText(savedBodyweightText.current);
+      return;
+    }
+    const saved = (Math.round(value * 10) / 10).toFixed(1);
+    saveBodyweight(today, value);
+    savedBodyweightText.current = saved;
+    setBodyweightText(saved);
+    setRecentMeasures(loadMeasuredHistory(14));
+  }, [databaseReady, bodyweightText, saveBodyweight, today, loadMeasuredHistory]);
+
+  const commitPendingBandDrafts = useCallback(() => {
+    if (!databaseReady) return;
+    bandDraftsRef.current.forEach((draft, level) => {
+      if (draft.generation !== bandGeneration) return;
+      const current = bandLadder.find((b) => b.level === level);
+      if (current !== undefined && draft.label !== current.label) {
+        saveBandLevel(level, draft.label);
+      }
+    });
+    bandDraftsRef.current.clear();
+  }, [databaseReady, bandGeneration, bandLadder, saveBandLevel]);
+
+  const flushCommittedInputs = useCallback(() => {
+    oneRmCommits.current.forEach((commit) => commit());
+    commitPendingBandDrafts();
+    commitBodyweight();
+  }, [commitPendingBandDrafts, commitBodyweight]);
+
+  const clearTrainingDraftFlags = useCallback(() => {
+    setPendingTrainingLeave(null);
+    setFocusGoalsDirty(false);
+    setSportDirty(false);
+    setWarmupDirty(false);
+  }, []);
+
+  const handleTrainingOpenChange = useCallback((nextOpen: boolean) => {
+    if (nextOpen) {
+      setPendingTrainingLeave((prev) => (prev?.kind === 'close' ? null : prev));
+      setTrainingOpen(true);
+      return;
+    }
+    if (hasUnsavedTrainingDraft) {
+      setPendingTrainingLeave({ kind: 'close' });
+      return;
+    }
+    oneRmCommits.current.forEach((commit) => commit());
+    commitPendingBandDrafts();
+    setConfirmingDeleteBandLevel(null);
+    setPendingTrainingLeave(null);
+    setTrainingOpen(false);
+  }, [hasUnsavedTrainingDraft, commitPendingBandDrafts]);
+
+  const discardAndCloseTraining = useCallback(() => {
+    oneRmCommits.current.forEach((commit) => commit());
+    commitPendingBandDrafts();
+    setConfirmingDeleteBandLevel(null);
+    clearTrainingDraftFlags();
+    setTrainingOpen(false);
+  }, [commitPendingBandDrafts, clearTrainingDraftFlags]);
+
+  const openSubView = useCallback((kind: 'open_activities' | 'open_glossary' | 'open_lab') => {
+    if (kind === 'open_activities') setActivitiesOpen(true);
+    else if (kind === 'open_glossary') setGlossaryOpen(true);
+    else setLabOpen(true);
+  }, []);
+
+  const requestOpenSubView = useCallback((kind: 'open_activities' | 'open_glossary' | 'open_lab') => {
+    if (hasUnsavedTrainingDraft) {
+      setPendingTrainingLeave({ kind });
+      return;
+    }
+    flushCommittedInputs();
+    setPendingTrainingLeave(null);
+    openSubView(kind);
+  }, [hasUnsavedTrainingDraft, flushCommittedInputs, openSubView]);
+
+  const discardAndOpenSubView = useCallback((kind: 'open_activities' | 'open_glossary' | 'open_lab') => {
+    flushCommittedInputs();
+    clearTrainingDraftFlags();
+    openSubView(kind);
+  }, [flushCommittedInputs, clearTrainingDraftFlags, openSubView]);
+
+  const executeSwitchAthlete = useCallback((athleteId: string) => {
+    setCoachError(null);
+    setCoachErrorAthleteId(null);
+    flushCommittedInputs();
+    void (async () => {
+      const ok = await switchAthlete(athleteId);
+      if (ok === false) {
+        setCoachErrorAthleteId(athleteId);
+        setCoachError(useStore.getState().error);
+      }
+    })();
+  }, [flushCommittedInputs, switchAthlete]);
+
+  const executeCreateAthlete = useCallback(() => {
+    setCoachError(null);
+    setCoachErrorAthleteId(null);
+    flushCommittedInputs();
+    const trimmed = newAthleteName.trim();
+    void (async () => {
+      const ok = await createAthlete(trimmed.length > 0 ? trimmed : 'New Athlete');
+      if (ok === false) {
+        setCoachErrorAthleteId(null);
+        setCoachError(useStore.getState().error);
+        return;
+      }
+      setNewAthleteName('');
+    })();
+  }, [flushCommittedInputs, newAthleteName, createAthlete]);
+
+  const handleHistoryDataOpenChange = useCallback((nextOpen: boolean) => {
+    if (nextOpen) {
+      setHistoryCloseBlockedNotice(false);
+      setHistoryDataOpen(true);
+      return;
+    }
+    commitBodyweight();
+    if (backupActive) {
+      setHistoryCloseBlockedNotice(true);
+      return;
+    }
+    setHistoryCloseBlockedNotice(false);
+    setConfirmingWipeBlock(false);
+    setResetAthleteId(null);
+    setResetError(null);
+    setConfirmingSwitchProfileId(null);
+    setHistoryDataOpen(false);
+  }, [commitBodyweight, backupActive]);
+
+  const effectiveCeiling = effectiveRpeCeiling(profile);
+  const effectiveEffortSummary = effectiveCeiling < effectiveRpeCeiling({ ...profile, objective: 'gpp' })
+    ? `Effort ceiling ${effectiveCeiling.toFixed(1)} — Your upper setting is ${profile.base_rpe_cap.toFixed(1)}. Return to training caps effort at ${effectiveCeiling.toFixed(1)}.`
+    : effectiveCeiling < profile.base_rpe_cap
+      ? `Effort ceiling ${effectiveCeiling.toFixed(1)} — Your upper setting is ${profile.base_rpe_cap.toFixed(1)}. Beginner experience caps effort at ${effectiveCeiling.toFixed(1)}.`
+      : `Effort ceiling ${effectiveCeiling.toFixed(1)} — Your upper setting (${profile.base_rpe_cap.toFixed(1)}) is the ceiling in use.`;
+
+  const matchedEquipmentPreset = (Object.keys(EQUIPMENT_PRESETS) as (keyof typeof EQUIPMENT_PRESETS)[])
+    .find((preset) => presetMatches(profile.equipment_inventory, EQUIPMENT_PRESETS[preset])) ?? null;
+  const standardOwnedCount = STANDARD_EQUIPMENT_ITEMS
+    .filter((item) => profile.equipment_inventory.includes(item)).length;
+  const specialistOwnedItems = SPECIALIST_EQUIPMENT_ITEMS
+    .filter((item) => profile.equipment_inventory.includes(item));
+  const equipmentSummaryParts: string[] = [];
+  if (matchedEquipmentPreset === null) {
+    equipmentSummaryParts.push(`Custom equipment (${standardOwnedCount} of ${STANDARD_EQUIPMENT_ITEMS.length} standard selected).`);
+  }
+  if (specialistOwnedItems.length > 0) {
+    equipmentSummaryParts.push(
+      `Specialist equipment on: ${specialistOwnedItems.map((item) => item.replace(/_/g, ' ')).join(', ')}.`,
+    );
+  }
   useEffect(() => {
     setInjuryText(profile.injury_flags.map((f) => `${f.region}: ${f.note}`).join('\n'));
     setMobilityText(profile.mobility_limits.map((f) => `${f.region}: ${f.note}`).join('\n'));
-  }, [activeSlotId]);
+    // Re-seed only when the source profile changes underneath the screen
+    // (slot switch, athlete switch, restore reopening the database). Not on
+    // profile edits: these fields save as you type, and re-seeding from the
+    // parsed notes would rewrite the text mid-keystroke.
+  }, [activeSlotId, activeAthleteId, databaseReady]);
 
   const parseNotes = (text: string): UserProfile['injury_flags'] =>
     text
@@ -376,6 +719,12 @@ export default function ProfileScreen(): React.JSX.Element {
     buildTapReset.current = setTimeout(() => { buildTapCount.current = 0; }, 5000);
   };
 
+  useEffect(() => {
+    if (!glossaryOpen && !activitiesOpen && !labOpen && profileScrollOffsetY.current > 0) {
+      profileScrollRef.current?.scrollTo({ y: profileScrollOffsetY.current, animated: false });
+    }
+  }, [glossaryOpen, activitiesOpen, labOpen]);
+
   if (glossaryOpen) {
     return <GlossaryScreen onClose={() => setGlossaryOpen(false)} />;
   }
@@ -384,14 +733,26 @@ export default function ProfileScreen(): React.JSX.Element {
     return <ActivitiesScreen onClose={() => setActivitiesOpen(false)} />;
   }
 
-  if (labOpen && advancedToolsUnlocked) {
+  if (!IS_BETA_BUILD && labOpen && advancedToolsUnlocked) {
     return <CoachVerificationLabScreen onClose={() => setLabOpen(false)} />;
   }
 
   return (
-    <KeyboardAwareScrollView style={styles.screen} contentContainerStyle={styles.content}>
+    <KeyboardAwareScrollView
+      ref={profileScrollRef}
+      style={styles.screen}
+      contentContainerStyle={styles.content}
+      onScroll={(e) => { profileScrollOffsetY.current = e.nativeEvent.contentOffset.y; }}
+      scrollEventThrottle={16}
+    >
       <Text style={styles.wordmark}>pikeMethods</Text>
       <Text style={styles.heading}>ATHLETE PROFILE</Text>
+      {/* #177: in Coach mode (two or more athletes) the heading names the active athlete. */}
+      {activeAthleteName !== null && (
+        <Text style={styles.activeAthleteName} testID="profile-active-athlete">
+          {activeAthleteName}
+        </Text>
+      )}
       <Text style={styles.subheading}>
         Your training settings guide the coach. Health notes and preferences stay
         in your records; instructions can place coach suggestions on hold.
@@ -413,17 +774,32 @@ export default function ProfileScreen(): React.JSX.Element {
       <HealthTrainingSupportForm />
       <ChipRow
         label="1 · OBJECTIVE"
-        tip="GPP"
+        tip={OBJECTIVE_TIP[profile.objective]}
         options={OBJECTIVES}
+        optionLabels={OBJECTIVE_LABEL}
         value={profile.objective}
-        onSelect={(objective) => saveProfile({ objective })}
+        onSelect={(objective) => setPendingObjective(objective === profile.objective ? null : objective)}
       />
-      {/* Work order 2: the focus question and SMART goals, reviewable and
-          editable here without rewriting any existing plan. */}
-      <FocusGoalsPanel />
-      {/* Work order 3: the sport answer and the weekly sport workload the next
-          block will be planned with. */}
-      <SportPanel />
+      {/* #176: an objective change asks first and says what will change. */}
+      {pendingObjective !== null && (
+        <View style={styles.objectiveConfirm} testID="profile-objective-confirmation">
+          <Text style={styles.confirmText} testID="profile-objective-change-text">
+            {objectiveChangeText(profile.objective, pendingObjective, activeProgram?.objective ?? null, activeBlock !== null, hasArchivedBlock, activeProgram?.status === 'review_due')}
+          </Text>
+          <PrimaryButton
+            label="Change objective"
+            onPress={() => { saveProfile({ objective: pendingObjective }); setPendingObjective(null); }}
+            accessibilityLabel={`Change objective to ${objectiveDisplayLabel(pendingObjective)}`}
+            testID="profile-objective-confirm"
+          />
+          <SecondaryButton
+            label={`Keep ${objectiveDisplayLabel(profile.objective)}`}
+            onPress={() => setPendingObjective(null)}
+            accessibilityLabel={`Keep ${objectiveDisplayLabel(profile.objective)}`}
+            testID="profile-objective-keep"
+          />
+        </View>
+      )}
       <ChipRow
         label="2 · TRAINING AGE"
         options={TRAINING_AGES}
@@ -443,174 +819,200 @@ export default function ProfileScreen(): React.JSX.Element {
         onInc={() => saveProfile({ weekly_frequency: profile.weekly_frequency + 1 })}
       />
       <NumberRow
-        label="4 · MAX SESSIONS PER DAY"
-        display={String(profile.max_sessions_per_day)}
-        onDec={() => saveProfile({ max_sessions_per_day: profile.max_sessions_per_day - 1 })}
-        onInc={() => saveProfile({ max_sessions_per_day: profile.max_sessions_per_day + 1 })}
-      />
-      <NumberRow
         label="5 · SESSION DURATION CAP (MIN)"
         display={String(profile.session_duration_cap_min)}
         onDec={() => saveProfile({ session_duration_cap_min: profile.session_duration_cap_min - 15 })}
         onInc={() => saveProfile({ session_duration_cap_min: profile.session_duration_cap_min + 15 })}
       />
-      <NumberRow
-        label="6 · EFFORT CEILING"
-        tip="RPE"
-        display={profile.base_rpe_cap.toFixed(1)}
-        onDec={() => saveProfile({ base_rpe_cap: profile.base_rpe_cap - 0.5 })}
-        onInc={() => saveProfile({ base_rpe_cap: profile.base_rpe_cap + 0.5 })}
-      />
-      <ChipRow
-        label="7 · TARGET ENERGY SYSTEM"
-        tip="ATP-PC"
-        options={ENERGY_SYSTEMS}
-        value={profile.target_energy_system}
-        onSelect={(target_energy_system) => saveProfile({ target_energy_system })}
-      />
-
-
       <View style={styles.field}>
-        <Text style={styles.fieldLabel}>8 · HISTORICAL INJURIES (one per line, &quot;region: note&quot;)</Text>
-        <TextInput
-          disableFullscreenUI
-          style={styles.notesInput}
-          value={injuryText}
-          onChangeText={(t) => {
-            setInjuryText(t);
-            saveProfile({ injury_flags: parseNotes(t) });
-          }}
-          placeholder="knee: old MCL strain 2024"
-          placeholderTextColor={theme.color.textLow}
-          multiline
-          accessibilityLabel="Historical injuries, one per line"
-        />
-        <Text style={styles.fieldHint}>
-          Example — knee: old MCL strain 2024. Saved as you type.
-        </Text>
-      </View>
-      <View style={styles.field}>
-        <Text style={styles.fieldLabel}>9 · MOBILITY LIMITS (one per line)</Text>
-        <TextInput
-          disableFullscreenUI
-          style={styles.notesInput}
-          value={mobilityText}
-          onChangeText={(t) => {
-            setMobilityText(t);
-            saveProfile({ mobility_limits: parseNotes(t) });
-          }}
-          placeholder="ankle: limited dorsiflexion"
-          placeholderTextColor={theme.color.textLow}
-          multiline
-          accessibilityLabel="Mobility limitations, one per line"
-        />
-        <Text style={styles.fieldHint}>
-          Example — ankle: limited dorsiflexion. Saved as you type.
-        </Text>
-      </View>
-      <View style={styles.field}>
-        <View style={styles.fieldLabelRow}>
-          <Text style={styles.fieldLabel}>{healthCopy.title}</Text>
-          {healthCopy.showHrvTip && <InfoTip term="HRV" />}
+        <CompactDescription label="EQUIPMENT INVENTORY" heading={<Text style={styles.fieldLabel}>EQUIPMENT INVENTORY</Text>}>
+          <Text style={styles.fieldHint}>
+            Workouts only ever prescribe movements your equipment can support.
+          </Text>
+        </CompactDescription>
+        <View style={styles.chipWrap}>
+          {(Object.keys(EQUIPMENT_PRESETS) as (keyof typeof EQUIPMENT_PRESETS)[]).map((preset) => (
+            <Chip
+              key={preset}
+              label={preset.replace(/_/g, ' ').toUpperCase()}
+              selected={presetMatches(profile.equipment_inventory, EQUIPMENT_PRESETS[preset])}
+              onPress={() => saveProfile({ equipment_inventory: [...EQUIPMENT_PRESETS[preset]] })}
+              accessibilityLabel={`Use ${preset.replace(/_/g, ' ')} equipment preset`}
+            />
+          ))}
         </View>
-        <Text style={styles.fieldHint}>{healthCopy.hint}</Text>
-        {healthCopy.connectLabel !== null && (
-          <Chip
-            label={healthCopy.connectLabel}
-            selected={false}
-            onPress={() => { void requestBiometricsAccess(); }}
-            accessibilityLabel={healthCopy.connectAccessibilityLabel}
-          />
+        {equipmentSummaryParts.length > 0 && (
+          <Text style={[styles.fieldHint, styles.inventoryWrap]} testID="profile-equipment-summary">
+            {equipmentSummaryParts.join(' ')}
+          </Text>
         )}
-        {biometricsStatus === 'ready' && (
-          <Chip
-            label="SYNC NOW"
-            selected={false}
-            onPress={() => { void syncBiometrics(); }}
-            accessibilityLabel={healthCopy.syncAccessibilityLabel}
-          />
+        <Disclosure
+          label="Customize equipment"
+          open={equipmentItemsOpen}
+          onOpenChange={setEquipmentItemsOpen}
+          style={styles.inventoryWrap}
+          testID="profile-equipment-items"
+        >
+          <View style={styles.chipWrap}>
+            {STANDARD_EQUIPMENT_ITEMS.map((item: EquipmentItem) => {
+              const owned = profile.equipment_inventory.includes(item);
+              return (
+                <Chip
+                  key={item}
+                  label={item.replace(/_/g, ' ').toUpperCase()}
+                  selected={owned}
+                  onPress={() =>
+                    saveProfile({
+                      equipment_inventory: owned
+                        ? profile.equipment_inventory.filter((i) => i !== item)
+                        : [...profile.equipment_inventory, item],
+                    })
+                  }
+                  accessibilityLabel={`${item.replace(/_/g, ' ')}, ${owned ? 'owned' : 'not owned'}`}
+                />
+              );
+            })}
+          </View>
+          {/* Specialist equipment is an explicit opt-in kept out of every preset,
+              default and parse fallback: movements needing it stay teaching-only
+              until it is deliberately selected. */}
+          <Text style={[styles.fieldHint, styles.inventoryWrap]}>
+            Specialist equipment — off unless you turn it on. No preset selects it.
+          </Text>
+          <View style={styles.chipWrap}>
+            {SPECIALIST_EQUIPMENT_ITEMS.map((item: EquipmentItem) => {
+              const owned = profile.equipment_inventory.includes(item);
+              return (
+                <Chip
+                  key={item}
+                  label={item.replace(/_/g, ' ').toUpperCase()}
+                  selected={owned}
+                  onPress={() =>
+                    saveProfile({
+                      equipment_inventory: owned
+                        ? profile.equipment_inventory.filter((i) => i !== item)
+                        : [...profile.equipment_inventory, item],
+                    })
+                  }
+                  accessibilityLabel={`Specialist equipment ${item.replace(/_/g, ' ')}, ${owned ? 'owned' : 'not owned'}`}
+                />
+              );
+            })}
+          </View>
+        </Disclosure>
+      </View>
+
+      <Disclosure
+        label="Training"
+        hint={effectiveEffortSummary}
+        hintTestID="profile-effective-effort-ceiling"
+        open={trainingOpen}
+        onOpenChange={handleTrainingOpenChange}
+        style={styles.expertSection}
+        testID="profile-group-training"
+      >
+        {pendingTrainingLeave?.kind === 'close' && (
+          <View style={styles.confirmBox} testID="profile-training-discard-prompt" accessibilityLiveRegion="polite">
+            <Text style={styles.confirmText}>
+              You have unsaved changes in Training. Keep editing or discard them to close.
+            </Text>
+            <SecondaryButton
+              label="Keep editing"
+              fullWidth
+              onPress={() => setPendingTrainingLeave(null)}
+              testID="profile-training-keep-editing"
+            />
+            <PrimaryButton
+              label="Discard and close"
+              onPress={discardAndCloseTraining}
+              testID="profile-training-discard-close"
+            />
+          </View>
         )}
-      </View>
-
-      <View style={styles.field}>
-        <View style={styles.fieldLabelRow}>
-          <Text style={styles.fieldLabel}>ONE-REP MAXES (KG)</Text>
-          <InfoTip term="1RM" />
+        {/* Work order 2: the focus question and SMART goals, reviewable and
+            editable here without rewriting any existing plan. */}
+        <FocusGoalsPanel key={`focus-${editorGeneration}`} onDirtyChange={setFocusGoalsDirty} />
+        {/* Work order 3: the sport answer and the weekly sport workload the next
+            block will be planned with. */}
+        <SportPanel key={`sport-${editorGeneration}`} onDirtyChange={setSportDirty} />
+        <View style={styles.mgmtSection} testID="existing-activities-section">
+          <Text style={styles.mgmtHeading}>EXISTING ACTIVITIES</Text>
+          <Text style={styles.fieldHint}>
+            Keep sport, walking, swimming, cycling, outside gym work, and other activities separate from equipment.
+            Record only what you know; missing time, duration, or effort stays unknown.
+          </Text>
+          <QuietAction
+            label="OPEN YOUR ACTIVITIES"
+            onPress={() => requestOpenSubView('open_activities')}
+            disabled={!databaseReady}
+            accessibilityLabel="Open your existing activities"
+          />
+          {pendingTrainingLeave?.kind === 'open_activities' && (
+            <View style={styles.confirmBox} testID="profile-activities-discard-prompt" accessibilityLiveRegion="polite">
+              <Text style={styles.confirmText}>
+                You have unsaved changes in Training. Keep editing or discard them to continue.
+              </Text>
+              <SecondaryButton
+                label="Keep editing"
+                fullWidth
+                onPress={() => setPendingTrainingLeave(null)}
+                testID="profile-activities-keep-editing"
+              />
+              <PrimaryButton
+                label="Discard and continue"
+                onPress={() => discardAndOpenSubView('open_activities')}
+                testID="profile-activities-discard-continue"
+              />
+            </View>
+          )}
         </View>
-        <Text style={styles.fieldHint}>
-          With a max set, SESSION shows real target kilograms for every planned
-          lift. Type the number directly (snapped to 2.5 kg); ± fine-tunes.
-          Clear it by typing 0.
-        </Text>
-        {BIG4_LIFTS.map(({ name, label }) => {
-          const m = movements.find((x) => x.name === name);
-          if (m === undefined) return null;
-          return (
-            <OneRmRow
-              key={name}
-              label={label}
-              valueKg={oneRepMaxes[m.movement_id] as number | undefined}
-              onChange={(kg) => saveOneRepMax(m.movement_id, kg)}
-            />
-          );
-        })}
-      </View>
-
-      <View style={styles.mgmtSection}>
-        <Text style={styles.mgmtHeading}>SESSION &amp; DISPLAY</Text>
-        <Text style={styles.fieldHint}>
-          These choices stay with this profile slot. Session mode changes start with your next session.
-        </Text>
-        <Text style={styles.fieldLabel}>SESSION MODE</Text>
-        <View style={styles.chipWrap}>
-          {([
-            { value: null, label: 'USE TIER DEFAULT' },
-            { value: 'guided' as const, label: 'GUIDED' },
-            { value: 'self_directed' as const, label: 'SELF-DIRECTED' },
-          ]).map((option) => (
-            <Chip
-              key={option.label}
-              label={option.label}
-              selected={uiPreferences.sessionModeOverride === option.value}
-              onPress={() => saveUiPreferences({ sessionModeOverride: option.value })}
-              accessibilityLabel={`${option.label}`}
-            />
-          ))}
-        </View>
-        <Text style={[styles.fieldLabel, styles.preferenceLabel]}>READINESS DETAIL</Text>
-        <View style={styles.chipWrap}>
-          {(['summary', 'full'] as const).map((value) => (
-            <Chip
-              key={value}
-              label={value.toUpperCase()}
-              selected={uiPreferences.readinessDetail === value}
-              onPress={() => saveUiPreferences({ readinessDetail: value })}
-              accessibilityLabel={`${value} readiness detail`}
-            />
-          ))}
-        </View>
-        <Text style={[styles.fieldLabel, styles.preferenceLabel]}>REST TIMER</Text>
-        <Chip
-          label={uiPreferences.restTimerEnabled ? 'ON' : 'OFF'}
-          selected={uiPreferences.restTimerEnabled}
-          onPress={() => saveUiPreferences({ restTimerEnabled: !uiPreferences.restTimerEnabled })}
-          accessibilityLabel={`Rest timer ${uiPreferences.restTimerEnabled ? 'on' : 'off'}`}
+        <WarmupPresetsPanel key={activeAthleteId ?? 'default'} onDirtyChange={setWarmupDirty} />
+        <NumberRow
+          label="4 · MAX SESSIONS PER DAY"
+          display={String(profile.max_sessions_per_day)}
+          onDec={() => saveProfile({ max_sessions_per_day: profile.max_sessions_per_day - 1 })}
+          onInc={() => saveProfile({ max_sessions_per_day: profile.max_sessions_per_day + 1 })}
         />
-        <Text style={[styles.fieldLabel, styles.preferenceLabel]}>APP TEXT SIZE</Text>
-        <View style={styles.chipWrap}>
-          {(['system', 'large', 'extra_large'] as const).map((value) => (
-            <Chip
-              key={value}
-              label={value.replace(/_/g, ' ').toUpperCase()}
-              selected={uiPreferences.textScale === value}
-              onPress={() => saveUiPreferences({ textScale: value })}
-              accessibilityLabel={`${value.replace(/_/g, ' ')} text size`}
-            />
-          ))}
-        </View>
+        <NumberRow
+          label="6 · EFFORT CEILING"
+          tip="RPE"
+          display={profile.base_rpe_cap.toFixed(1)}
+          onDec={() => saveProfile({ base_rpe_cap: profile.base_rpe_cap - 0.5 })}
+          onInc={() => saveProfile({ base_rpe_cap: profile.base_rpe_cap + 0.5 })}
+        />
+        <Text style={styles.fieldHint} testID="profile-effective-effort-ceiling">
+          {effectiveEffortSummary}
+        </Text>
+        <Disclosure label="One-rep maxes (optional)" style={styles.expertSection} testID="profile-one-rep-maxes">
+          <View style={styles.field}>
+            <View style={styles.fieldLabelRow}>
+              <Text style={styles.fieldLabel}>ONE-REP MAXES (KG)</Text>
+              <InfoTip term="1RM" />
+            </View>
+            <Text style={styles.fieldHint}>
+              With a max set, SESSION shows real target kilograms for every planned
+              lift. Type the number directly (kept in 0.25 kg steps); ± moves 2.5 kg.
+              Clear it by typing 0.
+            </Text>
+            {BIG4_LIFTS.map(({ name, label }) => {
+              const m = movements.find((x) => x.name === name);
+              if (m === undefined) return null;
+              return (
+                <OneRmRow
+                  key={`${activeAthleteId ?? 'default'}-${name}`}
+                  label={label}
+                  valueKg={oneRepMaxes[m.movement_id] as number | undefined}
+                  onChange={(kg) => saveOneRepMax(m.movement_id, kg)}
+                  athleteId={activeAthleteId}
+                  registerCommit={registerOneRmCommit}
+                />
+              );
+            })}
+          </View>
+        </Disclosure>
         {profile.training_age !== 'beginner' && (
-          <View testID="profile-load-selection-row">
-            <Text style={[styles.fieldLabel, styles.preferenceLabel]}>LOAD SELECTION</Text>
+          <View style={styles.mgmtSection} testID="profile-load-selection-row">
+            <Text style={styles.fieldLabel}>LOAD SELECTION</Text>
             <View style={styles.chipWrap}>
               <Chip
                 testID="profile-load-pref-auto"
@@ -636,346 +1038,601 @@ export default function ProfileScreen(): React.JSX.Element {
             </Text>
           </View>
         )}
-        <Text style={styles.fieldHint}>
-          Your device accessibility text size is always respected; this adds an optional app preference on top.
-        </Text>
-      </View>
-
-      {/* OW-001 / L1(a). Some movements can be trained with or without external
-          load, and loading is NOT a property of the movement — it is this
-          athlete's choice. Nothing infers it: not the dropdown order, not the
-          taxonomy, not the equipment you own, not what you lifted last time.
-          Until you say, the coach assumes the loaded version, which is the
-          conservative read. Declarations are PROSPECTIVE: they change what the
-          coach plans next and never rewrite a block you already have. */}
-      {ambiguousMovements.length > 0 && (
-        <View style={styles.mgmtSection} testID="profile-load-intent-section">
-          <Text style={styles.mgmtHeading}>HOW YOU LOAD THESE</Text>
-          <Text style={styles.fieldHint}>
-            These movements work with or without added weight, and only you know which you do.
-            Anything you leave unset is planned as the loaded version. Your choice applies to
-            blocks the coach plans from now on.
-          </Text>
-          {ambiguousMovements.map((m) => (
-            <View key={m.movement_id} testID={`load-intent-row-${m.movement_id}`}>
-              <Text style={[styles.fieldLabel, styles.preferenceLabel]}>{m.name.toUpperCase()}</Text>
-              <View style={styles.chipWrap}>
-                {m.offerablePrefixes.map((prefix) => (
+        {/* OW-001 / L1(a). Some movements can be trained with or without external
+            load, and loading is NOT a property of the movement — it is this
+            athlete's choice. Nothing infers it: not the dropdown order, not the
+            taxonomy, not the equipment you own, not what you lifted last time.
+            Until you say, the coach assumes the loaded version, which is the
+            conservative read. Declarations are PROSPECTIVE: they change what the
+            coach plans next and never rewrite a block you already have. */}
+        {ambiguousMovements.length > 0 && (
+          <View style={styles.mgmtSection} testID="profile-load-intent-section">
+            <Text style={styles.mgmtHeading}>HOW YOU LOAD THESE</Text>
+            <Text style={styles.fieldHint}>
+              These movements work with or without added weight, and only you know which you do.
+              Anything you leave unset is planned as the loaded version. Your choice applies to
+              blocks the coach plans from now on.
+            </Text>
+            {ambiguousMovements.map((m) => (
+              <View key={m.movement_id} testID={`load-intent-row-${m.movement_id}`}>
+                <Text style={[styles.fieldLabel, styles.preferenceLabel]}>{m.name.toUpperCase()}</Text>
+                <View style={styles.chipWrap}>
+                  {m.offerablePrefixes.map((prefix) => (
+                    <Chip
+                      key={prefix}
+                      testID={`load-intent-${m.movement_id}-${prefix}`}
+                      label={implementLabel(prefix).toUpperCase()}
+                      selected={loadIntents[m.movement_id] === prefix}
+                      onPress={() => {
+                        try {
+                          setIntentError(
+                            saveMovementLoadIntent(m.movement_id, prefix)
+                              ? null
+                              : `Could not save your choice for ${m.name}. Try again.`,
+                          );
+                        } catch {
+                          setIntentError(`Could not save your choice for ${m.name}. Try again.`);
+                        }
+                      }}
+                      accessibilityLabel={`Plan ${m.name} with ${implementLabel(prefix)}`}
+                    />
+                  ))}
                   <Chip
-                    key={prefix}
-                    testID={`load-intent-${m.movement_id}-${prefix}`}
-                    label={implementLabel(prefix).toUpperCase()}
-                    selected={loadIntents[m.movement_id] === prefix}
+                    testID={`load-intent-${m.movement_id}-unset`}
+                    label="NOT SET"
+                    selected={loadIntents[m.movement_id] === undefined}
                     onPress={() => {
-                      // The store returns false for a refusal, but an unexpected
-                      // throw must not escape the handler either — that is the
-                      // OW-007 failure mode, and it would leave the athlete with
-                      // a chip that did not move and no explanation.
                       try {
                         setIntentError(
-                          saveMovementLoadIntent(m.movement_id, prefix)
+                          saveMovementLoadIntent(m.movement_id, null)
                             ? null
-                            : `Could not save your choice for ${m.name}. Try again.`,
+                            : `Could not clear your choice for ${m.name}. Try again.`,
                         );
                       } catch {
-                        setIntentError(`Could not save your choice for ${m.name}. Try again.`);
+                        setIntentError(`Could not clear your choice for ${m.name}. Try again.`);
                       }
                     }}
-                    accessibilityLabel={`Plan ${m.name} with ${implementLabel(prefix)}`}
+                    accessibilityLabel={`Not set: leave ${m.name} unset, so it is planned with added weight`}
                   />
-                ))}
-                <Chip
-                  testID={`load-intent-${m.movement_id}-unset`}
-                  label="NOT SET"
-                  selected={loadIntents[m.movement_id] === undefined}
-                  onPress={() => {
-                    try {
-                      setIntentError(
-                        saveMovementLoadIntent(m.movement_id, null)
-                          ? null
-                          : `Could not clear your choice for ${m.name}. Try again.`,
-                      );
-                    } catch {
-                      setIntentError(`Could not clear your choice for ${m.name}. Try again.`);
-                    }
-                  }}
-                  accessibilityLabel={`Leave ${m.name} unset, so it is planned with added weight`}
-                />
+                </View>
               </View>
-            </View>
-          ))}
-          {intentError !== null && (
-            <Text style={styles.fieldHint} testID="load-intent-error">{intentError}</Text>
-          )}
-        </View>
-      )}
-
-      <View style={styles.mgmtSection}>
-        <Text style={styles.mgmtHeading}>BAND LADDER</Text>
-        <Text style={styles.fieldHint}>
-          Name bands in the order they feel harder. The app records the level, never invents kilograms.
-        </Text>
-        {bandLadder.map((band) => (
-          <View key={band.level} style={styles.bandRow}>
-            <Text style={styles.bandLevel}>LEVEL {band.level}</Text>
-            <TextInput
-              disableFullscreenUI
-              defaultValue={band.label}
-              onEndEditing={(event) => saveBandLevel(band.level, event.nativeEvent.text)}
-              maxLength={48}
-              style={styles.bandInput}
-              accessibilityLabel={`Band level ${band.level} label`}
-            />
-            {confirmingDeleteBandLevel === band.level ? (
-              <View style={styles.confirmBox}>
-                <Text style={styles.confirmText}>
-                  Remove band level {band.level} ({band.label})?
-                </Text>
-                <QuietAction
-                  label={`Confirm remove level ${band.level}`}
-                  onPress={() => {
-                    deleteBandLevel(band.level);
-                    setConfirmingDeleteBandLevel(null);
-                  }}
-                  style={styles.confirmActionIsolated}
-                />
-                <QuietAction
-                  label="Keep band level"
-                  onPress={() => setConfirmingDeleteBandLevel(null)}
-                />
-              </View>
-            ) : (
-              <QuietAction
-                label="REMOVE"
-                onPress={() => setConfirmingDeleteBandLevel(band.level)}
-                accessibilityLabel={`Remove band level ${band.level}`}
-              />
+            ))}
+            {intentError !== null && (
+              <Text style={styles.fieldHint} testID="load-intent-error">{intentError}</Text>
             )}
           </View>
-        ))}
-        {nextBandLevel <= 20 && (
-          <Chip
-            label="ADD BAND LEVEL"
-            selected={false}
-            onPress={() => saveBandLevel(nextBandLevel, `Band ${nextBandLevel}`)}
-            accessibilityLabel={`Add band level ${nextBandLevel}`}
-          />
         )}
-      </View>
-      <View style={styles.field}>
-        <View style={styles.fieldLabelRow}>
-          <Text style={styles.fieldLabel}>EQUIPMENT INVENTORY</Text>
-        </View>
-        <Text style={styles.fieldHint}>
-          Workouts only ever prescribe movements your equipment can support.
-        </Text>
-        <View style={styles.chipWrap}>
-          {(Object.keys(EQUIPMENT_PRESETS) as (keyof typeof EQUIPMENT_PRESETS)[]).map((preset) => (
-            <Chip
-              key={preset}
-              label={preset.replace(/_/g, ' ').toUpperCase()}
-              selected={false}
-              onPress={() => saveProfile({ equipment_inventory: [...EQUIPMENT_PRESETS[preset]] })}
-              accessibilityLabel={`Use ${preset.replace(/_/g, ' ')} equipment preset`}
-            />
+        <View style={styles.mgmtSection}>
+          <CompactDescription label="BAND LADDER" heading={<Text style={styles.mgmtHeading}>BAND LADDER</Text>}>
+            <Text style={styles.fieldHint}>
+              Name bands in the order they feel harder. The app records the level, never invents kilograms.
+            </Text>
+          </CompactDescription>
+          {bandLadder.map((band) => (
+            <View key={band.level} style={styles.bandRow}>
+              <Text style={styles.bandLevel}>LEVEL {band.level}</Text>
+              <TextInput
+                key={`${bandGeneration}-${band.level}`}
+                disableFullscreenUI
+                defaultValue={band.label}
+                onChangeText={(text) => { bandDraftsRef.current.set(band.level, { generation: bandGeneration, label: text }); }}
+                onEndEditing={(event) => {
+                  bandDraftsRef.current.delete(band.level);
+                  saveBandLevel(band.level, event.nativeEvent.text);
+                }}
+                maxLength={48}
+                style={styles.bandInput}
+                accessibilityLabel={`Band level ${band.level} label`}
+              />
+              {confirmingDeleteBandLevel === band.level ? (
+                <View style={styles.confirmBox}>
+                  <Text style={styles.confirmText}>
+                    Remove band level {band.level} ({band.label})?
+                  </Text>
+                  <QuietAction
+                    label={`Confirm remove level ${band.level}`}
+                    onPress={() => {
+                      bandDraftsRef.current.delete(band.level);
+                      deleteBandLevel(band.level);
+                      setConfirmingDeleteBandLevel(null);
+                    }}
+                    style={styles.confirmActionIsolated}
+                  />
+                  <QuietAction
+                    label="Keep band level"
+                    onPress={() => setConfirmingDeleteBandLevel(null)}
+                  />
+                </View>
+              ) : (
+                <QuietAction
+                  label="REMOVE"
+                  onPress={() => setConfirmingDeleteBandLevel(band.level)}
+                  accessibilityLabel={`Remove band level ${band.level}`}
+                />
+              )}
+            </View>
           ))}
+          {nextBandLevel <= 20 && (
+            <Chip
+              label="ADD BAND LEVEL"
+              selected={false}
+              onPress={() => saveBandLevel(nextBandLevel, `Band ${nextBandLevel}`)}
+              accessibilityLabel={`Add band level ${nextBandLevel}`}
+            />
+          )}
         </View>
-        <View style={[styles.chipWrap, styles.inventoryWrap]}>
-          {STANDARD_EQUIPMENT_ITEMS.map((item: EquipmentItem) => {
-            const owned = profile.equipment_inventory.includes(item);
-            return (
-              <Chip
-                key={item}
-                label={item.replace(/_/g, ' ').toUpperCase()}
-                selected={owned}
-                onPress={() =>
-                  saveProfile({
-                    equipment_inventory: owned
-                      ? profile.equipment_inventory.filter((i) => i !== item)
-                      : [...profile.equipment_inventory, item],
-                  })
-                }
-                accessibilityLabel={`${item.replace(/_/g, ' ')}, ${owned ? 'owned' : 'not owned'}`}
-              />
-            );
-          })}
-        </View>
-        {/* Specialist equipment is an explicit opt-in kept out of every preset,
-            default and parse fallback: movements needing it stay teaching-only
-            until it is deliberately selected. */}
-        <Text style={styles.fieldHint}>
-          Specialist equipment — off unless you turn it on. No preset selects it.
-        </Text>
-        <View style={[styles.chipWrap, styles.inventoryWrap]}>
-          {SPECIALIST_EQUIPMENT_ITEMS.map((item: EquipmentItem) => {
-            const owned = profile.equipment_inventory.includes(item);
-            return (
-              <Chip
-                key={item}
-                label={item.replace(/_/g, ' ').toUpperCase()}
-                selected={owned}
-                onPress={() =>
-                  saveProfile({
-                    equipment_inventory: owned
-                      ? profile.equipment_inventory.filter((i) => i !== item)
-                      : [...profile.equipment_inventory, item],
-                  })
-                }
-                accessibilityLabel={`Specialist equipment ${item.replace(/_/g, ' ')}, ${owned ? 'owned' : 'not owned'}`}
-              />
-            );
-          })}
-        </View>
-      </View>
+      </Disclosure>
 
-      <View style={styles.mgmtSection}>
-        <Text style={styles.mgmtHeading}>HISTORY &amp; MEASUREMENTS</Text>
-        <Text style={styles.fieldHint}>
-          Training history stays on this device. Imported sessions always appear in the timeline; only an explicitly verified import can support capability guidance. Recent imports stay outside readiness until you explicitly mark their load history complete.
-        </Text>
-        <Text style={styles.fieldLabel}>BODYWEIGHT TODAY (KG)</Text>
-        <View style={styles.numberRow}>
-          <TextInput
-            disableFullscreenUI
-            style={styles.oneRmInput}
-            value={bodyweightText}
-            onChangeText={setBodyweightText}
-            editable={databaseReady}
-            onEndEditing={() => {
-              // A focused input can still end editing after the database closed.
-              if (!databaseReady) return;
-              const value = Number.parseFloat(bodyweightText.replace(',', '.'));
-              saveBodyweight(today, Number.isFinite(value) && value >= 20 ? value : null);
-              setRecentMeasures(loadMeasuredHistory(14));
-            }}
-            keyboardType="numeric"
-            placeholder="—"
-            placeholderTextColor={theme.color.textLow}
-            accessibilityLabel="Bodyweight today in kilograms"
-          />
-        </View>
-        <Text style={styles.fieldHint}>Enter a measured value; blank clears today&apos;s manual entry.</Text>
-        {recentMeasures.length > 0 && (
-          <View style={styles.measureRows}>
-            {recentMeasures.slice(0, 7).map((row) => (
-              <ListRow
-                key={row.date}
-                label={row.date}
-                detail={`${Math.round(row.tonnageKg)} kg load · ${row.setCount} sets${row.bodyweightKg === null ? '' : ` · ${row.bodyweightKg.toFixed(1)} kg BW`}`}
-                style={styles.clinicalRow}
+      <Disclosure
+        label="Display"
+        open={displayOpen}
+        onOpenChange={setDisplayOpen}
+        style={styles.expertSection}
+        testID="profile-group-display"
+      >
+        <View style={styles.field}>
+          <CompactDescription label="SESSION &amp; DISPLAY" heading={<Text style={styles.mgmtHeading}>SESSION &amp; DISPLAY</Text>}>
+            <Text style={styles.fieldHint}>
+              Settings apply to this profile. Session mode changes start next workout.
+            </Text>
+          </CompactDescription>
+          <Text style={styles.fieldLabel}>SESSION MODE</Text>
+          <View style={styles.chipWrap}>
+            {([
+              { value: null, label: 'USE TIER DEFAULT' },
+              { value: 'guided' as const, label: 'GUIDED' },
+              { value: 'self_directed' as const, label: 'SELF-DIRECTED' },
+            ]).map((option) => (
+              <Chip
+                key={option.label}
+                label={option.label}
+                selected={uiPreferences.sessionModeOverride === option.value}
+                onPress={() => saveUiPreferences({ sessionModeOverride: option.value })}
+                accessibilityLabel={`${option.label}`}
               />
             ))}
           </View>
-        )}
-        <Disclosure label="IMPORT TRAINING HISTORY">
-          <Text style={styles.fieldHint}>
-            Paste AK_HISTORY_V1 text, preview it, then explicitly choose whether the records are verified. Unknown movement names must be corrected before import.
-          </Text>
-          <Text selectable style={styles.importExampleBlock}>
-            {HISTORY_IMPORT_EXAMPLE}
-          </Text>
-          <TextInput
-            disableFullscreenUI
-            style={styles.importInput}
-            value={historyText}
-            onChangeText={(value) => { setHistoryText(value); setHistoryPreview(null); setHistoryNotice(null); }}
-            multiline
-            autoCapitalize="none"
-            placeholder="Paste formatted history text here..."
-            placeholderTextColor={theme.color.textLow}
-            accessibilityLabel="Paste AK history import text"
+          <Text style={[styles.fieldLabel, styles.preferenceLabel]}>READINESS DETAIL</Text>
+          <View style={styles.chipWrap}>
+            {(['summary', 'full'] as const).map((value) => (
+              <Chip
+                key={value}
+                label={value.toUpperCase()}
+                selected={uiPreferences.readinessDetail === value}
+                onPress={() => saveUiPreferences({ readinessDetail: value })}
+                accessibilityLabel={`${value} readiness detail`}
+              />
+            ))}
+          </View>
+          <Text style={[styles.fieldLabel, styles.preferenceLabel]}>REST TIMER</Text>
+          <Chip
+            label={uiPreferences.restTimerEnabled ? 'ON' : 'OFF'}
+            selected={uiPreferences.restTimerEnabled}
+            onPress={() => saveUiPreferences({ restTimerEnabled: !uiPreferences.restTimerEnabled })}
+            accessibilityLabel={`Rest timer ${uiPreferences.restTimerEnabled ? 'on' : 'off'}`}
           />
+          <Text style={[styles.fieldLabel, styles.preferenceLabel]}>DESCRIPTIONS</Text>
           <View style={styles.chipWrap}>
             <Chip
-              label="PREVIEW"
-              selected={false}
-              onPress={() => setHistoryPreview(parseHistoryImport(historyText, movements.map((movement) => ({ movementId: movement.movement_id, name: movement.name }))))}
-              accessibilityLabel="Preview history import without saving"
+              label="COMPACT"
+              selected={uiPreferences.descriptionMode !== 'expanded'}
+              onPress={() => saveUiPreferences({ descriptionMode: 'compact' })}
             />
             <Chip
-              label={importVerified ? 'VERIFIED' : 'UNVERIFIED'}
-              selected={importVerified}
-              onPress={() => {
-                setImportVerified(!importVerified);
-                if (importVerified) setIncludeImportReadiness(false);
-              }}
-              accessibilityLabel="Toggle whether imported history is verified"
+              label="SHOW ALL"
+              selected={uiPreferences.descriptionMode === 'expanded'}
+              onPress={() => saveUiPreferences({ descriptionMode: 'expanded' })}
             />
-            {importVerified && (
-              <Chip
-                label={includeImportReadiness ? 'LOAD COMPLETE' : 'EXCLUDE FROM READINESS'}
-                selected={includeImportReadiness}
-                onPress={() => setIncludeImportReadiness(!includeImportReadiness)}
-                accessibilityLabel="Confirm this imported recent load history is complete for readiness"
-              />
-            )}
           </View>
-          {historyPreview !== null && (
-            <View style={styles.importPreview}>
-              <Text style={styles.fieldHint}>
-                {historyPreview.sessions.length} sessions · {historyPreview.errors.length} errors · {historyPreview.warnings.length} warnings
-              </Text>
-              {historyPreview.unknownMovementNames.length > 0 && (
-                <Text style={styles.fieldHint}>Unknown: {historyPreview.unknownMovementNames.join(', ')}</Text>
-              )}
-              {historyPreview.errors.slice(0, 3).map((issue) => (
-                <Text key={`${issue.line}-${issue.message}`} style={styles.fieldHint}>Line {issue.line}: {issue.message}</Text>
-              ))}
+          <Text style={[styles.fieldLabel, styles.preferenceLabel]}>APP TEXT SIZE</Text>
+          <View style={styles.chipWrap}>
+            {(['system', 'large', 'extra_large'] as const).map((value) => (
               <Chip
-                label="COMMIT IMPORT"
+                key={value}
+                label={value.replace(/_/g, ' ').toUpperCase()}
+                selected={uiPreferences.textScale === value}
+                onPress={() => saveUiPreferences({ textScale: value })}
+                accessibilityLabel={`${value.replace(/_/g, ' ')} text size`}
+              />
+            ))}
+          </View>
+          <Text style={styles.fieldHint}>
+            Your device accessibility text size is always respected; this adds an optional app preference on top.
+          </Text>
+        </View>
+      </Disclosure>
+
+      <Disclosure
+        label="History and data"
+        open={historyDataOpen}
+        onOpenChange={handleHistoryDataOpenChange}
+        style={styles.expertSection}
+        testID="profile-group-history-data"
+      >
+        {historyCloseBlockedNotice && (
+          <Text style={styles.fieldHint} accessibilityLiveRegion="polite" testID="profile-history-backup-busy-notice">
+            Finish or cancel the active backup or restore before closing History and data.
+          </Text>
+        )}
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>8 · HISTORICAL INJURIES (one per line, &quot;region: note&quot;)</Text>
+          <TextInput
+            disableFullscreenUI
+            style={styles.notesInput}
+            value={injuryText}
+            onChangeText={(t) => {
+              setInjuryText(t);
+              saveProfile({ injury_flags: parseNotes(t) });
+            }}
+            multiline
+            accessibilityLabel="Historical injuries, one per line"
+          />
+          <Text style={styles.fieldHint}>
+            Example — knee: old MCL strain 2024. Saved as you type.
+          </Text>
+        </View>
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>9 · MOBILITY LIMITS (one per line)</Text>
+          <TextInput
+            disableFullscreenUI
+            style={styles.notesInput}
+            value={mobilityText}
+            onChangeText={(t) => {
+              setMobilityText(t);
+              saveProfile({ mobility_limits: parseNotes(t) });
+            }}
+            multiline
+            accessibilityLabel="Mobility limitations, one per line"
+          />
+          <Text style={styles.fieldHint}>
+            Example — ankle: limited dorsiflexion. Saved as you type.
+          </Text>
+        </View>
+        <View style={styles.mgmtSection}>
+          <Text style={styles.mgmtHeading}>HISTORY &amp; MEASUREMENTS</Text>
+          <Text style={styles.fieldHint}>
+            Training history stays on this device. Imported sessions always appear in the timeline; only an explicitly verified import can support capability guidance. Recent imports stay outside readiness until you explicitly mark their load history complete.
+          </Text>
+          <Text style={styles.fieldLabel}>BODYWEIGHT TODAY (KG)</Text>
+          <View style={styles.numberRow}>
+            <TextInput
+              disableFullscreenUI
+              style={styles.oneRmInput}
+              value={bodyweightText}
+              onChangeText={setBodyweightText}
+              editable={databaseReady}
+              onEndEditing={commitBodyweight}
+              keyboardType="numeric"
+              placeholder="—"
+              placeholderTextColor={theme.color.textLow}
+              accessibilityLabel="Bodyweight today in kilograms"
+            />
+          </View>
+          <Text style={styles.fieldHint}>Enter a measured value; blank clears today&apos;s manual entry.</Text>
+          {recentMeasures.length > 0 && (
+            <View style={styles.measureRows}>
+              {recentMeasures.slice(0, 7).map((row) => (
+                <ListRow
+                  key={row.date}
+                  label={row.date}
+                  detail={measuredDayDetail({ ...row, restingHr: null })}
+                  style={styles.clinicalRow}
+                />
+              ))}
+            </View>
+          )}
+          <Disclosure label="IMPORT TRAINING HISTORY">
+            <Text style={styles.fieldHint}>
+              Paste AK_HISTORY_V1 text, preview it, then explicitly choose whether the records are verified. Unknown movement names must be corrected before import.
+            </Text>
+            <Text selectable style={styles.importExampleBlock}>
+              {HISTORY_IMPORT_EXAMPLE}
+            </Text>
+            <TextInput
+              disableFullscreenUI
+              style={styles.importInput}
+              value={historyText}
+              onChangeText={(value) => { setHistoryText(value); setHistoryPreview(null); setHistoryNotice(null); }}
+              multiline
+              autoCapitalize="none"
+              placeholder="Paste formatted history text here..."
+              placeholderTextColor={theme.color.textLow}
+              accessibilityLabel="Paste AK history import text"
+            />
+            <View style={styles.chipWrap}>
+              <Chip
+                label="PREVIEW"
                 selected={false}
-                disabled={!databaseReady}
+                onPress={() => setHistoryPreview(parseHistoryImport(historyText, movements.map((movement) => ({ movementId: movement.movement_id, name: movement.name }))))}
+                accessibilityLabel="Preview history import without saving"
+              />
+              <Chip
+                label={importVerified ? 'VERIFIED' : 'UNVERIFIED'}
+                selected={importVerified}
                 onPress={() => {
-                  if (!databaseReady) return;
-                  const result = importHistory(historyText, importVerified, includeImportReadiness);
-                  setHistoryPreview(result.preview);
-                  setHistoryNotice(result.committed
-                    ? 'History imported. It is visible in the local timeline.'
-                    : result.duplicate ? 'This exact import was already recorded.' : 'Import was not saved. Correct the preview issues first.');
-                  if (result.committed) setRecentMeasures(loadMeasuredHistory(14));
+                  setImportVerified(!importVerified);
+                  if (importVerified) setIncludeImportReadiness(false);
                 }}
-                accessibilityLabel="Commit reviewed history import"
+                accessibilityLabel="Toggle whether imported history is verified"
+              />
+              {importVerified && (
+                <Chip
+                  label={includeImportReadiness ? 'LOAD COMPLETE' : 'EXCLUDE FROM READINESS'}
+                  selected={includeImportReadiness}
+                  onPress={() => setIncludeImportReadiness(!includeImportReadiness)}
+                  accessibilityLabel="Confirm this imported recent load history is complete for readiness"
+                />
+              )}
+            </View>
+            {historyPreview !== null && (
+              <View style={styles.importPreview}>
+                <Text style={styles.fieldHint}>
+                  {historyPreview.sessions.length} sessions · {historyPreview.errors.length} errors · {historyPreview.warnings.length} warnings
+                </Text>
+                {historyPreview.unknownMovementNames.length > 0 && (
+                  <Text style={styles.fieldHint}>Unknown: {historyPreview.unknownMovementNames.join(', ')}</Text>
+                )}
+                {historyPreview.errors.slice(0, 3).map((issue) => (
+                  <Text key={`${issue.line}-${issue.message}`} style={styles.fieldHint}>Line {issue.line}: {issue.message}</Text>
+                ))}
+                <Chip
+                  label="COMMIT IMPORT"
+                  selected={false}
+                  disabled={!databaseReady}
+                  onPress={() => {
+                    if (!databaseReady) return;
+                    const result = importHistory(historyText, importVerified, includeImportReadiness);
+                    setHistoryPreview(result.preview);
+                    setHistoryNotice(result.committed
+                      ? 'History imported. It is visible in the local timeline.'
+                      : result.duplicate ? 'This exact import was already recorded.' : 'Import was not saved. Correct the preview issues first.');
+                    if (result.committed) setRecentMeasures(loadMeasuredHistory(14));
+                  }}
+                  accessibilityLabel="Commit reviewed history import"
+                />
+              </View>
+            )}
+            {historyNotice !== null && <Text style={styles.fieldHint}>{historyNotice}</Text>}
+            <Text selectable style={styles.fieldHint}>External-AI prompt: {HISTORY_IMPORT_AI_PROMPT}</Text>
+          </Disclosure>
+        </View>
+        {/* ---- Training-Decisions Disclosure (P3: recent 20 outcomes, ink.1 hairlines) ---- */}
+        <View style={styles.mgmtSection}>
+          <Disclosure label="TRAINING-DECISIONS DISCLOSURE">
+            {recentOutcomes.length === 0 ? (
+              <Text style={styles.fieldHint}>No finalized session outcomes recorded yet.</Text>
+            ) : (
+              recentOutcomes.map((row, i) => (
+                <ListRow
+                  key={`${row.finalizedAtMs}-${i}`}
+                  label={OUTCOME_LABELS[row.outcomeKind] ?? 'Session recorded'}
+                  detail={formatFinalizedDate(row.finalizedAtMs)}
+                  style={styles.clinicalRow}
+                />
+              ))
+            )}
+          </Disclosure>
+        </View>
+
+        <BackupTransferPanel athleteCount={athletes.length} />
+
+        {/* ---- Offline catalogue attribution ---- */}
+        <View style={styles.mgmtSection} testID="data-sources-acknowledgement">
+          <Text style={styles.mgmtHeading}>DATA SOURCES</Text>
+          <Text style={styles.fieldHint}>
+            Movement names and source taxonomy were adapted from free-exercise-db,
+            released under the Unlicense. Coaching instructions, tier decisions,
+            and safety wording are curated for pikeMethods. Source snapshot imported
+            12 July 2026; the app remains fully offline.
+          </Text>
+          <Text selectable style={styles.fieldHint}>
+            github.com/yuhonas/free-exercise-db · unlicense.org
+          </Text>
+        </View>
+
+        {/* ---- Saved Profiles (local multi-tenancy) ---- */}
+        <View style={styles.mgmtSection}>
+          <Text style={styles.mgmtHeading}>PROFILE MANAGEMENT</Text>
+          <Text style={styles.fieldHint}>
+            Switch the active profile to test how the coach plans for a different
+            athlete. Switching saves the current profile, loads the chosen one, and
+            WIPES the active block + today&apos;s reports so a fresh block generates.
+            Logged training history is kept.
+          </Text>
+          <View style={styles.chipWrap}>
+            {profileSlots.map((slot) => {
+              const isConfirming = confirmingSwitchProfileId === slot.slotId;
+              return (
+                <View key={slot.slotId} style={styles.slotBlock}>
+                  <Chip
+                    label={`Saved profile: ${slot.name}${slot.isActive ? ' ✓' : ''}`}
+                    selected={slot.isActive}
+                    onPress={() => {
+                      if (!slot.isActive) {
+                        if (pendingTrainingLeave?.kind === 'switch_profile') {
+                          setPendingTrainingLeave(null);
+                        }
+                        setConfirmingSwitchProfileId(isConfirming ? null : slot.slotId);
+                      }
+                    }}
+                    accessibilityLabel={`Saved profile: ${slot.name}${slot.isActive ? ', active' : ''}`}
+                  />
+                  {isConfirming && (
+                    pendingTrainingLeave?.kind === 'switch_profile' && pendingTrainingLeave.slotId === slot.slotId ? (
+                      <View style={styles.confirmBox} testID="profile-switch-discard-prompt" accessibilityLiveRegion="polite">
+                        <Text style={styles.confirmText}>
+                          You have unsaved changes in Training. Keep editing or discard them to switch profiles.
+                        </Text>
+                        <SecondaryButton
+                          label="Keep editing"
+                          fullWidth
+                          onPress={() => {
+                            setPendingTrainingLeave(null);
+                            setConfirmingSwitchProfileId(null);
+                          }}
+                          testID="profile-switch-keep-editing"
+                        />
+                        <PrimaryButton
+                          label="Discard and switch"
+                          onPress={() => {
+                            flushCommittedInputs();
+                            setPendingTrainingLeave(null);
+                            setConfirmingSwitchProfileId(null);
+                            switchProfile(slot.slotId);
+                          }}
+                          testID="profile-switch-discard-confirm"
+                        />
+                      </View>
+                    ) : (
+                      <View style={styles.confirmBox}>
+                        <Text style={styles.confirmText}>
+                          Switch to {slot.name}? Saves current profile, loads this one, and wipes active block.
+                        </Text>
+                        <QuietAction
+                          label={`Confirm switch to ${slot.name}`}
+                          onPress={() => {
+                            if (hasUnsavedTrainingDraft) {
+                              setPendingTrainingLeave({ kind: 'switch_profile', slotId: slot.slotId });
+                              return;
+                            }
+                            flushCommittedInputs();
+                            switchProfile(slot.slotId);
+                            setConfirmingSwitchProfileId(null);
+                          }}
+                          style={styles.confirmActionIsolated}
+                        />
+                        <QuietAction
+                          label="Cancel switch"
+                          onPress={() => {
+                            setPendingTrainingLeave((prev) => (prev?.kind === 'switch_profile' ? null : prev));
+                            setConfirmingSwitchProfileId(null);
+                          }}
+                        />
+                      </View>
+                    )
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* ---- Isolated Destructive Actions ---- */}
+        <View testID="profile-destructive-actions">
+          <View style={styles.mgmtSection} testID="reset-training-data-section">
+            <Disclosure label="Reset training data">
+              {resetAthleteId === null ? (
+                <View style={{ gap: theme.space[3] }}>
+                  <Text style={styles.fieldHint}>
+                    {resetScopeText(athletes.find((a) => a.id === activeAthleteId)?.name)}
+                  </Text>
+                  <SecondaryButton
+                    label="Continue to reset"
+                    onPress={() => {
+                      setResetError(null);
+                      setResetAthleteId(activeAthleteId);
+                    }}
+                    disabled={session !== null || backupWorking || !databaseReady}
+                    accessibilityLabel="Continue to reset training data"
+                    testID="reset-continue-button"
+                  />
+                </View>
+              ) : (
+                <View style={{ gap: theme.space[3] }}>
+                  <Text style={styles.confirmText}>{resetConfirmText(athletes.find((a) => a.id === resetAthleteId)?.name)}</Text>
+                  {resetError !== null && (
+                    <Text style={styles.fieldHint} accessibilityRole="alert">{resetError}</Text>
+                  )}
+                  <PrimaryButton
+                    label="Reset training data"
+                    onPress={() => {
+                      if (resetAthleteId !== activeAthleteId || session !== null || backupWorking || !databaseReady) return;
+                      setResetError(null);
+                      resetTrainingData();
+                      const error = useStore.getState().error;
+                      setResetError(error);
+                      if (error === null) {
+                        setRecentOutcomes(loadRecentOutcomes(20));
+                        setRecentMeasures(loadMeasuredHistory(14));
+                        setResetAthleteId(null);
+                        // The reset deleted today's bodyweight, so nothing is saved now.
+                        savedBodyweightText.current = '';
+                        setBodyweightText('');
+                        setHistoryNotice(null);
+                      }
+                    }}
+                    disabled={session !== null || backupWorking || !databaseReady}
+                    accessibilityLabel="Confirm reset training data"
+                    testID="reset-confirm-button"
+                  />
+                  <SecondaryButton
+                    label="Keep my data"
+                    onPress={() => {
+                      setResetError(null);
+                      setResetAthleteId(null);
+                    }}
+                    testID="reset-keep-button"
+                  />
+                </View>
+              )}
+            </Disclosure>
+          </View>
+          {session !== null ? (
+            <Text style={[styles.fieldHint, styles.wipeAction]}>End the active session before deleting the block.</Text>
+          ) : !confirmingWipeBlock ? (
+            <QuietAction
+              label="DELETE CURRENT BLOCK & STATE"
+              onPress={() => setConfirmingWipeBlock(true)}
+              accessibilityLabel="Delete the current block and today's state"
+              style={styles.wipeAction}
+            />
+          ) : (
+            <View style={styles.confirmBox}>
+              <Text style={styles.confirmText}>
+                Hard-deletes the active 4-week block and today&apos;s injury reports/niggles so you can regenerate a fresh block. Logged sessions and history are kept. This cannot be undone.
+              </Text>
+              <QuietAction
+                label="Confirm delete current block & state"
+                onPress={() => {
+                  wipeActiveBlockState();
+                  setConfirmingWipeBlock(false);
+                }}
+                style={styles.confirmActionIsolated}
+              />
+              <QuietAction
+                label="Keep current block"
+                onPress={() => setConfirmingWipeBlock(false)}
               />
             </View>
           )}
-          {historyNotice !== null && <Text style={styles.fieldHint}>{historyNotice}</Text>}
-          <Text selectable style={styles.fieldHint}>External-AI prompt: {HISTORY_IMPORT_AI_PROMPT}</Text>
-        </Disclosure>
-      </View>
-      {/* ---- Training-Decisions Disclosure (P3: recent 20 outcomes, ink.1 hairlines) ---- */}
-      <View style={styles.mgmtSection}>
-        <Disclosure label="TRAINING-DECISIONS DISCLOSURE">
-          {recentOutcomes.length === 0 ? (
-            <Text style={styles.fieldHint}>No finalized session outcomes recorded yet.</Text>
-          ) : (
-            recentOutcomes.map((row, i) => (
-              <ListRow
-                key={`${row.finalizedAtMs}-${i}`}
-                label={OUTCOME_LABELS[row.outcomeKind] ?? 'Session recorded'}
-                detail={formatFinalizedDate(row.finalizedAtMs)}
-                style={styles.clinicalRow}
-              />
-            ))
+        </View>
+      </Disclosure>
+
+      <Disclosure label="Heart rate and sleep data (optional)" style={styles.expertSection} testID="profile-health-data">
+        <View style={styles.field}>
+          <View style={styles.fieldLabelRow}>
+            <Text style={styles.fieldLabel}>{healthCopy.title}</Text>
+            {healthCopy.showHrvTip && <InfoTip term="HRV" />}
+          </View>
+          <Text style={styles.fieldHint}>{healthCopy.hint}</Text>
+          {healthCopy.connectLabel !== null && (
+            <Chip
+              label={healthCopy.connectLabel}
+              selected={false}
+              onPress={() => { void requestBiometricsAccess(); }}
+              accessibilityLabel={healthCopy.connectAccessibilityLabel}
+            />
           )}
-        </Disclosure>
-      </View>
-
-      {/* ---- Learning & Terminology Glossary ---- */}
-      <View style={styles.mgmtSection} testID="existing-activities-section">
-        <Text style={styles.mgmtHeading}>EXISTING ACTIVITIES</Text>
-        <Text style={styles.fieldHint}>
-          Keep sport, walking, swimming, cycling, outside gym work, and other activities separate from equipment.
-          Record only what you know; missing time, duration, or effort stays unknown.
-        </Text>
-        <QuietAction
-          label="OPEN YOUR ACTIVITIES"
-          onPress={() => setActivitiesOpen(true)}
-          disabled={!databaseReady}
-          accessibilityLabel="Open your existing activities"
-        />
-      </View>
-
-      <BackupTransferPanel />
+          {biometricsStatus === 'ready' && (
+            <Chip
+              label="SYNC NOW"
+              selected={false}
+              onPress={() => { void syncBiometrics(); }}
+              accessibilityLabel={healthCopy.syncAccessibilityLabel}
+            />
+          )}
+        </View>
+      </Disclosure>
 
       {/* ---- Learning & Terminology Glossary ---- */}
       <View style={styles.mgmtSection} testID="learning-terminology-section">
@@ -985,97 +1642,24 @@ export default function ProfileScreen(): React.JSX.Element {
         </Text>
         <QuietAction
           label="OPEN TERMINOLOGY GLOSSARY"
-          onPress={() => setGlossaryOpen(true)}
+          onPress={() => requestOpenSubView('open_glossary')}
           accessibilityLabel="Open terminology glossary"
         />
-      </View>
-
-      {/* ---- Offline catalogue attribution ---- */}
-      <View style={styles.mgmtSection} testID="data-sources-acknowledgement">
-        <Text style={styles.mgmtHeading}>DATA SOURCES</Text>
-        <Text style={styles.fieldHint}>
-          Movement names and source taxonomy were adapted from free-exercise-db,
-          released under the Unlicense. Coaching instructions, tier decisions,
-          and safety wording are curated for pikeMethods. Source snapshot imported
-          12 July 2026; the app remains fully offline.
-        </Text>
-        <Text selectable style={styles.fieldHint}>
-          github.com/yuhonas/free-exercise-db · unlicense.org
-        </Text>
-      </View>
-
-      {/* ---- Profile Management (local multi-tenancy + state wipe) ---- */}
-      <View style={styles.mgmtSection}>
-        <Text style={styles.mgmtHeading}>PROFILE MANAGEMENT</Text>
-        <Text style={styles.fieldHint}>
-          Switch the active profile to test how the coach plans for a different
-          athlete. Switching saves the current profile, loads the chosen one, and
-          WIPES the active block + today&apos;s reports so a fresh block generates.
-          Logged training history is kept.
-        </Text>
-        <View style={styles.chipWrap}>
-          {profileSlots.map((slot) => {
-            const isConfirming = confirmingSwitchProfileId === slot.slotId;
-            return (
-              <View key={slot.slotId} style={styles.slotBlock}>
-                <Chip
-                  label={`${slot.name.toUpperCase()}${slot.isActive ? ' ✓' : ''}`}
-                  selected={slot.isActive}
-                  onPress={() => {
-                    if (!slot.isActive) {
-                      setConfirmingSwitchProfileId(isConfirming ? null : slot.slotId);
-                    }
-                  }}
-                  accessibilityLabel={`${slot.name} profile${slot.isActive ? ', active' : ''}`}
-                />
-                {isConfirming && (
-                  <View style={styles.confirmBox}>
-                    <Text style={styles.confirmText}>
-                      Switch to {slot.name}? Saves current profile, loads this one, and wipes active block.
-                    </Text>
-                    <QuietAction
-                      label={`Confirm switch to ${slot.name}`}
-                      onPress={() => {
-                        switchProfile(slot.slotId);
-                        setConfirmingSwitchProfileId(null);
-                      }}
-                      style={styles.confirmActionIsolated}
-                    />
-                    <QuietAction
-                      label="Cancel switch"
-                      onPress={() => setConfirmingSwitchProfileId(null)}
-                    />
-                  </View>
-                )}
-              </View>
-            );
-          })}
-        </View>
-        {session !== null ? (
-          <Text style={styles.fieldHint}>End the active session before deleting the block.</Text>
-        ) : !confirmingWipeBlock ? (
-          <QuietAction
-            label="DELETE CURRENT BLOCK & STATE"
-            onPress={() => setConfirmingWipeBlock(true)}
-            accessibilityLabel="Delete the current block and today's state"
-            style={styles.wipeAction}
-          />
-        ) : (
-          <View style={styles.confirmBox}>
+        {pendingTrainingLeave?.kind === 'open_glossary' && (
+          <View style={styles.confirmBox} testID="profile-glossary-discard-prompt" accessibilityLiveRegion="polite">
             <Text style={styles.confirmText}>
-              Hard-deletes the active 4-week block and today&apos;s injury reports/niggles so you can regenerate a fresh block. Logged sessions and history are kept. This cannot be undone.
+              You have unsaved changes in Training. Keep editing or discard them to continue.
             </Text>
-            <QuietAction
-              label="Confirm delete current block & state"
-              onPress={() => {
-                wipeActiveBlockState();
-                setConfirmingWipeBlock(false);
-              }}
-              style={styles.confirmActionIsolated}
+            <SecondaryButton
+              label="Keep editing"
+              fullWidth
+              onPress={() => setPendingTrainingLeave(null)}
+              testID="profile-glossary-keep-editing"
             />
-            <QuietAction
-              label="Keep current block"
-              onPress={() => setConfirmingWipeBlock(false)}
+            <PrimaryButton
+              label="Discard and continue"
+              onPress={() => discardAndOpenSubView('open_glossary')}
+              testID="profile-glossary-discard-continue"
             />
           </View>
         )}
@@ -1088,7 +1672,7 @@ export default function ProfileScreen(): React.JSX.Element {
           onPress={() => setCoachOpen((o) => !o)}
           accessibilityRole="button"
           accessibilityState={{ expanded: coachOpen }}
-          accessibilityLabel={`Coach mode, ${athletes.length} athletes, ${coachOpen ? 'expanded' : 'collapsed'}`}
+          accessibilityLabel={`Coach mode, ${athletes.length} ${athletes.length === 1 ? 'athlete' : 'athletes'}, ${coachOpen ? 'expanded' : 'collapsed'}`}
           style={styles.coachHeader}
         >
           <Text style={styles.mgmtHeading}>MANAGE ATHLETES</Text>
@@ -1104,45 +1688,76 @@ export default function ProfileScreen(): React.JSX.Element {
               profile switch above, NOTHING is shared. Built for coaching (or
               testing) several people on one phone.
             </Text>
+            {coachError !== null && coachErrorAthleteId === null && (
+              <Text style={styles.fieldHint} accessibilityRole="alert">{coachError}</Text>
+            )}
             {athletes.map((a) => {
               const isActive = a.id === activeAthleteId;
               const deletable = !isActive && a.id !== 'default';
               const isConfirmingDelete = confirmingDeleteAthleteId === a.id;
               if (editingAthleteId === a.id) {
                 return (
-                  <View key={a.id} style={styles.athleteRow}>
-                    <TextInput
-                      disableFullscreenUI
-                      style={styles.athleteEditInput}
-                      value={editAthleteName}
-                      onChangeText={setEditAthleteName}
-                      maxLength={24}
-                      autoFocus
-                      accessibilityLabel={`New name for ${a.name}`}
-                    />
-                    <QuietAction
-                      label="SAVE"
-                      onPress={() => {
-                        renameAthleteEntry(a.id, editAthleteName);
-                        setEditingAthleteId(null);
-                      }}
-                      accessibilityLabel="Save name"
-                    />
-                    <QuietAction
-                      label="CANCEL"
-                      onPress={() => setEditingAthleteId(null)}
-                      accessibilityLabel="Cancel rename"
-                    />
+                  <View key={a.id} style={styles.athleteBlock} testID={`athlete-block-${a.id}`}>
+                    <View style={styles.athleteRow}>
+                      <TextInput
+                        disableFullscreenUI
+                        style={styles.athleteEditInput}
+                        value={editAthleteName}
+                        onChangeText={(t) => {
+                          setCoachError(null);
+                          setCoachErrorAthleteId(null);
+                          setEditAthleteName(t);
+                        }}
+                        maxLength={24}
+                        autoFocus
+                        accessibilityLabel={`New name for ${a.name}`}
+                      />
+                      <QuietAction
+                        label="SAVE"
+                        onPress={() => {
+                          setCoachError(null);
+                          setCoachErrorAthleteId(null);
+                          void (async () => {
+                            const ok = await renameAthleteEntry(a.id, editAthleteName);
+                            if (ok === false) {
+                              setCoachErrorAthleteId(a.id);
+                              setCoachError(useStore.getState().error);
+                              return;
+                            }
+                            setEditingAthleteId(null);
+                          })();
+                        }}
+                        accessibilityLabel="Save name"
+                      />
+                      <QuietAction
+                        label="CANCEL"
+                        onPress={() => {
+                          setCoachError(null);
+                          setCoachErrorAthleteId(null);
+                          setEditingAthleteId(null);
+                        }}
+                        accessibilityLabel="Cancel rename"
+                      />
+                    </View>
+                    {coachError !== null && coachErrorAthleteId === a.id && (
+                      <Text style={styles.fieldHint} accessibilityRole="alert">{coachError}</Text>
+                    )}
                   </View>
                 );
               }
               return (
-                <View key={a.id} style={styles.athleteBlock}>
-                  <View style={styles.athleteRow}>
+                <View key={a.id} style={styles.athleteBlock} testID={`athlete-block-${a.id}`}>
+                  <View style={[styles.athleteRow, fontScale >= 1.3 && styles.athleteRowStacked]}>
                     <Pressable
                       style={styles.athleteMain}
                       disabled={isActive}
-                      onPress={() => switchAthlete(a.id)}
+                      onPress={() => {
+                        if (hasUnsavedTrainingDraft) {
+                          setPendingTrainingLeave({ kind: 'switch_athlete', athleteId: a.id });
+                          return;
+                        }
+                        executeSwitchAthlete(a.id);
+                      }}
                       accessibilityRole="button"
                       accessibilityState={{ selected: isActive }}
                       accessibilityLabel={`Athlete ${a.name}${isActive ? ', active' : ', tap to switch'}`}
@@ -1154,6 +1769,8 @@ export default function ProfileScreen(): React.JSX.Element {
                     <QuietAction
                       label="RENAME"
                       onPress={() => {
+                        setCoachError(null);
+                        setCoachErrorAthleteId(null);
                         setEditingAthleteId(a.id);
                         setEditAthleteName(a.name);
                       }}
@@ -1162,11 +1779,39 @@ export default function ProfileScreen(): React.JSX.Element {
                     {deletable && (
                       <QuietAction
                         label="DELETE"
-                        onPress={() => setConfirmingDeleteAthleteId(isConfirmingDelete ? null : a.id)}
+                        onPress={() => {
+                          setCoachError(null);
+                          setCoachErrorAthleteId(null);
+                          setConfirmingDeleteAthleteId(isConfirmingDelete ? null : a.id);
+                        }}
                         accessibilityLabel={`Delete ${a.name} and their database`}
                       />
                     )}
                   </View>
+                  {coachError !== null && coachErrorAthleteId === a.id && (
+                    <Text style={styles.fieldHint} accessibilityRole="alert">{coachError}</Text>
+                  )}
+                  {pendingTrainingLeave?.kind === 'switch_athlete' && pendingTrainingLeave.athleteId === a.id && (
+                    <View style={styles.confirmBox} testID="profile-athlete-switch-discard-prompt" accessibilityLiveRegion="polite">
+                      <Text style={styles.confirmText}>
+                        You have unsaved changes in Training. Keep editing or discard them to switch athletes.
+                      </Text>
+                      <SecondaryButton
+                        label="Keep editing"
+                        fullWidth
+                        onPress={() => setPendingTrainingLeave(null)}
+                        testID="profile-athlete-switch-keep-editing"
+                      />
+                      <PrimaryButton
+                        label="Discard and switch"
+                        onPress={() => {
+                          setPendingTrainingLeave(null);
+                          executeSwitchAthlete(a.id);
+                        }}
+                        testID="profile-athlete-switch-discard-confirm"
+                      />
+                    </View>
+                  )}
                   {isConfirmingDelete && (
                     <View style={styles.confirmBox}>
                       <Text style={styles.confirmText}>
@@ -1175,26 +1820,46 @@ export default function ProfileScreen(): React.JSX.Element {
                       <QuietAction
                         label={`Confirm delete ${a.name}`}
                         onPress={() => {
-                          deleteAthlete(a.id);
-                          setConfirmingDeleteAthleteId(null);
+                          setCoachError(null);
+                          setCoachErrorAthleteId(null);
+                          void (async () => {
+                            const ok = await deleteAthlete(a.id);
+                            if (ok === false) {
+                              setCoachErrorAthleteId(a.id);
+                              setCoachError(useStore.getState().error);
+                              return;
+                            }
+                            setConfirmingDeleteAthleteId(null);
+                          })();
                         }}
                         style={styles.confirmActionIsolated}
                       />
                       <QuietAction
                         label="Keep athlete"
-                        onPress={() => setConfirmingDeleteAthleteId(null)}
+                        onPress={() => {
+                          setCoachError(null);
+                          setCoachErrorAthleteId(null);
+                          setConfirmingDeleteAthleteId(null);
+                        }}
                       />
                     </View>
                   )}
                 </View>
               );
             })}
+            {addWouldExceedBackup && (
+              <Text style={styles.fieldHint} testID="add-athlete-backup-warning">{ADD_ATHLETE_BACKUP_WARNING}</Text>
+            )}
             <View style={styles.athleteRow}>
               <TextInput
                 disableFullscreenUI
                 style={styles.athleteEditInput}
                 value={newAthleteName}
-                onChangeText={setNewAthleteName}
+                onChangeText={(t) => {
+                  setCoachError(null);
+                  setCoachErrorAthleteId(null);
+                  setNewAthleteName(t);
+                }}
                 placeholder="New athlete's name"
                 placeholderTextColor={theme.color.textLow}
                 maxLength={24}
@@ -1203,13 +1868,36 @@ export default function ProfileScreen(): React.JSX.Element {
               <QuietAction
                 label="ADD ATHLETE"
                 onPress={() => {
-                  const trimmed = newAthleteName.trim();
-                  createAthlete(trimmed.length > 0 ? trimmed : 'New Athlete');
-                  setNewAthleteName('');
+                  if (hasUnsavedTrainingDraft) {
+                    setPendingTrainingLeave({ kind: 'create_athlete' });
+                    return;
+                  }
+                  executeCreateAthlete();
                 }}
                 accessibilityLabel="Add a new athlete"
               />
             </View>
+            {pendingTrainingLeave?.kind === 'create_athlete' && (
+              <View style={styles.confirmBox} testID="profile-create-athlete-discard-prompt" accessibilityLiveRegion="polite">
+                <Text style={styles.confirmText}>
+                  You have unsaved changes in Training. Keep editing or discard them to switch athletes.
+                </Text>
+                <SecondaryButton
+                  label="Keep editing"
+                  fullWidth
+                  onPress={() => setPendingTrainingLeave(null)}
+                  testID="profile-create-athlete-keep-editing"
+                />
+                <PrimaryButton
+                  label="Discard and switch"
+                  onPress={() => {
+                    setPendingTrainingLeave(null);
+                    executeCreateAthlete();
+                  }}
+                  testID="profile-create-athlete-discard-confirm"
+                />
+              </View>
+            )}
           </View>
         )}
       </View>}
@@ -1217,13 +1905,35 @@ export default function ProfileScreen(): React.JSX.Element {
       {advancedToolsUnlocked && (
         <View style={styles.mgmtSection} testID="advanced-tools-section">
           <Text style={styles.mgmtHeading}>ADVANCED TOOLS</Text>
-          <Text style={styles.fieldHint}>Coach verification is sandbox-only. Athlete training remains in the focused app screens.</Text>
-          <QuietAction
-            label="OPEN COACH VERIFICATION LAB"
-            onPress={() => setLabOpen(true)}
-            disabled={!databaseReady}
-            accessibilityLabel="Open Coach Verification Lab"
-          />
+          {!IS_BETA_BUILD && (
+            <>
+              <Text style={styles.fieldHint}>Coach verification is sandbox-only. Athlete training remains in the focused app screens.</Text>
+              <QuietAction
+                label="OPEN COACH VERIFICATION LAB"
+                onPress={() => requestOpenSubView('open_lab')}
+                disabled={!databaseReady}
+                accessibilityLabel="Open Coach Verification Lab"
+              />
+              {pendingTrainingLeave?.kind === 'open_lab' && (
+                <View style={styles.confirmBox} testID="profile-lab-discard-prompt" accessibilityLiveRegion="polite">
+                  <Text style={styles.confirmText}>
+                    You have unsaved changes in Training. Keep editing or discard them to continue.
+                  </Text>
+                  <SecondaryButton
+                    label="Keep editing"
+                    fullWidth
+                    onPress={() => setPendingTrainingLeave(null)}
+                    testID="profile-lab-keep-editing"
+                  />
+                  <PrimaryButton
+                    label="Discard and continue"
+                    onPress={() => discardAndOpenSubView('open_lab')}
+                    testID="profile-lab-discard-continue"
+                  />
+                </View>
+              )}
+            </>
+          )}
           <QuietAction
             label="RELOCK ADVANCED TOOLS"
             onPress={() => {
@@ -1239,10 +1949,10 @@ export default function ProfileScreen(): React.JSX.Element {
       <Pressable
         onPress={recordBuildTap}
         accessibilityRole="button"
-        accessibilityLabel="Build 0.1.0"
+        accessibilityLabel={`Build ${appJson.version}`}
         style={styles.buildLabel}
       >
-        <Text style={styles.buildText}>BUILD 0.1.0</Text>
+        <Text style={styles.buildText}>{`BUILD ${appJson.version.toUpperCase()}`}</Text>
       </Pressable>
     </KeyboardAwareScrollView>
   );
@@ -1276,6 +1986,8 @@ const styles = StyleSheet.create({
     marginBottom: theme.space[1],
   },
   heading: { ...theme.font.title, color: theme.color.textHi },
+  expertSection: { marginBottom: theme.space[4] },
+  activeAthleteName: { ...theme.font.body, color: theme.color.textHi, marginTop: theme.space[1] },
   safetyNotice: {
     backgroundColor: theme.color.ink1,
     borderColor: theme.color.line,
@@ -1295,9 +2007,12 @@ const styles = StyleSheet.create({
   mgmtHeading: { ...theme.font.cue, color: theme.color.textHi, marginBottom: theme.space[2] },
   subheading: { ...theme.font.body, color: theme.color.textMid, marginTop: theme.space[1], marginBottom: theme.space[4] },
   field: { marginBottom: theme.space[4] },
-  fieldLabel: { ...theme.font.eyebrow, color: theme.color.textLow },
+  // flexShrink: a long heading wraps instead of pushing its info button off
+  // screen at large font sizes (Android walk 2026-11-03, a11y-5).
+  fieldLabel: { ...theme.font.eyebrow, color: theme.color.textLow, flexShrink: 1 },
   fieldLabelRow: { flexDirection: 'row', alignItems: 'center', marginBottom: theme.space[2] },
   fieldHint: { ...theme.font.label, color: theme.color.textMid, marginBottom: theme.space[2] },
+  objectiveConfirm: { gap: theme.space[3], marginBottom: theme.space[4] },
   inventoryWrap: { marginTop: theme.space[2] },
   preferenceLabel: { marginTop: theme.space[4], marginBottom: theme.space[2] },
   bandRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space[2], marginBottom: theme.space[2] },
@@ -1320,6 +2035,12 @@ const styles = StyleSheet.create({
   },
   numBtnPressed: { backgroundColor: theme.color.ink0 },
   numBtnText: { color: theme.color.textHi, fontSize: 28, fontWeight: '700', lineHeight: 32 },
+  // Android walk W7-2 (#153): a single-line Android EditText (mSingleLine = true,
+  // mLayout.getWidth() = VERY_WIDE = 1,048,576) only reports mLayout.getLineWidth(0)
+  // in TextView.computeHorizontalScrollRange() when horizontal gravity is LEFT.
+  // With textAlign: 'center', computeHorizontalScrollRange() returns VERY_WIDE so
+  // canScrollHorizontally(1) is always true and ReactEditText.onTouchEvent never
+  // releases parent.requestDisallowInterceptTouchEvent(true) on vertical drags.
   oneRmInput: {
     flex: 1,
     minHeight: theme.touch.min,
@@ -1330,8 +2051,9 @@ const styles = StyleSheet.create({
     color: theme.color.textHi,
     fontSize: 26,
     fontWeight: '800',
-    textAlign: 'center',
+    includeFontPadding: false,
     fontVariant: ['tabular-nums'],
+    paddingHorizontal: theme.space[3],
     paddingVertical: theme.space[1],
   },
   notesInput: {
@@ -1380,6 +2102,7 @@ const styles = StyleSheet.create({
   coachToggle: { ...theme.font.body, color: theme.color.textMid },
   athleteBlock: { marginBottom: theme.space[2] },
   athleteRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space[2], marginBottom: theme.space[2] },
+  athleteRowStacked: { flexDirection: 'column', alignItems: 'stretch' },
   athleteMain: {
     flex: 1,
     minHeight: theme.touch.min,

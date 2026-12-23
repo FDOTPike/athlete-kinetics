@@ -13,15 +13,15 @@
  */
 export const theme = {
   color: {
-    ink0: '#0A0A09',   // app background, text on chalk/primary fills
-    ink1: '#141412',   // raised surface (sheet, field, pressed row)
-    line: '#262623',   // borders, dividers, disabled fill
-    textHi: '#F7F6F3', // primary text + primary button fill · 18.9:1 (AAA)
-    textMid: '#A9A7A0',// secondary text · 8.4:1 (AAA)
-    textLow: '#6B6963',// eyebrows, metadata · 4.6:1 (AA — metadata only)
-    chalk: '#EFC94C',  // THE accent. Current/active marker ONLY. 12.2:1
-    onChalk: '#171204',
-    pressed: '#D9D8D3',// primary button pressed fill
+    ink0: '#111410',   // app background (charcoal ink)
+    ink1: '#20251E',   // one raised surface
+    line: '#3D4339',   // borders, dividers, disabled fill
+    textHi: '#F4F3EB', // paper primary text
+    textMid: '#BEC4B9',// secondary text
+    textLow: '#8F968A',// supporting metadata, placeholders (>= 4.5:1 on ink0 & ink1)
+    chalk: '#F3CE56',  // warm yellow — primary action fill and current position
+    onChalk: '#171911',// ink on warm yellow
+    pressed: '#DFBC46',// primary button pressed fill
   },
   font: {
     // Archivo variable TTF ships as an app asset, packaged hash-pinned by the
@@ -29,10 +29,10 @@ export const theme = {
     family: 'Archivo',
     metric:  { fontSize: 64, lineHeight: 68, fontWeight: '700' as const },
     display: { fontSize: 40, lineHeight: 46, fontWeight: '800' as const },
-    title:   { fontSize: 28, lineHeight: 34, fontWeight: '700' as const },
+    title:   { fontSize: 32, lineHeight: 38, fontWeight: '700' as const },
     cue:     { fontSize: 20, lineHeight: 28, fontWeight: '600' as const },
     body:    { fontSize: 16, lineHeight: 24, fontWeight: '400' as const },
-    label:   { fontSize: 13, lineHeight: 18, fontWeight: '600' as const },
+    label:   { fontSize: 14, lineHeight: 20, fontWeight: '600' as const },
     eyebrow: { fontSize: 11, lineHeight: 14, fontWeight: '700' as const,
                letterSpacing: 1.6, textTransform: 'uppercase' as const },
   },

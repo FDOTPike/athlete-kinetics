@@ -88,6 +88,21 @@ export const PREPARATION_SOURCES: readonly PreparationSource[] = [
     citation: 'Soligard T, Myklebust G, Steffen K, et al. Comprehensive warm-up programme to prevent injuries in young female footballers: cluster randomised controlled trial. BMJ. 2008;337:a2469; and the FIFA 11+ manual (F-MARC).',
     supports: 'Single-leg balance held for 30 seconds per leg and a static front support ("the bench") of 20-30 seconds as warm-up items.',
   },
+  {
+    id: 'athlete_preset',
+    citation: 'Athlete-authored warm-up preset saved locally in SQLite (083_warmup_presets.sql) and frozen per session.',
+    supports: 'Saved general preparedness, prehab, and movement-rehearsal selections authored by the athlete.',
+  },
+  {
+    id: 'prehab_catalog',
+    citation: 'Internal curated tendon and joint prehab target catalogue (prehabCatalog.ts, WO-03A) with verbatim 3/10 pain stop rule.',
+    supports: 'Prehab target area selections paired with library anchors and conservative pain-monitoring stop rules.',
+  },
+  {
+    id: 'clinician_physio',
+    citation: 'Athlete-entered clinician or physiotherapist warm-up drill saved locally with conservative 3/10 pain stop guidance.',
+    supports: 'Custom physio or rehabilitation drills prescribed outside the standard exercise catalogue.',
+  },
 ];
 
 const SOURCE_IDS: ReadonlySet<string> = new Set(PREPARATION_SOURCES.map((source) => source.id));
@@ -183,7 +198,7 @@ export interface PreparationInput {
   readonly timeConflictNote?: string | null;
 }
 
-interface DrillDefinition {
+export interface PreparationCatalogDrill {
   readonly itemId: string;
   readonly itemRevision: number;
   readonly stage: PreparationStage;
@@ -199,10 +214,13 @@ interface DrillDefinition {
   readonly joints: readonly Joint[];
 }
 
-const STOP_GENERAL = 'Stop if you feel chest pain, dizziness or unusual breathlessness, and do not start the session.';
-const STOP_JOINT = 'Stop the drill if it causes sharp or increasing pain, and skip it.';
+export const STOP_GENERAL = 'Stop if you feel chest pain, dizziness or unusual breathlessness, and do not start the session.';
+export const STOP_JOINT = 'Stop the drill if it causes sharp or increasing pain, and skip it.';
 
-const LOWER_LIMB_JOINTS: readonly Joint[] = ['knee', 'hip', 'ankle'];
+export const LOWER_LIMB_JOINTS: readonly Joint[] = ['knee', 'hip', 'ankle'];
+export const SEATED_RAISE_INSTRUCTION =
+  'Use an option that keeps weight off the sore area, such as easy seated arm cycling or seated marching with the comfortable leg. Keep a pace where you could hold a conversation.';
+export const SEATED_RAISE_REGRESSION = 'Slow, relaxed breathing while seated, with gentle arm swings.';
 
 const DRILLS = {
   raise: {
@@ -317,10 +335,13 @@ const DRILLS = {
     sourceRefs: ['fifa11plus'],
     joints: ['shoulder', 'elbow', 'lower_back'],
   },
-} as const satisfies Record<string, DrillDefinition>;
+} as const satisfies Record<string, PreparationCatalogDrill>;
+
+/** Read-only catalogue of the 8 built-in preparation drills. */
+export const PREPARATION_CATALOG_DRILLS: readonly PreparationCatalogDrill[] = Object.values(DRILLS);
 
 const DRILL_JOINTS: ReadonlyMap<string, readonly Joint[]> = new Map(
-  Object.values(DRILLS).map((drill): [string, readonly Joint[]] => [drill.itemId, drill.joints]),
+  PREPARATION_CATALOG_DRILLS.map((drill): [string, readonly Joint[]] => [drill.itemId, drill.joints]),
 );
 
 /**
@@ -341,7 +362,7 @@ const RAMP_PERCENTS: readonly number[] = [40, 80];
 const REHEARSE_REPS = 6;
 const REHEARSE_HOLD_SECONDS = 10;
 
-const doseSeconds = (dose: PreparationDose): number => {
+export const preparationDoseSeconds = (dose: PreparationDose): number => {
   switch (dose.kind) {
     case 'time': return dose.seconds * (dose.perSide ? 2 : 1);
     case 'reps': return dose.reps * SET_SECONDS_PER_REP * (dose.perSide ? 2 : 1);
@@ -349,7 +370,7 @@ const doseSeconds = (dose: PreparationDose): number => {
   }
 };
 
-const drillItem = (drill: DrillDefinition, doseOverride?: PreparationDose): PreparationItem => {
+const drillItem = (drill: PreparationCatalogDrill, doseOverride?: PreparationDose): PreparationItem => {
   const dose = doseOverride ?? drill.dose;
   return {
     itemId: drill.itemId,
@@ -364,11 +385,11 @@ const drillItem = (drill: DrillDefinition, doseOverride?: PreparationDose): Prep
     movementId: null,
     effort: drill.effort,
     sourceRefs: [...drill.sourceRefs],
-    estimateSeconds: doseSeconds(dose) + ITEM_CHANGEOVER_SECONDS,
+    estimateSeconds: preparationDoseSeconds(dose) + ITEM_CHANGEOVER_SECONDS,
   };
 };
 
-const MOBILISE_BY_PATTERN: Record<MovementPattern, readonly DrillDefinition[]> = {
+const MOBILISE_BY_PATTERN: Record<MovementPattern, readonly PreparationCatalogDrill[]> = {
   squat: [DRILLS.legSwings, DRILLS.ankleRocks],
   hinge: [DRILLS.hipHinge, DRILLS.legSwings],
   lunge: [DRILLS.legSwings, DRILLS.ankleRocks],
@@ -394,94 +415,53 @@ const PATTERN_LABEL: Record<MovementPattern, string> = {
 const roundToHalfMinute = (seconds: number): number => Math.round(seconds / 30) * 30;
 
 /**
- * Build the preparation protocol for one session. The result is complete and
- * self-describing: every item that is NOT there but could have been is listed
- * in `omitted` with its reason, so nothing is dropped silently.
+ * Build unloaded rehearsal and 40%/80% ramp items for the first usable session
+ * movement, applying the same holds and exclusions as the main plan.
  */
-export function buildPreparationProtocol(input: PreparationInput): PreparationProtocol {
-  const budgetMin = Math.max(PREPARATION_MINIMUM_MIN, Number.isFinite(input.budgetMin) ? input.budgetMin : PREPARATION_MINIMUM_MIN);
-  const variant: PreparationVariant = budgetMin >= PREPARATION_STANDARD_FROM_MIN ? 'standard' : 'condensed';
-  const restricted = new Set<Joint>(input.restrictedJoints);
+export function buildFirstMovementRehearsalAndRamp(input: {
+  readonly slots: readonly PreparationMainSlot[];
+  readonly excludedMovements: PreparationInput['excludedMovements'];
+  readonly includeFirstChoiceWhenEmpty?: boolean;
+  readonly preferLoadedAnchor?: boolean;
+}): {
+  readonly anchor: PreparationMainSlot | null;
+  readonly rehearse: PreparationItem | null;
+  readonly ramp: readonly PreparationItem[];
+  readonly omitted: readonly PreparationOmission[];
+} {
   const omitted: PreparationOmission[] = [];
-  const notes: string[] = [];
-  const basis: string[] = [];
-
-  const withheldByJoint = (drill: DrillDefinition): boolean => drill.joints.some((joint) => restricted.has(joint));
-
-  // --- raise: always present. A lower-limb niggle switches it to an option
-  // that does not load the sore area instead of removing it. ---------------
-  const lowerLimbRestricted = LOWER_LIMB_JOINTS.some((joint) => restricted.has(joint));
-  const raiseSeconds = variant === 'standard' ? 240 : 180;
-  const raise: PreparationItem = {
-    ...drillItem(DRILLS.raise, { kind: 'time', seconds: raiseSeconds, perSide: false }),
-    ...(lowerLimbRestricted ? {
-      instruction: 'Use an option that keeps weight off the sore area, such as easy seated arm cycling or seated marching with the comfortable leg. Keep a pace where you could hold a conversation.',
-      regression: 'Slow, relaxed breathing while seated, with gentle arm swings.',
-    } : {}),
-  };
-
-  // --- mobilise: dynamic drills for the patterns of the first two movements.
-  const patternsInOrder: MovementPattern[] = [];
-  for (const slot of input.slots) {
-    if (!patternsInOrder.includes(slot.pattern)) patternsInOrder.push(slot.pattern);
-  }
-  const mobiliseCandidates: DrillDefinition[] = [];
-  const pushCandidate = (drill: DrillDefinition | undefined): void => {
-    if (drill !== undefined && !mobiliseCandidates.includes(drill)) mobiliseCandidates.push(drill);
-  };
-  if (input.slots.length === 0) {
-    pushCandidate(DRILLS.legSwings);
-    pushCandidate(DRILLS.armCircles);
-  } else {
-    // First choice of each pattern in session order, then second choices.
-    for (const pattern of patternsInOrder) pushCandidate(MOBILISE_BY_PATTERN[pattern][0]);
-    for (const pattern of patternsInOrder) pushCandidate(MOBILISE_BY_PATTERN[pattern][1]);
-  }
-  const mobilise: PreparationItem[] = [];
-  for (const drill of mobiliseCandidates) {
-    if (withheldByJoint(drill)) {
-      omitted.push({ itemId: drill.itemId, movementId: null, reasonCode: 'safety', detail: `${drill.title} is withheld because it loads an area with an active niggle.` });
-      continue;
-    }
-    if (mobilise.length >= 2) continue;
-    mobilise.push(drillItem(drill));
-  }
-
-  // --- activate: balance or bracing only where the session uses it. ---------
-  const sportContext = input.accessContext === 'sport_conditioning';
-  const wantsBalance = sportContext || input.slots.some((slot) => BALANCE_PATTERNS.has(slot.pattern));
-  const wantsBracing = input.slots.some((slot) => BRACING_PATTERNS.has(slot.pattern));
-  const activateDrill: DrillDefinition | null = wantsBalance ? DRILLS.singleLegBalance : wantsBracing ? DRILLS.frontPlank : null;
-  let activate: PreparationItem | null = null;
-  if (activateDrill !== null) {
-    if (withheldByJoint(activateDrill)) {
-      omitted.push({ itemId: activateDrill.itemId, movementId: null, reasonCode: 'safety', detail: `${activateDrill.title} is withheld because it loads an area with an active niggle.` });
-    } else {
-      activate = drillItem(activateDrill);
-    }
-  }
-
-  // --- rehearse + ramp: the first session movement that may be used. --------
+  const checkedSlots = new Set<PreparationMainSlot>();
   const usable = (slot: PreparationMainSlot): boolean => {
     const held = PREPARATION_HELD_MOVEMENT_IDS.get(slot.movementId);
     if (held !== undefined) {
-      omitted.push({ itemId: 'rehearse.session_movement', movementId: slot.movementId, reasonCode: 'movement_hold', detail: `${slot.movementName}: ${held}` });
+      if (!checkedSlots.has(slot)) {
+        checkedSlots.add(slot);
+        omitted.push({ itemId: 'rehearse.session_movement', movementId: slot.movementId, reasonCode: 'movement_hold', detail: `${slot.movementName}: ${held}` });
+      }
       return false;
     }
     const excluded = input.excludedMovements.get(slot.movementId);
     if (excluded !== undefined) {
-      omitted.push({ itemId: 'rehearse.session_movement', movementId: slot.movementId, reasonCode: excluded.reasonCode, detail: `${slot.movementName}: ${excluded.detail}` });
+      if (!checkedSlots.has(slot)) {
+        checkedSlots.add(slot);
+        omitted.push({ itemId: 'rehearse.session_movement', movementId: slot.movementId, reasonCode: excluded.reasonCode, detail: `${slot.movementName}: ${excluded.detail}` });
+      }
       return false;
     }
+    checkedSlots.add(slot);
     return true;
   };
   const compoundFirst = [...input.slots.filter((slot) => slot.isCompound), ...input.slots.filter((slot) => !slot.isCompound)];
-  const anchor = compoundFirst.find(usable) ?? null;
+  const anchor = input.preferLoadedAnchor === true
+    ? (input.slots.find((slot) => slot.externallyLoaded && slot.target.kind === 'reps' && usable(slot))
+      ?? compoundFirst.find(usable)
+      ?? null)
+    : (compoundFirst.find(usable) ?? null);
 
   let rehearse: PreparationItem | null = null;
   const ramp: PreparationItem[] = [];
   if (anchor === null) {
-    if (input.slots.length === 0) {
+    if (input.includeFirstChoiceWhenEmpty === true && input.slots.length === 0) {
       rehearse = {
         itemId: 'rehearse.first_choice',
         itemRevision: 1,
@@ -511,7 +491,8 @@ export function buildPreparationProtocol(input: PreparationInput): PreparationPr
       instruction: timed
         ? `Do one short, easy effort of ${anchor.movementName} at well below working effort to check your position and setup.`
         : anchor.externallyLoaded
-          ? `Do one set of ${anchor.movementName} with no added load or the empty bar. Use the same stance, grip and range you will use for your working sets.`
+          // Walk 2 (W2-11): a goblet squat has no bar to leave empty.
+          ? `Do one set of ${anchor.movementName} with no added load (for a barbell lift, the empty bar). Use the same stance, grip and range you will use for your working sets.`
           : `Do one easy set of ${anchor.movementName} using a shorter range or a supported version. Use the same positions you will use for your working sets.`,
       cue: 'Same technique, no strain.',
       stopInstruction: STOP_JOINT,
@@ -532,7 +513,7 @@ export function buildPreparationProtocol(input: PreparationInput): PreparationPr
           itemId: `ramp.set_${percent}`,
           itemRevision: 1,
           stage: 'ramp',
-          title: `Preparation set: ${anchor.movementName} at about ${percent}% of today's working load`,
+          title: rampItemTitle(anchor.movementName, percent, null),
           instruction: percent < 60
             ? `Load about ${percent}% of the weight you plan to use for your working sets and do ${rampReps} controlled repetitions. It should feel light.`
             : `Load about ${percent}% of the weight you plan to use for your working sets and do ${rampReps} controlled repetitions. It should feel clearly easier than a working set.`,
@@ -543,7 +524,7 @@ export function buildPreparationProtocol(input: PreparationInput): PreparationPr
           movementId: anchor.movementId,
           effort: percent < 60 ? 'easy' : 'moderate',
           sourceRefs: ['ribeiro2020'],
-          estimateSeconds: doseSeconds(dose),
+          estimateSeconds: preparationDoseSeconds(dose),
         });
       }
     } else if (!anchor.externallyLoaded) {
@@ -552,6 +533,84 @@ export function buildPreparationProtocol(input: PreparationInput): PreparationPr
       omitted.push({ itemId: 'ramp.sets', movementId: anchor.movementId, reasonCode: 'not_applicable', detail: `${anchor.movementName} is time-based, so there are no loaded preparation sets.` });
     }
   }
+  return { anchor, rehearse, ramp, omitted };
+}
+
+/**
+ * Build the preparation protocol for one session. The result is complete and
+ * self-describing: every item that is NOT there but could have been is listed
+ * in `omitted` with its reason, so nothing is dropped silently.
+ */
+export function buildPreparationProtocol(input: PreparationInput): PreparationProtocol {
+  const budgetMin = Math.max(PREPARATION_MINIMUM_MIN, Number.isFinite(input.budgetMin) ? input.budgetMin : PREPARATION_MINIMUM_MIN);
+  const variant: PreparationVariant = budgetMin >= PREPARATION_STANDARD_FROM_MIN ? 'standard' : 'condensed';
+  const restricted = new Set<Joint>(input.restrictedJoints);
+  const omitted: PreparationOmission[] = [];
+  const notes: string[] = [];
+  const basis: string[] = [];
+
+  const withheldByJoint = (drill: PreparationCatalogDrill): boolean => drill.joints.some((joint) => restricted.has(joint));
+
+  // --- raise: always present. A lower-limb niggle switches it to an option
+  // that does not load the sore area instead of removing it. ---------------
+  const lowerLimbRestricted = LOWER_LIMB_JOINTS.some((joint) => restricted.has(joint));
+  const raiseSeconds = variant === 'standard' ? 240 : 180;
+  const raise: PreparationItem = {
+    ...drillItem(DRILLS.raise, { kind: 'time', seconds: raiseSeconds, perSide: false }),
+    ...(lowerLimbRestricted ? {
+      instruction: SEATED_RAISE_INSTRUCTION,
+      regression: SEATED_RAISE_REGRESSION,
+    } : {}),
+  };
+
+  // --- mobilise: dynamic drills for the patterns of the first two movements.
+  const patternsInOrder: MovementPattern[] = [];
+  for (const slot of input.slots) {
+    if (!patternsInOrder.includes(slot.pattern)) patternsInOrder.push(slot.pattern);
+  }
+  const mobiliseCandidates: PreparationCatalogDrill[] = [];
+  const pushCandidate = (drill: PreparationCatalogDrill | undefined): void => {
+    if (drill !== undefined && !mobiliseCandidates.includes(drill)) mobiliseCandidates.push(drill);
+  };
+  if (input.slots.length === 0) {
+    pushCandidate(DRILLS.legSwings);
+    pushCandidate(DRILLS.armCircles);
+  } else {
+    // First choice of each pattern in session order, then second choices.
+    for (const pattern of patternsInOrder) pushCandidate(MOBILISE_BY_PATTERN[pattern][0]);
+    for (const pattern of patternsInOrder) pushCandidate(MOBILISE_BY_PATTERN[pattern][1]);
+  }
+  const mobilise: PreparationItem[] = [];
+  for (const drill of mobiliseCandidates) {
+    if (withheldByJoint(drill)) {
+      omitted.push({ itemId: drill.itemId, movementId: null, reasonCode: 'safety', detail: `${drill.title} is withheld because it loads an area with an active niggle.` });
+      continue;
+    }
+    if (mobilise.length >= 2) continue;
+    mobilise.push(drillItem(drill));
+  }
+
+  // --- activate: balance or bracing only where the session uses it. ---------
+  const sportContext = input.accessContext === 'sport_conditioning';
+  const wantsBalance = sportContext || input.slots.some((slot) => BALANCE_PATTERNS.has(slot.pattern));
+  const wantsBracing = input.slots.some((slot) => BRACING_PATTERNS.has(slot.pattern));
+  const activateDrill: PreparationCatalogDrill | null = wantsBalance ? DRILLS.singleLegBalance : wantsBracing ? DRILLS.frontPlank : null;
+  let activate: PreparationItem | null = null;
+  if (activateDrill !== null) {
+    if (withheldByJoint(activateDrill)) {
+      omitted.push({ itemId: activateDrill.itemId, movementId: null, reasonCode: 'safety', detail: `${activateDrill.title} is withheld because it loads an area with an active niggle.` });
+    } else {
+      activate = drillItem(activateDrill);
+    }
+  }
+
+  // --- rehearse + ramp: the first session movement that may be used. --------
+  const { anchor, rehearse, ramp, omitted: anchorOmitted } = buildFirstMovementRehearsalAndRamp({
+    slots: input.slots,
+    excludedMovements: input.excludedMovements,
+    includeFirstChoiceWhenEmpty: true,
+  });
+  omitted.push(...anchorOmitted);
 
   // --- fit to the preparation time. Essential items stay: raise, and the
   // rehearsal or ramp of the first movement. In the condensed protocol a
@@ -585,13 +644,23 @@ export function buildPreparationProtocol(input: PreparationInput): PreparationPr
     .sort((a, b) => stageOrder(a.item) - stageOrder(b.item) || a.index - b.index)
     .map(({ item }) => item);
 
+  const sum = items.reduce((seconds, item) => seconds + item.estimateSeconds, 0);
+  const roundedBudgetMin = Math.round(budgetMin);
   basis.push(input.slots.length === 0
     ? 'No movements are planned yet, so this is general preparation.'
     : `Session movements: ${patternsInOrder.map((pattern) => PATTERN_LABEL[pattern]).join(', ')}.`);
   if (anchor !== null) basis.push(`First movement prepared: ${anchor.movementName}.`);
-  basis.push(variant === 'standard'
-    ? `Full protocol within ${Math.round(budgetMin)} minutes.`
-    : `Short protocol within ${Math.round(budgetMin)} minutes.`);
+  if (sum > roundedBudgetMin * 60) {
+    basis.push(variant === 'standard'
+      ? `Full protocol: optional items were left out, and essential work exceeds the ${roundedBudgetMin}-minute limit.`
+      : `Short protocol: optional items were left out, and essential work exceeds the ${roundedBudgetMin}-minute limit.`);
+  } else {
+    basis.push(variant === 'standard'
+      // Walk 2 (W2-11): "within 10 minutes" beside "About 8 minutes" read as two
+      // durations. This is the time limit the protocol was fitted to.
+      ? `Full protocol, fitted to a ${roundedBudgetMin}-minute limit.`
+      : `Short protocol, fitted to a ${roundedBudgetMin}-minute limit.`);
+  }
   if (input.tier === 'beginner') basis.push('Experience: beginner — move slowly and use the easier option whenever unsure.');
   if (sportContext) basis.push('Sport or conditioning session: balance is included.');
   if (restricted.size > 0) basis.push('Active niggles: drills that load those areas are withheld.');
@@ -602,7 +671,6 @@ export function buildPreparationProtocol(input: PreparationInput): PreparationPr
     notes.push(input.timeConflictNote.trim());
   }
 
-  const sum = items.reduce((seconds, item) => seconds + item.estimateSeconds, 0);
   return {
     version: PREPARATION_PROTOCOL_VERSION,
     policyId: PREPARATION_POLICY_ID,
@@ -795,8 +863,31 @@ export const isExtraPreparationWork = (dose: PreparationDose, performedAmount: n
   performedAmount !== null && Number.isFinite(performedAmount)
   && performedAmount > prescribedAmount(dose) * EXTRA_WORK_RATIO;
 
-/** Plain-language dose, e.g. "30 seconds each side" or "6 reps at about 40% of today's working load". */
-export function describePreparationDose(dose: PreparationDose): string {
+/**
+ * Android walk (#213): a ramp set's load in kg, when today's working load for
+ * the movement is known (the same load the set card shows, from a 1RM or an
+ * override). Rounded to the 2.5 kg step the set card uses. Null when the
+ * working load is unknown or not a positive number. Display only: the ramp
+ * percentages are unchanged and the frozen protocol carries no kilograms.
+ */
+export function rampLoadKg(percentOfWorkingLoad: number, workingLoadKg: number | null | undefined): number | null {
+  if (workingLoadKg === null || workingLoadKg === undefined || !Number.isFinite(workingLoadKg) || workingLoadKg <= 0) return null;
+  if (!Number.isFinite(percentOfWorkingLoad) || percentOfWorkingLoad <= 0) return null;
+  return Math.round((workingLoadKg * percentOfWorkingLoad) / 100 / 2.5) * 2.5;
+}
+
+/** A ramp item's title: in kg with the percentage as support when today's
+ *  working load is known, else the planned percentage title. */
+export function rampItemTitle(movementName: string, percentOfWorkingLoad: number, workingLoadKg: number | null | undefined): string {
+  const kg = rampLoadKg(percentOfWorkingLoad, workingLoadKg);
+  return kg === null
+    ? `Preparation set: ${movementName} at about ${percentOfWorkingLoad}% of today's working load`
+    : `Preparation set: ${movementName}, about ${kg} kg (${percentOfWorkingLoad}%)`;
+}
+
+/** Plain-language dose, e.g. "30 seconds each side" or "6 reps at about 40% of today's working load".
+ *  A ramp dose names the kilograms when today's working load is known (#213). */
+export function describePreparationDose(dose: PreparationDose, workingLoadKg?: number | null): string {
   switch (dose.kind) {
     case 'time': {
       const amount = dose.seconds >= 120 && dose.seconds % 60 === 0
@@ -806,8 +897,13 @@ export function describePreparationDose(dose: PreparationDose): string {
     }
     case 'reps':
       return `${dose.reps} rep${dose.reps === 1 ? '' : 's'}${dose.perSide ? ' each side' : ''}`;
-    case 'ramp':
-      return `${dose.reps} rep${dose.reps === 1 ? '' : 's'} at about ${dose.percentOfWorkingLoad}% of today's working load`;
+    case 'ramp': {
+      const kg = rampLoadKg(dose.percentOfWorkingLoad, workingLoadKg);
+      const reps = `${dose.reps} rep${dose.reps === 1 ? '' : 's'}`;
+      return kg === null
+        ? `${reps} at about ${dose.percentOfWorkingLoad}% of today's working load`
+        : `${reps} at about ${kg} kg (${dose.percentOfWorkingLoad}% of today's working load)`;
+    }
   }
 }
 
