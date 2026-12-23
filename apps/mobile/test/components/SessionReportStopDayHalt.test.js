@@ -74,12 +74,13 @@ beforeEach(async () => {
 
 afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); });
 
-const DAY_MS = 86_400_000;
-/** Move the wall clock forward; only Date is faked, so boot's setImmediate still runs. */
+/** Move forward by local calendar days (a day is not always 24 hours); only Date
+ *  is faked, so boot's setImmediate still runs. */
 const advanceDays = (days) => {
-  const target = Date.now() + days * DAY_MS;
+  const target = new Date(Date.now());
+  target.setDate(target.getDate() + days);
   jest.useFakeTimers({
-    now: target,
+    now: target.getTime(),
     doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame',
       'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate',
       'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],

@@ -347,6 +347,7 @@ export default function ProfileScreen(): React.JSX.Element {
     const todayBw = measures.find((row) => row.date === today)?.bodyweightKg ?? null;
     const hydrated = todayBw !== null ? todayBw.toFixed(1) : '';
     savedBodyweightText.current = hydrated;
+    bodyweightTyped.current = false;
     bodyweightTextAthleteId.current = activeAthleteId;
     setBodyweightText(hydrated);
   }, [activeAthleteId, today, loadMeasuredHistory, databaseReady]);
@@ -411,6 +412,9 @@ export default function ProfileScreen(): React.JSX.Element {
   const [recentMeasures, setRecentMeasures] = useState<ReturnType<typeof loadMeasuredHistory>>([]);
   const [bodyweightText, setBodyweightText] = useState('');
   const savedBodyweightText = useRef('');
+  /** The field holds text typed since it was last loaded, saved or reset. Only
+   *  that is saved when the keyboard hides or Profile closes. */
+  const bodyweightTyped = useRef(false);
   /** The athlete the typed text belongs to: it is never saved to another. */
   const bodyweightTextAthleteId = useRef(activeAthleteId);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
@@ -525,6 +529,7 @@ export default function ProfileScreen(): React.JSX.Element {
   const commitBodyweight = useCallback(() => {
     // A focused input can still end editing after the database closed.
     if (!databaseReady) return;
+    bodyweightTyped.current = false;
     if (bodyweightText === savedBodyweightText.current) return;
     const trimmed = bodyweightText.trim();
     if (trimmed === '') {
@@ -547,14 +552,11 @@ export default function ProfileScreen(): React.JSX.Element {
   }, [databaseReady, bodyweightText, saveBodyweight, today, loadMeasuredHistory]);
   // F-03, as #224 for one-rep maxes: Android Back hides the keyboard without
   // ending editing, so typed text is also saved then and when Profile closes.
-  const bodyweightCommittedThisRender = useRef(false);
-  useEffect(() => { bodyweightCommittedThisRender.current = false; });
   const commitTypedBodyweight = useRef(() => undefined as void);
   commitTypedBodyweight.current = () => {
-    if (bodyweightText === savedBodyweightText.current || bodyweightCommittedThisRender.current) return;
+    if (!bodyweightTyped.current) return;
     // During an athlete switch the store, or this text, belongs to someone else.
     if (bodyweightTextAthleteId.current !== activeAthleteId || useStore.getState().activeAthleteId !== activeAthleteId) return;
-    bodyweightCommittedThisRender.current = true;
     commitBodyweight();
   };
   useEffect(() => {
@@ -1321,7 +1323,7 @@ export default function ProfileScreen(): React.JSX.Element {
               disableFullscreenUI
               style={styles.oneRmInput}
               value={bodyweightText}
-              onChangeText={setBodyweightText}
+              onChangeText={(text) => { bodyweightTyped.current = true; setBodyweightText(text); }}
               editable={databaseReady}
               onEndEditing={commitBodyweight}
               keyboardType="numeric"
@@ -1579,6 +1581,7 @@ export default function ProfileScreen(): React.JSX.Element {
                         setResetAthleteId(null);
                         // The reset deleted today's bodyweight, so nothing is saved now.
                         savedBodyweightText.current = '';
+                        bodyweightTyped.current = false;
                         setBodyweightText('');
                         setHistoryNotice(null);
                       }

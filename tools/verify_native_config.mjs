@@ -41,6 +41,7 @@ import {
   SAFETY_READER_ARTIFACT,
 } from '../scripts/safety-reader-integrity.mjs';
 import { splitJobs, splitSteps, stripYamlComments } from './verify_ci_structure.mjs';
+import { REMOVED_ANDROID_PERMISSIONS } from './verify_qa_artifact.mjs';
 
 const ROOT = join(import.meta.dirname, '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -433,18 +434,16 @@ console.log('[N13] Android permissions');
     'android.permission.health.READ_SLEEP',
   ]), asked.join(', '));
   const removed = new Set(main.filter((permission) => permission.removed).map((permission) => permission.name));
-  // Used for local file copies only: no network, no shared storage, no downloads.
-  const unused = ['INTERNET', 'ACCESS_NETWORK_STATE', 'ACCESS_WIFI_STATE', 'READ_EXTERNAL_STORAGE',
-    'WRITE_EXTERNAL_STORAGE', 'DOWNLOAD_WITHOUT_NOTIFICATION'].map((name) => `android.permission.${name}`);
-  const left = unused.filter((name) => !removed.has(name));
+  const left = REMOVED_ANDROID_PERMISSIONS.filter((name) => !removed.has(name));
   check('the network, shared-storage and download permissions are removed', left.length === 0, left.join(', '));
+  // A library update that adds a permission must be looked at, not shipped unseen.
+  // A manifest that is missing, or lists nothing, was not checked: that fails too.
   const library = join(ROOT, 'node_modules', 'react-native-blob-util', 'android', 'src', 'main', 'AndroidManifest.xml');
-  if (existsSync(library)) {
-    // A library update that adds a permission must be looked at, not shipped unseen.
-    const known = new Set([...unused, 'android.permission.WAKE_LOCK']);
-    const unseen = permissionsIn(readFileSync(library, 'utf8')).map((permission) => permission.name).filter((name) => !known.has(name));
-    check('react-native-blob-util injects no permission this check does not know', unseen.length === 0, unseen.join(', '));
-  }
+  const injected = existsSync(library) ? permissionsIn(readFileSync(library, 'utf8')).map((permission) => permission.name) : [];
+  check('the react-native-blob-util manifest was found and lists permissions', injected.length > 0, library);
+  const known = new Set([...REMOVED_ANDROID_PERMISSIONS, 'android.permission.WAKE_LOCK']);
+  const unseen = injected.filter((name) => !known.has(name));
+  check('react-native-blob-util injects no permission this check does not know', injected.length > 0 && unseen.length === 0, unseen.join(', '));
 }
 
 console.log('[N8] privacy manifest and device backup');

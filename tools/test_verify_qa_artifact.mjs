@@ -29,6 +29,7 @@ import {
   ANDROID_DEBUG_CN,
   DEBUG_CLASS_DESCRIPTION,
   QaRejectionError,
+  REMOVED_ANDROID_PERMISSIONS,
   SAFETY_READER_ASSET,
   SAFETY_READER_SHA256,
   SAFETY_READER_SIZE,
@@ -39,7 +40,9 @@ import {
   minElfLoadAlignment,
   parseDnString,
   parseX509SubjectIssuer,
+  permissionsInBadging,
   readZipEntries,
+  returnedPermissions,
   validateFingerprint,
   validateNewFiles,
   verifyProvenance,
@@ -675,6 +678,19 @@ async function main() {
       minElfLoadAlignment(ELF_BAD) === 0x1000);
     check('ELF parser: 16 KB fixture reports min alignment 0x4000',
       minElfLoadAlignment(ELF_OK) === 0x4000);
+
+    // F-20: the built manifest is what a phone installs. An APK from before the
+    // removal lists five of these; each must be named, by either spelling.
+    const badging = (...names) => names.map((name) => `uses-permission: name='${name}'`).join('\n');
+    const allowed = ['android.permission.health.READ_SLEEP', 'android.permission.WAKE_LOCK'];
+    check('removed permissions: an APK with only the allowed ones reports none',
+      permissionsInBadging(badging(...allowed)).length === 2
+        && returnedPermissions(permissionsInBadging(badging(...allowed))).length === 0);
+    check('removed permissions: each one that comes back is named',
+      REMOVED_ANDROID_PERMISSIONS.length === 6 && REMOVED_ANDROID_PERMISSIONS.every((name) =>
+        JSON.stringify(returnedPermissions(permissionsInBadging(badging(...allowed, name)))) === JSON.stringify([name])));
+    check('removed permissions: a uses-permission-sdk-23 entry counts too',
+      returnedPermissions(permissionsInBadging("uses-permission-sdk-23: name='android.permission.READ_EXTERNAL_STORAGE'")).length === 1);
 
     // =====================================================================
     console.log('\n[3] P2.4 — fingerprint method and value are validated exactly');

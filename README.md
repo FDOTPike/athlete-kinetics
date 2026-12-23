@@ -102,11 +102,11 @@ Every layer ships with a runnable verifier; all must pass before a change lands.
 
 ## Language models in this app
 
-**What ships today.** Two small models, each about 23 MB, both on the device. A
-sentence-embedding model turns the athlete's typed note into numbers so the app
-can find the closest phrase in its codebase. A safety reader classifies the same
-note and can only make the app more careful, never less. Neither generates text,
-and neither makes a training decision.
+**What the app contains today.** Two small models, each about 23 MB, both on
+the device. A sentence-embedding model turns the athlete's typed note into
+numbers so the app can find the closest phrase in its codebase. A safety reader
+classifies the same note and can only make the app more careful, never less.
+Neither generates text, and neither makes a training decision.
 
 **What was removed, and why.** There was a generative model. A live-fire
 evaluation ran real Qwen 0.5B/1.5B GGUF weights
@@ -123,16 +123,17 @@ keeps the only thing embeddings are actually good at — meaning-matching free
 text — and leaves every consequence to deterministic, reviewable TypeScript.
 The coaching cue is mechanical-rationale only; the app gives no medical advice.
 
-**What is being evaluated (owner ruling, 2026-10-09).** The owner ruled that
+**Why the safety reader was added (owner ruling, 2026-10-09).** The owner ruled that
 a small model may be part of the decision process, and confirmed the
 conditions given here. The lesson of the
 removed model was that a small model cannot be the decision-maker. It did not
 show that a small model cannot help. The embedding router matches wording
 without understanding it: it cannot tell "no pain today" from "pain today",
 a past problem from a current one, or the athlete from someone the athlete is
-talking about. A hybrid design is now under study, in which a small on-device
+talking about. A hybrid design was then studied, in which a small on-device
 model reads the note and reports facts about it, and deterministic TypeScript
-still decides every consequence. Any such model must run fully offline and
-inside the app's memory ceiling, and nothing ships until it has been measured
-against the current router on sealed test phrases and the owner has signed
-off on that measured evidence.
+still decides every consequence. It was measured against the router on sealed
+test phrases (2026-11-21), and the owner authorized it beside the embedding
+model (2026-11-28). Promotion to a release is a separate step. It still needs a
+fresh memory run on a physical Pixel 9 Pro and `verify:release`. The records are
+in `DEVIATION_LOG.md`.

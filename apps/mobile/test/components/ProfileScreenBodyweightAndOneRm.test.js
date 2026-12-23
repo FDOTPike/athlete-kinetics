@@ -197,6 +197,33 @@ describe('F-03: a typed bodyweight is saved when the keyboard closes without end
     expect(savedToday()).toBeNull();
   });
 
+  // Review of PR 418: a reset leaves no block and no program, so the shell closes
+  // Profile for program setup at once, before this screen draws the empty field.
+  test('a training data reset that closes Profile does not save the deleted bodyweight again', () => {
+    act(() => { useStore.getState().saveBodyweight(useStore.getState().today, 82.5); });
+    saves.mockClear();
+    const Shell = () => {
+      const { resetTrainingData } = useStore.getState();
+      const [open, setOpen] = React.useState(true);
+      // The real reset, then Profile is closed in the same update, as App does.
+      React.useEffect(() => {
+        useStore.setState({ resetTrainingData: () => { const cleared = resetTrainingData(); setOpen(false); return cleared; } });
+        return () => { useStore.setState({ resetTrainingData }); };
+      }, [resetTrainingData]);
+      return open ? <NavigationProvider initialTab="athlete"><ProfileScreen /></NavigationProvider> : null;
+    };
+    render(<Shell />);
+    fireEvent.press(screen.getByLabelText('History and data'));
+    expect(field().props.value).toBe('82.5');
+    fireEvent.press(screen.getByLabelText('Reset training data'));
+    fireEvent.press(screen.getByTestId('reset-continue-button'));
+    fireEvent.press(screen.getByTestId('reset-confirm-button'));
+    expect(useStore.getState().error).toBeNull();
+    expect(screen.queryByLabelText('Bodyweight today in kilograms')).toBeNull(); // Profile is closed
+    expect(saves).not.toHaveBeenCalled();
+    expect(savedToday()).toBeNull();
+  });
+
   test('nothing is saved while the database is closed, or once another athlete is active', () => {
     const view = open();
     fireEvent.changeText(field(), '90');
