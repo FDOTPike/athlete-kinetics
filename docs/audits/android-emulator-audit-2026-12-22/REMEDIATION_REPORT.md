@@ -97,6 +97,13 @@ GitHub's checks on `8be564c3` ([run 51317822074](https://github.com/FDOTPike/ath
 
 An earlier run on `c0596a53` was cancelled during the Xcode 27 tests. Its logs do not say why.
 
+**One iOS failure after that.** On `4b73fec4`, which changes only documents, the Xcode 27 job failed `test4` ([run 51403070002](https://github.com/FDOTPike/athlete-kinetics/actions/runs/51403070002)). The other jobs passed.
+
+- EVIDENCE CAPTURED: after the second RESTORE tap, the Files sheet was still absent when the test's 30 s of waits for its controls ran out. It was open when the test failed 30 s later. The first sheet in that run took 27.6 s, against 9.4 to 23.5 s in three passing runs.
+- Cause: the test never waited for the sheet itself, so a slow sheet used up the time meant for finding the file.
+- Fix: `waitForFilesSheet` in `AthleteKineticsUITests.swift`. The existing waits and assertions are unchanged and start once the sheet is open. If it does not open within 120 s, the test fails and says so. `verify:native-config` checks this, and failed on the old test code.
+- NOT VERIFIED: why the simulator was slow. The saved test result is on a host this session cannot reach.
+
 ## 4. On-screen re-check
 
 Android 14 x86_64 emulator, software-emulated, airplane mode, over the audit's own data. The clock was moved by hand to 24, 26, 28 and 29 December.

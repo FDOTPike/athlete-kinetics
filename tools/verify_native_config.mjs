@@ -1617,6 +1617,37 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
       && !isHardenedCancelFilesSheet(earlyNonHittableAcceptCancel),
   );
 
+  // The Files sheet can take longer to open than the waits for what is inside
+  // it, so those waits may only start once the sheet's own bar is up.
+  const openWaitBody = suite.match(/private func waitForFilesSheet\([\s\S]*?\n  \}/)?.[0] ?? '';
+  const pickInFilesBody = suite.match(/private func pickBackupInFiles\([\s\S]*?\n  \}/)?.[0] ?? '';
+  const waitsForFilesSheetFirst = (openSrc, cancelSrc, pickSrc) => {
+    const open = stripSwiftComments(openSrc);
+    const before = (src, first, then) => {
+      const code = stripSwiftComments(src);
+      const i = code.indexOf(first);
+      const j = code.indexOf(then);
+      return i !== -1 && j !== -1 && i < j;
+    };
+    return /while \(try\? filesSheetBar\(\)\.snapshot\(\)\) == nil \{\s*if Date\(\)\.timeIntervalSince\(began\) >= 120 \{/.test(open)
+      && /XCTFail\("the Files sheet did not open within 120 s of RESTORE/.test(open)
+      && before(cancelSrc, 'waitForFilesSheet(', 'let opened = Date()')
+      && before(pickSrc, 'waitForFilesSheet(', 'onMyIPhone()');
+  };
+  check(
+    'cancelFilesSheet and pickBackupInFiles wait for the Files sheet to open, and fail if it does not, before their own waits start',
+    waitsForFilesSheetFirst(openWaitBody, cancelFilesBody, pickInFilesBody),
+  );
+  const unwaitedPick = pickInFilesBody.replace(/\n\s*waitForFilesSheet\([^\n]*/, '');
+  const unwaitedCancel = cancelFilesBody.replace(/\n[^\n]*waitForFilesSheet\([^\n]*/, '');
+  const silentOpenWait = openWaitBody.replace('XCTFail(', 'log(');
+  check(
+    'falsifier: dropping either wait for the Files sheet, or its failure, fails closed',
+    unwaitedPick !== pickInFilesBody && !waitsForFilesSheetFirst(openWaitBody, cancelFilesBody, unwaitedPick)
+      && unwaitedCancel !== cancelFilesBody && !waitsForFilesSheetFirst(openWaitBody, unwaitedCancel, pickInFilesBody)
+      && silentOpenWait !== openWaitBody && !waitsForFilesSheetFirst(silentOpenWait, cancelFilesBody, pickInFilesBody),
+  );
+
   const saveInFilesBody = suite.match(/private func saveInFiles\([\s\S]*?\n  \}/)?.[0] ?? '';
   const isHardenedSaveInFiles = (src) => {
     const code = stripSwiftComments(src);
