@@ -105,8 +105,11 @@ Every layer ships with a runnable verifier; all must pass before a change lands.
 **What the app contains today.** Two small models, each about 23 MB, both on
 the device. A sentence-embedding model turns the athlete's typed note into
 numbers so the app can find the closest phrase in its codebase. A safety reader
-classifies the same note and can only make the app more careful, never less.
-Neither generates text, and neither makes a training decision.
+classifies the same note and can make the app more careful. In one case it makes
+the app less careful: when the whole note only says that a symptom is absent,
+such as "no knee pain today", a restriction that would otherwise apply is
+dropped. A stop is never dropped. Neither model generates text, and neither
+makes a training decision.
 
 **What was removed, and why.** There was a generative model. A live-fire
 evaluation ran real Qwen 0.5B/1.5B GGUF weights
