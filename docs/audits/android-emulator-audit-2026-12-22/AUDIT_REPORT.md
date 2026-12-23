@@ -4,6 +4,7 @@
 - **Audited tree:** `claude/release-integration` at `1cb80458a941c517451c2113f6af985fbe13de63`
 - **Not audited:** `master` (`26f6557`). It is 1,071 commits behind the audited tree and is an ancestor of it.
 - **Work order for the fixes:** [`docs/WORKORDER_ASTRA_001_ANDROID_AUDIT_REMEDIATION.md`](../../WORKORDER_ASTRA_001_ANDROID_AUDIT_REMEDIATION.md)
+- **Fixes:** [`REMEDIATION_REPORT.md`](REMEDIATION_REPORT.md), 2026-12-23. This report describes the app before them.
 - **Evidence:** paired screenshot and UIAutomator dump for each finding, indexed in section 6
 
 ## 1. Result
@@ -146,7 +147,7 @@ EVIDENCE CAPTURED. "pikeMethods" stacks one letter per line and the header takes
 | F-19 | README Quickstart omits `npm run fetch:safety-reader`, without which the preflight exits 1. It also says 24 gates (now 25) and one model (now two). | `README.md:56-57, 104` |
 | F-20 | Five unused permissions come from a dependency: read and write external storage, network state, Wi-Fi state, and download without notification. The store and privacy drafts do not mention them. | merged manifest; `AndroidManifest.xml:12-14` |
 | F-21 | The first week has fewer sessions than the athlete chose. The explanation appears only in program setup. | `ProgramSetupScreen.tsx:597-664` |
-| F-22 | The known-issues entry for #140 looks out of date. Changing the system text size with the app open gave the same layout as a restart on Today (130%) and Plan (200%). Other screens NOT VERIFIED — not tested. | `docs/release/BETA_KNOWN_ISSUES.md:8` |
+| F-22 | **Withdrawn 2026-12-23.** This report said the known-issues entry for #140 looked out of date, because changing the system text size with the app open gave the same layout as a restart on Today (130%) and Plan (200%). On the PR 416 build the same change cut off the header and a tab label until a restart. The entry should stay. | `docs/release/BETA_KNOWN_ISSUES.md:8` |
 | F-23 | Small copy and format faults: Profile steps jump from 4 to 6; raw dates such as "2027-03-16"; the backup timer freezes while encrypting; the demo athlete has 1,143 sets but Progress says no sessions. | `ProfileScreen.tsx:971, 977`; `BlockScreen.tsx:1379` |
 
 ## 4. Feature coverage

@@ -5,7 +5,7 @@
 - **Base:** `origin/claude/release-integration` at `1cb80458a941c517451c2113f6af985fbe13de63`, or later
 - **Target branch for every PR:** `claude/release-integration`, never `master`
 - **Source audit:** [`docs/audits/android-emulator-audit-2026-12-22/AUDIT_REPORT.md`](audits/android-emulator-audit-2026-12-22/AUDIT_REPORT.md)
-- **Status:** drafted from the audit. Execution starts when the owner authorizes it.
+- **Status (2026-12-23):** Parts A to E were taken over from Astra 6.3 at the owner's request and are ready for Astra's review. See the [remediation report](audits/android-emulator-audit-2026-12-22/REMEDIATION_REPORT.md). E1 is diagnosed but not fixed. Decisions D-1 to D-8 and D-10 are still open.
 
 ---
 
@@ -125,7 +125,8 @@ Do not build any of these before a ruling is recorded in `docs/decisions/`. Do n
 | **D-6** | F-11 | List imported sessions in Progress, or correct the two sentences that say they are visible? | Correct the sentences now; list them later. |
 | **D-7** | F-12 | Where will the privacy policy live, and where in the app should it be shown? | Needed before a Play submission. The Health Connect link must open it. |
 | **D-8** | F-21 | Explain the lighter first week during onboarding or on Plan? | Yes, once wording is approved. |
-| **D-9** | F-22 | Retire the known-issues entry for #140? | Only after the remaining screens are checked. |
+| **D-9** | F-22 | Closed: no decision needed. | The known-issues entry for #140 stays. Text was still cut off on the PR 416 build. |
+| **D-10** | F-08 | The swap buttons stay disabled until a reason and an exercise are both chosen. What should the app say about that? | Say it, once wording is approved. |
 
 F-23 (small copy and format faults) can be fixed with whichever of these touches the same screen.
 
@@ -163,14 +164,6 @@ For Parts A, B and D, also repeat the audit's steps on an Android emulator or ph
 - Never skip, weaken or delete a test to get a pass.
 - Never claim release readiness while the physical-device gate `npm run verify:release` is `NOT VERIFIED`.
 
-## 8. Ledger entry to add
+## 8. Ledger entry
 
-The audit did not edit `PROMPT_LEDGER.md`, because its branch starts from `master` and the entry numbers would clash. Add this to `claude/release-integration` under the next free number:
-
-```markdown
-## Entry NNNN — 2026-12-22 · Android emulator audit and WO-ASTRA-001
-
-**Input:** Owner request to run the app on an Android emulator, audit each feature and write a follow-up work order for Astra 6.3.
-
-**Output:** `docs/audits/android-emulator-audit-2026-12-22/AUDIT_REPORT.md` (23 findings: 4 P1, 11 P2, 8 P3, audited at `1cb80458`) and `docs/WORKORDER_ASTRA_001_ANDROID_AUDIT_REMEDIATION.md`. Documents and evidence only; no product code changed. Physical-device and iOS checks: NOT VERIFIED.
-```
+Added as Entry 0307 in `PROMPT_LEDGER.md`.
