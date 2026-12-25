@@ -48,7 +48,8 @@ import { appliedAdjustmentLines, autopilotReasonCopy } from '../state/autopilotC
 import { EMPTY_ACTIVITY_LEDGER } from '../state/activityStore';
 import { sessionFocusName } from '../state/sessionSummary';
 import { formatAthleteDate } from '../state/athleteDate';
-import { HALT_NEXT_TEXT, HALT_PAUSE_CARD_TEXT, HALT_TODAY_TEXT } from '../state/haltCopy';
+import { HALT_PAUSE_CARD_TEXT, HALT_TODAY_TEXT } from '../state/haltCopy';
+import { HaltNextText } from '../components/HaltNextText';
 import { operativeReportLine } from '../state/operativeReportLine';
 import { notedReportShowsCue, reportEffectText, reportEntryName } from '../state/reportCopy';
 import { SafetyReportView } from '../components/SafetyReportView';
@@ -1169,7 +1170,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
             <Text style={styles.cardTitle}>Stop training today</Text>
             {/* Halt-only wording (#178): never the entry's adjustment cue. */}
             <Text style={styles.bodyText}>{HALT_TODAY_TEXT}</Text>
-            <Text style={styles.bodyText}>{HALT_NEXT_TEXT}</Text>
+            <HaltNextText style={styles.bodyText} />
             {lastTriage.directive.followUp !== null && (
               <Text style={styles.followUpText}>{lastTriage.directive.followUp}</Text>
             )}
@@ -1365,7 +1366,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
           <Text style={styles.cardTitle}>Stop training today</Text>
           {/* Halt-only wording (#178): never the entry's adjustment cue. */}
           <Text style={styles.bodyText}>{HALT_TODAY_TEXT}</Text>
-          <Text style={styles.bodyText}>{HALT_NEXT_TEXT}</Text>
+          <HaltNextText style={styles.bodyText} />
           {lastTriage.directive.followUp !== null && (
             <Text style={styles.followUpText}>{lastTriage.directive.followUp}</Text>
           )}
