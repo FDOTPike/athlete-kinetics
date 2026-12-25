@@ -1137,6 +1137,23 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     !hasPostRestoreOfferLoop(silentDeadlineExitPostRestore),
   );
   const unlockBody = suite.match(/private func unlockAdvancedTools\([\s\S]*?\n  \}/)?.[0] ?? '';
+  // The app forgets the count after 5 s without a tap. A gesture the runner held
+  // up is repeated; seven taps in good time that unlock nothing are a failure.
+  const repeatsOnlyInterruptedTaps = (src) => {
+    const code = stripSwiftComments(src);
+    const guard = code.search(/for _ in 1\.\.\.2 where \(gaps\.max\(\) \?\? 0\) >= 4 \{/);
+    const waited = code.indexOf('manager.waitForExistence(timeout: 10)');
+    const again = code.indexOf('gaps = sevenTaps()', guard);
+    const final = code.lastIndexOf('wait(element("advanced-athlete-manager")');
+    return guard !== -1 && guard < waited && waited < again && again < final
+      && (code.match(/sevenTaps\(\)/g) ?? []).length === 3
+      && /func sevenTaps\(\) -> \[TimeInterval\] \{[\s\S]*?for _ in 1\.\.\.7 \{ centre\.tap\(\)/.test(code);
+  };
+  check('unlockAdvancedTools repeats the seven taps only when a gap shows they were interrupted, at most twice',
+    repeatsOnlyInterruptedTaps(unlockBody));
+  check('falsifier: repeating the taps whatever the gaps, or without waiting out the 5 s reset, fails closed',
+    !repeatsOnlyInterruptedTaps(unlockBody.replace(' where (gaps.max() ?? 0) >= 4', ''))
+      && !repeatsOnlyInterruptedTaps(unlockBody.replace('manager.waitForExistence(timeout: 10)', 'manager.waitForExistence(timeout: 1)')));
   const hasDecoupledBuildUnlock = (src) => {
     const code = stripSwiftComments(src);
     return /\blet\s+build\s*=\s*element\(\s*labelBeginsWith:\s*"Build "\s*\)/.test(code)

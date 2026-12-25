@@ -442,10 +442,26 @@ final class AthleteKineticsUITests: XCTestCase {
     if frame.isEmpty { frame = build.frame }
     let centre = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
       .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
-    var times: [Date] = []
-    for _ in 1...7 { centre.tap(); times.append(Date()) }
-    let gaps = zip(times.dropFirst(), times).map { $0.timeIntervalSince($1) }
-    log("BUILD-TAPS at (\(Int(frame.midX)), \(Int(frame.midY))): gaps \(gaps.map { String(format: "%.2f", $0) }.joined(separator: "/")) s, seven taps in \(String(format: "%.2f", times[6].timeIntervalSince(times[0]))) s")
+    func sevenTaps() -> [TimeInterval] {
+      var times: [Date] = []
+      for _ in 1...7 { centre.tap(); times.append(Date()) }
+      let gaps = zip(times.dropFirst(), times).map { $0.timeIntervalSince($1) }
+      log("BUILD-TAPS at (\(Int(frame.midX)), \(Int(frame.midY))): gaps \(gaps.map { String(format: "%.2f", $0) }.joined(separator: "/")) s, seven taps in \(String(format: "%.2f", times[6].timeIntervalSince(times[0]))) s")
+      return gaps
+    }
+    // A runner can hold one tap up until the app has forgotten the count: gaps
+    // of 5.45 s (watch list #122) and 4.98 s (run 51764498076, Xcode 27, where
+    // fourteen other gestures had gaps of 0.6 to 1.3 s). That was not the gesture,
+    // so it is made again, at most twice. The wait before it is longer than the
+    // app's 5 s, so the count starts from nothing. Seven taps in good time that
+    // unlock nothing are never repeated.
+    let manager = element("advanced-athlete-manager")
+    var gaps = sevenTaps()
+    for _ in 1...2 where (gaps.max() ?? 0) >= 4 {
+      if manager.waitForExistence(timeout: 10) { break }
+      log("BUILD-TAPS interrupted; making the gesture again")
+      gaps = sevenTaps()
+    }
     // The gaps are when each tap() call returned, not when the app took the
     // event, so they explain a failure rather than decide one.
     let slowest = String(format: "%.1f", gaps.max() ?? 0)
