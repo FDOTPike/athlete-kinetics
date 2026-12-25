@@ -266,7 +266,7 @@ describe('ProfileScreen one-rep-max clamp notice', () => {
   // Owner decision D-5, 2026-12-25 (audit finding F-16): under 20 kg used to
   // clear the max without a word, an existing one included.
   const TOO_LOW = 'Not saved. The lowest one-rep max this field accepts is 20 kg. Check the number you typed.';
-  test.each(['15', '19.9', '0'])('a max of %s kg keeps the earlier value and says why', (typed) => {
+  test.each(['15', '19.9', '1'])('a max of %s kg keeps the earlier value and says why', (typed) => {
     renderProfile();
     fireEvent.changeText(squat(), '100');
     fireEvent(squat(), 'endEditing');
@@ -292,6 +292,18 @@ describe('ProfileScreen one-rep-max clamp notice', () => {
     expect(screen.queryByText(TOO_LOW)).toBeNull();
     fireEvent.changeText(squat(), '');
     fireEvent(squat(), 'endEditing');
+    expect(useStore.getState().oneRepMaxes).toEqual({});
+    expect(screen.queryByText(TOO_LOW)).toBeNull();
+  });
+
+  test.each(['0', '0.0'])('typing %s still clears the max, as the note above the fields says', (zero) => {
+    renderProfile();
+    expect(screen.getByText(/Clear it by typing 0\./)).toBeOnTheScreen();
+    fireEvent.changeText(squat(), '100');
+    fireEvent(squat(), 'endEditing');
+    fireEvent.changeText(squat(), zero);
+    fireEvent(squat(), 'endEditing');
+    expect(squat().props.value).toBe('');
     expect(useStore.getState().oneRepMaxes).toEqual({});
     expect(screen.queryByText(TOO_LOW)).toBeNull();
   });
