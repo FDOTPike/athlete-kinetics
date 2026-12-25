@@ -39,7 +39,12 @@ export interface Match {
 }
 
 /** Top-k by cosine (dot product over normalized vectors). k is tiny (1-3),
- *  so a simple insertion pass beats heap bookkeeping. */
+ *  so a simple insertion pass beats heap bookkeeping.
+ *
+ *  Scores stay within -1 and 1. A note worded exactly like a phrase is a dot
+ *  product of 1 that float rounding can put a hair above it, and
+ *  subjective_report refuses a similarity outside that range: the report, and
+ *  any stop it called for, was lost. Order is decided before the cap. */
 export function topK(
   matrix: Float32Array,
   count: number,
@@ -60,5 +65,5 @@ export function topK(
       if (best.length > k) best.pop();
     }
   }
-  return best;
+  return best.map(({ index, score }) => ({ index, score: Math.min(1, Math.max(-1, score)) }));
 }
