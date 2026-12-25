@@ -103,6 +103,10 @@ export type TodayState =
 
 export type TodayStateKind = TodayState['kind'];
 
+/** The approved line for `stopped_today`; Today, Plan and READY all show it. */
+export const STOPPED_TODAY_TEXT =
+  "You stopped today's session safely. That planned session is closed for today.";
+
 const refOf = (session: TodayBlockSession): SessionRef => ({
   plannedSessionId: session.plannedSessionId,
   focus: session.focus,

@@ -52,10 +52,11 @@ more conservative**; halts (sharp pain, dizziness, chest symptoms) end it.
 ## Quickstart (no device needed)
 
 ```powershell
-npm ci                 # requires npm >= 11.16 (install-script policy is enforced)
-npm run fetch:embedder # the only network step: stages the pinned, hash-verified embedder
-npm run verify:ci      # 24 gates + typecheck, offline once the embedder is fetched
-npm run seed           # deterministic 180-day athlete -> athlete_kinetics.seed.db
+npm ci                      # requires npm >= 11.16 (install-script policy is enforced)
+npm run fetch:embedder      # network: stages the pinned, hash-verified embedder
+npm run fetch:safety-reader # network: stages the pinned, hash-verified safety reader
+npm run verify:ci           # 26 gates + typecheck, offline once both models are fetched
+npm run seed                # deterministic 180-day athlete -> athlete_kinetics.seed.db
 ```
 
 ## Running the app
@@ -101,9 +102,15 @@ Every layer ships with a runnable verifier; all must pass before a change lands.
 
 ## Language models in this app
 
-**What ships today.** One small model: a ~23 MB sentence-embedding model. It
-turns the athlete's typed note into numbers so the app can find the closest
-phrase in its codebase. It does not generate text and it makes no decision.
+**What the app contains today.** Two small models, each about 23 MB, both on
+the device. A sentence-embedding model turns the athlete's typed note into
+numbers so the app can find the closest phrase in its codebase. A safety reader
+classifies the same note and can make the app more careful. In one case it makes
+the app less careful: while the reader is working, a short note in one of a
+fixed list of phrasings, such as "no knee pain today", drops a restriction that
+would otherwise apply. Longer or differently worded notes keep it, and so does
+"my chest pain is gone". A stop is never dropped. Neither model generates text,
+and neither makes a training decision.
 
 **What was removed, and why.** There was a generative model. A live-fire
 evaluation ran real Qwen 0.5B/1.5B GGUF weights
@@ -120,16 +127,17 @@ keeps the only thing embeddings are actually good at — meaning-matching free
 text — and leaves every consequence to deterministic, reviewable TypeScript.
 The coaching cue is mechanical-rationale only; the app gives no medical advice.
 
-**What is being evaluated (owner ruling, 2026-10-09).** The owner ruled that
+**Why the safety reader was added (owner ruling, 2026-10-09).** The owner ruled that
 a small model may be part of the decision process, and confirmed the
 conditions given here. The lesson of the
 removed model was that a small model cannot be the decision-maker. It did not
 show that a small model cannot help. The embedding router matches wording
 without understanding it: it cannot tell "no pain today" from "pain today",
 a past problem from a current one, or the athlete from someone the athlete is
-talking about. A hybrid design is now under study, in which a small on-device
+talking about. A hybrid design was then studied, in which a small on-device
 model reads the note and reports facts about it, and deterministic TypeScript
-still decides every consequence. Any such model must run fully offline and
-inside the app's memory ceiling, and nothing ships until it has been measured
-against the current router on sealed test phrases and the owner has signed
-off on that measured evidence.
+still decides every consequence. It was measured against the router on sealed
+test phrases (2026-11-21), and the owner authorized it beside the embedding
+model (2026-11-28). Promotion to a release is a separate step. It still needs a
+fresh memory run on a physical Pixel 9 Pro and `verify:release`. The records are
+in `DEVIATION_LOG.md`.

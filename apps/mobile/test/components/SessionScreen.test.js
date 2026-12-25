@@ -1865,6 +1865,30 @@ test('idle state has one focused start action', () => {
   expect(screen.getByLabelText('Start a new workout session')).toBeOnTheScreen();
 });
 
+// Android audit 2026-12-22, finding F-04: ending an empty extra session leaves the
+// athlete here. On a day whose planned session was stopped, a plain start would
+// open a self-directed session; only Today's confirmed extra session may do that.
+test('idle on a day whose planned session was stopped says it is closed and offers no start', () => {
+  const idle = { session: null, sessionPlan: [], activeSessionPlanSlotId: null, runner: null, sessionMode: null };
+  const planned = (completionStatus) => ({
+    today: '2026-12-24', block: { blockId: 1 }, hasArchivedBlock: false,
+    todayPlan: { plannedSessionId: 1, focus: 'lower', phase: 'accumulation', slots: [{}] },
+    blockSessions: [{ plannedSessionId: 1, weekIndex: 1, dayIndex: 4, focus: 'lower', phase: 'accumulation', sessionDate: '2026-12-24', slotCount: 1, completionStatus }],
+  });
+  mockState = state({ ...idle, ...planned('halted') });
+  const view = render(<SessionScreen />);
+  expect(screen.getByText('Lower — stopped')).toBeOnTheScreen();
+  expect(screen.getByText("You stopped today's session safely. That planned session is closed for today.")).toBeOnTheScreen();
+  expect(screen.queryByText('Ready when you are.')).toBeNull();
+  expect(screen.queryByLabelText('Start a new workout session')).toBeNull();
+  expect(screen.getByTestId('session-close-button')).toBeOnTheScreen();
+  view.unmount();
+  // Not yet started: the start stays.
+  mockState = state({ ...idle, ...planned(null) });
+  render(<SessionScreen />);
+  expect(screen.getByLabelText('Start a new workout session')).toBeOnTheScreen();
+});
+
 // #181: a report-driven stop says "stopped"; a manual stop keeps "paused".
 test.each([
   ['manual', 'Session paused'],

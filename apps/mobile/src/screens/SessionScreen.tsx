@@ -5,13 +5,14 @@ import { JOINTS, computeBackOffLoadKg, NEUTRAL_SWAP_CAUSES, NEUTRAL_SWAP_SUBTITL
 import { EXPERIENCE_SEVERITY, runnerTierForTrainingAge } from '../../../../packages/inference/src/sessionRunner';
 import { formatTeachingOnlyReason, freeFormStartIsEmpty, useStore, type LoadCopyFacts, type LoadSelection,type LoggedSet, type SetLoadShown, type Movement, type MovementAvailability, type PlanSlot, type SetMetricPatch, type SlotTarget } from '../state/useStore';
 import { useNavigation, useSubViewBack } from '../navigation/navigation';
-import { buildSessionSummary, isDumbbellLoad, markPerDumbbell, NO_NEXT_SESSION_TEXT, setsOfPlanned, skippedExerciseText } from '../state/sessionSummary';
+import { buildSessionSummary, isDumbbellLoad, markPerDumbbell, NO_NEXT_SESSION_TEXT, sessionFocusName, setsOfPlanned, skippedExerciseText } from '../state/sessionSummary';
+import { deriveTodayState, STOPPED_TODAY_TEXT } from '../state/todayState';
 import { isSessionReportStop, SESSION_REPORT_STOP_SENTENCE } from '../state/sessionReportStop';
 import { SUPPORT_HELD_MESSAGE, SUPPORT_UNAVAILABLE_MESSAGE } from '../state/healthSupportStore';
 import { theme } from '../theme/theme';
 import InfoTip from '../components/InfoTip';
 import { isEasedBelow } from '../state/loadCopyFacts';
-import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
+import KeyboardAwareScrollView, { scrollNodeIntoViewport } from '../components/KeyboardAwareScrollView';
 import {
   CompactDescription,
   PrimaryButton,
@@ -649,6 +650,15 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
   const [neutralReason, setNeutralReason] = useState<NeutralSwapCause | null>(null);
   const [neutralCandidateId, setNeutralCandidateId] = useState<number | null>(null);
   const [neutralSets, setNeutralSets] = useState<number | null>(null);
+  // F-08: a choice near the bottom edge draws its confirm buttons below it.
+  const neutralConfirmRef = useRef<View | null>(null);
+  useEffect(() => {
+    if (neutralCandidateId === null) return undefined;
+    const frame = requestAnimationFrame(() => {
+      if (neutralConfirmRef.current !== null) scrollNodeIntoViewport(timelineRef.current, neutralConfirmRef.current, 'end');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [neutralCandidateId]);
 
   type PendingSubstitution =
     | { kind: 'regression'; option: NonNullable<typeof substitution>['result']['layer1Regression']['options'][number] }
@@ -797,7 +807,8 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     scrollState.current = { halted, complete, preparationOpen: scrollPreparationOpen };
   });
   const currentSlotId = currentSlot?.sessionPlanSlotId ?? null;
-  const scrollKey = `${scrollPreparationOpen}|${runnerPhase}|${currentLogged}|${currentSlotId}`;
+  // The movement too: a swap before any set is logged keeps the slot (F-08).
+  const scrollKey = `${scrollPreparationOpen}|${runnerPhase}|${currentLogged}|${currentSlotId}|${currentSlot?.movementId ?? ''}`;
   const lastScrollKey = useRef<string | null>(null);
   useEffect(() => {
     if (lastScrollKey.current === null) {
@@ -1034,7 +1045,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     if (currentSlot === null || target === null || bandOnly) return;
     const typed = unloggedLoadDrafts.get(loadDraftKey(state.activeAthleteId, session?.sessionId, session?.startedAtMs, currentSlot.sessionPlanSlotId, currentLogged, currentMovement?.movement_id));
     if (typed !== undefined) return;
-    const initial = seedLoadDraft(null);
+    const initial = seedLoadDraft(previousSlotLoadKg);
     setLoadText(initial === null ? '' : formatLoadKg(initial));
     setLoadInvalid(false);
   }, [correctableSet?.set_id, correctableSet?.load_kg]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1317,6 +1328,28 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
 
   if (session === null) {
     const blocked = lastTriage?.kind === 'matched' && lastTriage.directive.halt;
+    // F-04: ending an empty extra session leads here. Once today's planned
+    // session was stopped, a start would open a self-directed one, so this says
+    // what Today says; Today's confirmed extra session is the only start.
+    const todayPlan = state.todayPlan ?? null;
+    if (!blocked && todayPlan !== null && deriveTodayState({
+      today: summaryToday,
+      hasActiveSession: false,
+      halted: false,
+      todayPlan: { plannedSessionId: todayPlan.plannedSessionId, focus: todayPlan.focus, slotCount: todayPlan.slots.length },
+      blockSessions: summaryBlockSessions ?? [],
+      hasActiveBlock: state.block != null,
+      hasArchivedBlock: state.hasArchivedBlock ?? false,
+    }).kind === 'stopped_today') {
+      return (
+        <View style={styles.idle}>
+          {renderFocusedBar('pikeMethods')}
+          <Text style={styles.kicker}>SESSION</Text>
+          <Text style={styles.idleTitle}>{`${todayPlan.focus === 'full' ? 'Full body' : sessionFocusName(todayPlan.focus)} — stopped`}</Text>
+          <Text style={styles.idleBody}>{STOPPED_TODAY_TEXT}</Text>
+        </View>
+      );
+    }
     return (
       <View style={styles.idle}>
         {renderFocusedBar('pikeMethods')}
@@ -1758,6 +1791,64 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     }
     return `Log ${reps} ${repWord}`;
   })();
+
+  // F-08: how many sets and for how long, drawn right under the chosen exercise
+  // (the list can be longer than five screens). With nothing chosen the buttons
+  // stay, disabled, at the end of the list.
+  const neutralCandidateListed = neutralCandidateId !== null
+    && (substitution?.neutralOptions ?? []).some((option) => option.movement_id === neutralCandidateId);
+  const neutralConfirm = substitution === null ? null : (
+    <View ref={neutralConfirmRef} testID="neutral-swap-confirm" collapsable={false}>
+      {subTargetLogged > 0 && neutralCandidateId !== null && (
+        <View style={{ marginTop: theme.space[3] }}>
+          <Text style={styles.subBody}>
+            {`${subTargetLogged} logged ${subTargetLogged === 1 ? 'set' : 'sets'} of ${subTargetMovementName} ${subTargetLogged === 1 ? 'is' : 'are'} kept.`}
+          </Text>
+          <View style={styles.rirChoicesRow}>
+            {[1, 2, 3, 4, 5, 6].map((k) => {
+              const effectiveSets = neutralSets ?? clamp((subTargetSlot?.plannedSets ?? 1) - subTargetLogged, 1, 6);
+              return (
+                <Chip
+                  key={k}
+                  label={String(k)}
+                  selected={effectiveSets === k}
+                  onPress={() => setNeutralSets(k)}
+                  accessibilityLabel={k === 1 ? '1 replacement set' : `${k} replacement sets`}
+                  style={styles.rirChip}
+                />
+              );
+            })}
+          </View>
+        </View>
+      )}
+      <View style={{ marginTop: theme.space[3], gap: theme.space[2] }}>
+        <SecondaryButton
+          label="For today only"
+          accessibilityLabel="For today only"
+          disabled={neutralReason === null || neutralCandidateId === null}
+          onPress={() => {
+            if (neutralReason === null || neutralCandidateId === null) return;
+            const chosenSets = subTargetLogged > 0
+              ? (neutralSets ?? clamp((subTargetSlot?.plannedSets ?? 1) - subTargetLogged, 1, 6))
+              : undefined;
+            applyNeutralSwap?.(substitution.targetId, neutralCandidateId, neutralReason, 'today_only', chosenSets);
+          }}
+        />
+        <PrimaryButton
+          label="For the rest of this block"
+          accessibilityLabel="For the rest of this block"
+          disabled={neutralReason === null || neutralCandidateId === null}
+          onPress={() => {
+            if (neutralReason === null || neutralCandidateId === null) return;
+            const chosenSets = subTargetLogged > 0
+              ? (neutralSets ?? clamp((subTargetSlot?.plannedSets ?? 1) - subTargetLogged, 1, 6))
+              : undefined;
+            applyNeutralSwap?.(substitution.targetId, neutralCandidateId, neutralReason, 'rest_of_block', chosenSets);
+          }}
+        />
+      </View>
+    </View>
+  );
 
   return (
     <View style={styles.screen}>
@@ -2569,8 +2660,8 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                     const selectable = avail?.state === 'available';
                     const isSelected = neutralCandidateId === option.movement_id;
                     return (
+                      <React.Fragment key={option.movement_id}>
                       <Pressable
-                        key={option.movement_id}
                         testID={`neutral-swap-option-${option.movement_id}`}
                         disabled={!selectable}
                         onPress={() => setNeutralCandidateId(option.movement_id)}
@@ -2595,6 +2686,8 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                         </View>
                         <Text style={styles.optionArrow}>{isSelected ? '✓' : '›'}</Text>
                       </Pressable>
+                      {isSelected && neutralConfirm}
+                      </React.Fragment>
                     );
                   })}
                   {(substitution.neutralOptions ?? []).length === 0 && (
@@ -2605,54 +2698,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                     </Text>
                   )}
                 </View>
-                {subTargetLogged > 0 && neutralCandidateId !== null && (
-                  <View style={{ marginTop: theme.space[3] }}>
-                    <Text style={styles.subBody}>
-                      {`${subTargetLogged} logged ${subTargetLogged === 1 ? 'set' : 'sets'} of ${subTargetMovementName} ${subTargetLogged === 1 ? 'is' : 'are'} kept.`}
-                    </Text>
-                    <View style={styles.rirChoicesRow}>
-                      {[1, 2, 3, 4, 5, 6].map((k) => {
-                        const effectiveSets = neutralSets ?? clamp((subTargetSlot?.plannedSets ?? 1) - subTargetLogged, 1, 6);
-                        return (
-                          <Chip
-                            key={k}
-                            label={String(k)}
-                            selected={effectiveSets === k}
-                            onPress={() => setNeutralSets(k)}
-                            accessibilityLabel={k === 1 ? '1 replacement set' : `${k} replacement sets`}
-                            style={styles.rirChip}
-                          />
-                        );
-                      })}
-                    </View>
-                  </View>
-                )}
-                <View style={{ marginTop: theme.space[3], gap: theme.space[2] }}>
-                  <SecondaryButton
-                    label="For today only"
-                    accessibilityLabel="For today only"
-                    disabled={neutralReason === null || neutralCandidateId === null}
-                    onPress={() => {
-                      if (neutralReason === null || neutralCandidateId === null) return;
-                      const chosenSets = subTargetLogged > 0
-                        ? (neutralSets ?? clamp((subTargetSlot?.plannedSets ?? 1) - subTargetLogged, 1, 6))
-                        : undefined;
-                      applyNeutralSwap?.(substitution.targetId, neutralCandidateId, neutralReason, 'today_only', chosenSets);
-                    }}
-                  />
-                  <PrimaryButton
-                    label="For the rest of this block"
-                    accessibilityLabel="For the rest of this block"
-                    disabled={neutralReason === null || neutralCandidateId === null}
-                    onPress={() => {
-                      if (neutralReason === null || neutralCandidateId === null) return;
-                      const chosenSets = subTargetLogged > 0
-                        ? (neutralSets ?? clamp((subTargetSlot?.plannedSets ?? 1) - subTargetLogged, 1, 6))
-                        : undefined;
-                      applyNeutralSwap?.(substitution.targetId, neutralCandidateId, neutralReason, 'rest_of_block', chosenSets);
-                    }}
-                  />
-                </View>
+                {!neutralCandidateListed && neutralConfirm}
                   </>
                 )}
               </>

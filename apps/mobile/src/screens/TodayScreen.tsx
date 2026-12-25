@@ -63,6 +63,7 @@ import {
   describeAdjustment,
   durationCopy,
   durationEstimate,
+  STOPPED_TODAY_TEXT,
   type SessionRef,
   type TodayState,
 } from '../state/todayState';
@@ -711,9 +712,7 @@ function AvailableTodayScreen({
           <View style={styles.card} testID="today-card-stopped">
             <Text style={styles.eyebrow}>TODAY</Text>
             <Text style={styles.title}>{focusName(state.focus)} — stopped</Text>
-            <Text style={styles.body}>
-              You stopped today&apos;s session safely. That planned session is closed for today.
-            </Text>
+            <Text style={styles.body}>{STOPPED_TODAY_TEXT}</Text>
             {/* Sol R4 F3: no "Start workout" here. The planned attempt is
                 closed, and the store starts any further session as free_form,
                 so the only start offered says plainly that it is unplanned. */}

@@ -176,3 +176,51 @@ describe('#253: READY\'s button once today\'s session is recorded, at a low scor
     expect(screen.queryByText('Review your plan')).toBeNull();
   });
 });
+
+/**
+ * Android audit 2026-12-22, finding F-04: after today's session was stopped,
+ * Today said it was closed, but Plan still offered "Start session" and READY
+ * still said it was planned. The store starts any further session today as
+ * free_form (Sol R4 F3), so Plan opened a different, self-directed workout.
+ */
+describe('F-04: today\'s planned session was stopped safely', () => {
+  const CLOSED = "You stopped today's session safely. That planned session is closed for today.";
+
+  test('Plan says it is closed and offers no "Start session"', () => {
+    mockState = baseState('halted');
+    render(<BlockScreen />);
+    expect(screen.getByText('Lower — stopped')).toBeOnTheScreen();
+    expect(screen.getByText(CLOSED)).toBeOnTheScreen();
+    expect(screen.queryByText('Planned session')).toBeNull();
+    expect(screen.queryByText(/movements are planned/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start session' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Preview next session' })).toBeOnTheScreen();
+    expect(mockState.startSession).not.toHaveBeenCalled();
+  });
+
+  test.each([['good', 82], ['low', 30]])('READY says it is closed, not planned, at a %s score', (_name, score) => {
+    mockState = baseState('halted', { vector: { ...vector, readiness_score: score } });
+    render(<ReadinessScreen onOpenCoach={jest.fn()} />);
+    expect(screen.getByText('Lower — stopped')).toBeOnTheScreen();
+    expect(screen.getByText(CLOSED)).toBeOnTheScreen();
+    expect(screen.queryByText(/planned today/)).toBeNull();
+    expect(screen.queryByText(/Follow today's plan/)).toBeNull();
+    expect(screen.queryByText(/is recorded/)).toBeNull();
+    expect(screen.queryByText("Review today's plan")).toBeNull();
+    expect(screen.getByText('Review your plan')).toBeOnTheScreen();
+  });
+
+  test('a safety halt and a live session still come first on a stopped day', () => {
+    mockState = baseState('halted', {
+      lastTriage: { kind: 'matched', directive: { halt: true, followUp: null, vector: { coaching_cue: 'Stop and recover today.' } } },
+    });
+    const halted = render(<BlockScreen />);
+    expect(screen.getByText('Training is paused')).toBeOnTheScreen();
+    expect(screen.queryByText(CLOSED)).toBeNull();
+    halted.unmount();
+    mockState = baseState('halted', { session: { sessionId: 99 } });
+    render(<BlockScreen />);
+    expect(screen.getByText('Session in progress')).toBeOnTheScreen();
+    expect(screen.queryByText(CLOSED)).toBeNull();
+  });
+});

@@ -20,6 +20,7 @@ import { authorizeAthleteDataBoot, resetDataMaintenanceLockForTests } from '../.
 import ProfileScreen from '../../src/screens/ProfileScreen';
 import { WarmupPresetsPanel } from '../../src/components/WarmupPresetsPanel';
 import { PreparationPanel } from '../../src/components/PreparationPanel';
+import { ScrollIntoViewContext } from '../../src/components/KeyboardAwareScrollView';
 import { makeNodeSqliteDriver } from '../helpers/nodeSqliteOpDriver';
 
 let mockDrivers;
@@ -863,5 +864,34 @@ describe('PR #394 regressions (safety, isolation, reactivity, WP-19b, compact Di
     } finally {
       raw().exec('PRAGMA foreign_keys = ON');
     }
+  });
+});
+
+// Android audit 2026-12-22, finding F-18: the preset form closes on save and the
+// page shrinks, which left the athlete in an unrelated section below.
+describe('F-18: a saved preset stays in view', () => {
+  test('saving a new preset and saving an edit bring that preset into view; a refused save does not scroll', () => {
+    const intoView = jest.fn();
+    render(<ScrollIntoViewContext.Provider value={intoView}><WarmupPresetsPanel /></ScrollIntoViewContext.Provider>);
+    pressLabel(WARMUP_COPY['WP-03'].manage);
+    const create = (name) => {
+      press('warmup-preset-new');
+      type('warmup-preset-name-input', name);
+      press('warmup-preset-save'); // no item yet
+      expect(screen.getByTestId('warmup-editor-error')).toBeOnTheScreen();
+      press('warmup-item-add');
+      press('warmup-preset-save');
+    };
+    create('First');
+    create('Second');
+    expect(state().warmupPresets).toHaveLength(2);
+    expect(intoView).toHaveBeenCalledTimes(2);
+    expect(intoView.mock.calls.every(([node, align]) => node !== null && node !== undefined && align === 'start')).toBe(true);
+    expect(intoView.mock.calls[0][0]).not.toBe(intoView.mock.calls[1][0]);
+    const first = state().warmupPresets.find((preset) => preset.name === 'First');
+    press(`warmup-preset-edit-${first.presetId}`);
+    press('warmup-preset-save');
+    expect(intoView).toHaveBeenCalledTimes(3);
+    expect(intoView.mock.calls[2][0]).toBe(intoView.mock.calls[0][0]);
   });
 });
