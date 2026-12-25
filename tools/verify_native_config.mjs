@@ -1587,6 +1587,23 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
       && !isHardenedCancelFilesSheet(earlyNonHittableAcceptCancel),
   );
 
+  // Profile's index repeats the section's name as plain text above the section,
+  // so the section is opened by its heading button, never by any element of that name.
+  const openHistoryBody = suite.match(/private func openHistoryAndDataSection\([\s\S]*?\n  \}/)?.[0] ?? '';
+  const opensHistoryByItsButton = (src) => {
+    const code = stripSwiftComments(src);
+    const heading = code.indexOf('app.buttons.matching(NSPredicate(format: "label == \'History and data\'")).firstMatch');
+    const tap = code.indexOf('heading.tap()');
+    const opened = code.indexOf('wait(section, "the backup section after opening History and data")');
+    return heading !== -1 && heading < tap && tap < opened
+      && !/(tap|element)\("History and data"/.test(code);
+  };
+  check('openHistoryAndDataSection taps the section heading button, not the Profile index text of the same name',
+    opensHistoryByItsButton(openHistoryBody));
+  check('falsifier: opening History and data by any element of that name fails closed',
+    !opensHistoryByItsButton(openHistoryBody.replace(/app\.buttons\.matching\([^\n]*/, 'element("History and data")'))
+      && !opensHistoryByItsButton('tap("History and data", "the History and data heading")'));
+
   const saveInFilesBody = suite.match(/private func saveInFiles\([\s\S]*?\n  \}/)?.[0] ?? '';
   const isHardenedSaveInFiles = (src) => {
     const code = stripSwiftComments(src);
