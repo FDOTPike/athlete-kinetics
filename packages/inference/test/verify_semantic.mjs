@@ -60,6 +60,17 @@ check('every guardrail is conservative (mult<=1, delta<=0, cap<=10)', conservati
 check('halt entries carry zero load and zero RPE cap', haltsConsistent);
 const loaded = cbMod.loadCodebase(codebase, vecFile.vectors);
 check('loadCodebase packs without error', loaded.rowCount === texts.length);
+// A note worded exactly like a phrase scores 1; rounding used to put it a hair
+// above, which subjective_report refuses, so the report was lost.
+const selfScores = vecFile.vectors.map((row, i) => cosine.topK(
+  loaded.matrix, loaded.rowCount, loaded.dim, cosine.normalize(Float32Array.from(row)), 1,
+)[0]).map((hit, i) => ({ own: Math.abs(hit.score - 1) < 1e-6, inRange: hit.score <= 1 && hit.score >= -1, i }));
+check('every phrase matched against itself scores 1 and never above it', selfScores.every((s) => s.own && s.inRange),
+  `${selfScores.filter((s) => !s.inRange).length} of ${selfScores.length} above 1`);
+check('a score keeps its order and its sign when it is capped', (() => {
+  const near = cosine.topK(Float32Array.from([1, 0, -1, 0]), 2, 2, Float32Array.from([1 + 1e-6, 0]), 2);
+  return near[0].index === 0 && near[0].score === 1 && near[1].index === 1 && near[1].score === -1;
+})());
 check('loadCodebase rejects misaligned vectors', (() => {
   try { cbMod.loadCodebase(codebase, vecFile.vectors.slice(1)); return false; } catch { return true; }
 })());
