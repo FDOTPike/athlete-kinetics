@@ -1324,7 +1324,8 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
           </View>
         )}
         {nextProgramPreview !== null && renderNextProgramPreview(nextProgramPreview)}
-        {block == null && hasArchivedBlock && (
+        {/* A finished program is reassessed first (card above): until then a new block is refused. */}
+        {block == null && hasArchivedBlock && program?.status !== 'review_due' && (
           <View style={styles.card}>
             <Text style={styles.eyebrow}>PERIODIZATION</Text>
             <Text style={styles.cardTitle}>Your previous block had ended.</Text>
@@ -1555,6 +1556,8 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
               onPress={reviewContinuation}
               accessibilityLabel="Review program continuation"
             />
+          ) : block === null && program?.status === 'review_due' ? (
+            null // "Reassess goal" above comes first: a new block is refused until then.
           ) : block === null ? (
             program == null ? (
               <PrimaryButton

@@ -142,3 +142,28 @@ test('#221: a safety halt keeps its card, and the review control stays hidden as
   expect(screen.getByText('Stop training for today. Do no more sets or sessions today.')).toBeOnTheScreen();
   expect(screen.queryByRole('button', { name: 'Review program continuation' })).toBeNull();
 });
+
+// Review (PR 416): a finished program has to be reassessed before anything new
+// can be saved, so Plan offers that and not forms that would be refused.
+describe.each([['without readiness data', null], ['with readiness data', {
+  date: '2027-01-12', readiness_score: 70, hrv_component: 50, load_component: 50, sleep_component: 50, spo2_component: 50, acwr: 1,
+  acute_load_kg: 0, chronic_load_kg: 0, ln_rmssd: null, hrv_z: null, sleep_efficiency_pct: null, spo2_night_mean: null, computed_at_ms: 1,
+}]])('no block, %s', (_name, vector) => {
+  const noBlock = (overrides) => baseState({ vector, block: null, blockMeta: null, blockSessions: [], todayPlan: null, hasArchivedBlock: true,
+    profile: { objective: 'strength', training_age: 'intermediate', weekly_frequency: 4, equipment_inventory: [], base_rpe_cap: 8.5, session_duration_cap_min: 60 },
+    ...overrides });
+  const setupButtons = () => screen.queryAllByRole('button', { name: /^(Set up a four-week block|Start a new block)$/ });
+
+  test('a program due for reassessment offers "Reassess goal" and no form that cannot be saved', () => {
+    mockState = noBlock({ program: { ...baseState().program, status: 'review_due' } });
+    render(<BlockScreen />);
+    expect(screen.getByRole('button', { name: 'Archive completed program and reassess goal' })).toBeOnTheScreen();
+    expect(setupButtons()).toHaveLength(0);
+  });
+
+  test('with no program a new block is still offered', () => {
+    mockState = noBlock({ program: null });
+    render(<BlockScreen />);
+    expect(setupButtons().length).toBeGreaterThan(0);
+  });
+});
