@@ -358,6 +358,7 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
   // step commits this text by the field's own rule. Any commit from the field
   // itself (end of editing, + or −) replaces it.
   const pendingMaxText = useRef<Record<number, string>>({});
+  const [maxRefusals, setMaxRefusals] = useState<Record<number, number>>({});
   const setMax = (movementId: number, kg: number | null): void => {
     delete pendingMaxText.current[movementId];
     setMaxDraft((current) => {
@@ -466,6 +467,13 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
   const limitsGateOpen = step === 'week_equipment' && limitsAnswered === null;
 
   const goNext = (): void => {
+    // D-5: a refused max is never dropped without a word. The step stays once
+    // and the field says why; the next press goes on.
+    const refused = Object.entries(pendingMaxText.current).filter(([, text]) => isOneRmTooLow(text)).map(([id]) => Number(id));
+    if (step === 'goal_experience' && asksMaxes && refused.length > 0) {
+      setMaxRefusals((current) => ({ ...current, ...Object.fromEntries(refused.map((id) => [id, (current[id] ?? 0) + 1])) }));
+      return;
+    }
     commitPendingMaxes();
     if (editingFromReview) {
       if (step === 'goal_experience' && limitsAnswered === null) {
@@ -822,6 +830,7 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
                         valueKg={maxDraft[movement.movement_id]}
                         onChange={(kg) => setMax(movement.movement_id, kg)}
                         onTextChange={(text) => { pendingMaxText.current[movement.movement_id] = text; }}
+                        refusals={maxRefusals[movement.movement_id]}
                       />
                     );
                   })}

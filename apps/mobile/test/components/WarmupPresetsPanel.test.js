@@ -355,6 +355,22 @@ describe('Real SQLite + useStore session preparation integration', () => {
     expect(screen.getByTestId('preparation-item-0-dose').props.children).toBe('10 reps');
   });
 
+  test('OD-03: the amount editor starts at all the sets and still moves in the steps of one', () => {
+    expect(state().createTrainingProgram({ horizon: { kind: 'weeks', blockCount: 2 }, schemaType: 'LINEAR', dayIndices: [1, 3, 5] })).toBe(true);
+    expect(state().saveWarmupPreset(draft({ name: 'Four holds', includeRampSets: false, items: [
+      item({ sourceKind: 'custom_physio', catalogDrillId: null, title: 'Hold', sets: 4, doseKind: 'time', doseAmount: 30, perSide: false }),
+    ] }))).toBe(true);
+    expect(state().setWarmupSessionTypeAssignment(state().todayPlan.focus, state().warmupPresets[0].presetId)).toBe(true);
+    state().startSession();
+    state().beginPreparation(state().preparation.revision);
+    const onRecordItem = jest.fn();
+    render(<PreparationPanel preparation={state().preparation} onBegin={jest.fn()} onRecordItem={onRecordItem} onFinish={jest.fn()} onStopSession={jest.fn()} />);
+    press('preparation-item-0-change');
+    pressLabel(/^Decrease Seconds you did/);
+    press('preparation-item-0-save');
+    expect(onRecordItem.mock.calls[0][1]).toMatchObject({ performedAmount: 115 });
+  });
+
   test('includeRampSets=false freezes preset items ONLY without rehearsal or ramp sets', () => {
     expect(state().createTrainingProgram({ horizon: { kind: 'weeks', blockCount: 2 }, schemaType: 'LINEAR', dayIndices: [1, 3, 5] })).toBe(true);
     const todayFocus = state().todayPlan.focus;

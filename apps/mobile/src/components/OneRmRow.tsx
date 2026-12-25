@@ -49,13 +49,16 @@ export interface OneRmRowProps {
    *  field while it still has focus (the onboarding step's NEXT) uses it to
    *  commit the typed text itself, since no end-of-editing event comes then. */
   onTextChange?: (text: string) => void;
+  /** Goes up when the screen itself refused the typed text (under 20 kg), so
+   *  the row shows the kept max and says why, as on end of editing. */
+  refusals?: number;
   /** The athlete the row was drawn for: typed text is never saved to another. */
   athleteId?: string;
   /** Lets the screen save typed text before a Coach Mode switch. */
   registerCommit?: (commit: () => void) => () => void;
 }
 
-export function OneRmRow({ label, valueKg, onChange, onTextChange, athleteId, registerCommit }: OneRmRowProps): React.JSX.Element {
+export function OneRmRow({ label, valueKg, onChange, onTextChange, refusals = 0, athleteId, registerCommit }: OneRmRowProps): React.JSX.Element {
   const [text, setText] = useState(valueKg !== undefined ? formatMaxKg(valueKg) : '');
   const [clampNote, setClampNote] = useState<string | null>(null);
   const clampedSaveRef = useRef<{ valueKg: number; athleteId: string | undefined } | null>(null);
@@ -69,10 +72,24 @@ export function OneRmRow({ label, valueKg, onChange, onTextChange, athleteId, re
       setClampNote(null);
     }
   }, [valueKg, athleteId]);
+  const refuse = (): void => {
+    const kept = valueKg !== undefined ? formatMaxKg(valueKg) : '';
+    setText(kept);
+    onTextChange?.(kept);
+    setClampNote(ONE_RM_TOO_LOW_NOTE);
+  };
+  const refuseLatest = useRef(refuse);
+  refuseLatest.current = refuse;
+  // Only a refusal made while this row is on screen: a row drawn again later has nothing to say.
+  const refusalsShown = useRef(refusals);
+  useEffect(() => {
+    if (refusals === refusalsShown.current) return;
+    refusalsShown.current = refusals;
+    refuseLatest.current();
+  }, [refusals]);
   const saveText = (): void => {
     if (isOneRmTooLow(text)) {
-      setText(valueKg !== undefined ? formatMaxKg(valueKg) : '');
-      setClampNote(ONE_RM_TOO_LOW_NOTE);
+      refuse();
       return;
     }
     const parsed = parseOneRmText(text);
