@@ -55,11 +55,27 @@ test('week 1 of a new program shows it once, with and without readiness data, an
   expect(shown()).toBe(0);
 });
 
-test('a later block, or a block with no program, does not show it', () => {
+test('a block made while the program is paused does not show it, though the program is still at its first block', () => {
   at(0);
-  const program = state().program;
-  useStore.setState({ program: { ...program, currentSequenceIndex: 2 } });
+  expect(shown()).toBe(1);
+  const first = state().block.blockId;
+  // Old enough to continue from, as in SuspensionLifecycle.test.js.
+  const start = addDaysIso(state().today, -28);
+  mockDriver.raw.prepare('UPDATE training_block SET start_date = ? WHERE block_id = ?').run(start, first);
+  state().refreshBlock();
+  expect(state().beginSuspension('injury', Date.now())).toBeGreaterThan(0);
+  state().continueTrainingProgram();
+  expect(state().error).toBeNull();
+  expect(state().block.blockId).not.toBe(first);
+  expect(state().program.currentSequenceIndex).toBe(1);
+  at(0);
   expect(shown()).toBe(0);
-  useStore.setState({ program: null });
+});
+
+test('a later block of the program does not show it', () => {
+  at(0);
+  mockDriver.raw.prepare('UPDATE training_block_program SET sequence_index = 2 WHERE block_id = ?').run(state().block.blockId);
+  state().refreshBlock();
+  at(0);
   expect(shown()).toBe(0);
 });

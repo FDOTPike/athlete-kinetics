@@ -28,7 +28,7 @@ export const oneRmClampNote = (typedKg: number): string | null =>
 /** Owner decision D-5: a typed number under 20 kg is not saved, and says so. */
 export const ONE_RM_TOO_LOW_NOTE =
   'Not saved. The lowest one-rep max this field accepts is 20 kg. Check the number you typed.';
-const isOneRmTooLow = (text: string): boolean => {
+export const isOneRmTooLow = (text: string): boolean => {
   const typed = Number.parseFloat(text.replace(',', '.'));
   return Number.isFinite(typed) && typed < 20;
 };

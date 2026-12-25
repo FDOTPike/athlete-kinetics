@@ -148,6 +148,24 @@ test('a max still being typed when moving forward and back is kept on the step',
   expect(maxField('BENCH').props.value).toBe('102.5');
 });
 
+test.each(['when editing ended', 'when it was still being typed'])('D-5: a max under 20 kg keeps the earlier one, %s; an emptied field still clears', async (when) => {
+  openExperience();
+  openMaxes();
+  typeMax('SQUAT', '140');
+  typeMax('BENCH', '100');
+  if (when === 'when editing ended') {
+    typeMax('SQUAT', '15');
+    expect(maxField('SQUAT').props.value).toBe('140.0');
+    expect(screen.getByText(/^Not saved\. The lowest one-rep max/)).toBeTruthy();
+  } else {
+    act(() => { fireEvent.changeText(maxField('SQUAT'), '15'); });
+  }
+  act(() => { fireEvent.changeText(maxField('BENCH'), ''); });
+  stage1ToReview();
+  await startTraining();
+  expect(savedMaxes()).toEqual([[idOf('Competition Squat'), 140]]);
+});
+
 test('a + after a typed max saves the stepped value, not the typed text', async () => {
   openExperience();
   openMaxes();

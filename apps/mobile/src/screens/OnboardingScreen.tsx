@@ -48,7 +48,7 @@ import { programChoiceDisclosure, recommendedProgramDefaults } from '../state/pr
 import { sessionFocusName } from '../state/sessionSummary';
 import { useSubViewBack } from '../navigation/navigation';
 import { CompactDescription, Chip, Disclosure, Stepper, QuietAction, PrimaryButton } from '../components/ui';
-import { OneRmRow, oneRmKeptKg, parseOneRmText } from '../components/OneRmRow';
+import { isOneRmTooLow, OneRmRow, oneRmKeptKg, parseOneRmText } from '../components/OneRmRow';
 import {
   BALANCED_FOCUS_DRAFT,
   EMPTY_GOAL_FIELDS,
@@ -374,6 +374,7 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
     setMaxDraft((current) => {
       const nextDraft = { ...current };
       for (const [movementId, text] of pending) {
+        if (isOneRmTooLow(text)) continue; // D-5: refused, so the earlier max stays
         const kg = parseOneRmText(text);
         if (kg === null) delete nextDraft[Number(movementId)];
         else nextDraft[Number(movementId)] = oneRmKeptKg(kg);
@@ -565,6 +566,7 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
   const finish = (createProgram: boolean): void => {
     const mergedMaxDraft = { ...maxDraft };
     for (const [movementId, text] of Object.entries(pendingMaxText.current)) {
+      if (isOneRmTooLow(text)) continue;
       const kg = parseOneRmText(text);
       if (kg === null) delete mergedMaxDraft[Number(movementId)];
       else mergedMaxDraft[Number(movementId)] = oneRmKeptKg(kg);

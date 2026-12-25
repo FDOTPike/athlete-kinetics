@@ -716,7 +716,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
         <>
           {/* D-8: only program setup said why the first week is shorter. The first
               block of a program is the one the generator eases in. */}
-          {program?.status === 'active' && program.currentSequenceIndex === 1
+          {block.programSequenceIndex === 1
             && today >= block.startDate && today < addDaysIso(block.startDate, 7) && (
             <Text style={styles.captionText} testID="plan-introductory-week">{INTRODUCTORY_WEEK1_NOTE}</Text>
           )}

@@ -664,6 +664,9 @@ export interface ActiveBlock {
   startDate: string;
   objective: string;
   createdAtMs: number;
+  /** Its place in its program (1 = first). Null for a block outside any program,
+   *  such as one made while the program is paused. */
+  programSequenceIndex: number | null;
 }
 
 /** One cell of the block grid (a planned training day). */
@@ -6566,6 +6569,9 @@ export const useStore = create<KineticsStore>()((set, get) => {
         startDate: blockRow.start_date,
         objective: blockRow.objective,
         createdAtMs: blockRow.created_at_ms,
+        programSequenceIndex: rowsOf<{ sequence_index: number }>(d.executeSync(
+          'SELECT sequence_index FROM training_block_program WHERE block_id = ?', [blockRow.block_id],
+        ))[0]?.sequence_index ?? null,
       },
       blockMeta: metaRow !== undefined
         ? {
