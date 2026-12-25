@@ -721,6 +721,25 @@ final class AthleteKineticsUITests: XCTestCase {
     return false
   }
 
+  /// Opens a primary tab or header destination with one tap on the shell's own
+  /// control. XCTest exposes these as direct children of shell-root, so the
+  /// lookup does not walk the page. In runs 50281024379 (where the app-wide
+  /// lookup took over 30 s) and 51846863206 the previous screen stayed open
+  /// after an app-wide tap that followed an audit. Today and Plan share a screen
+  /// marker, so the marker alone does not prove the switch has rendered; the
+  /// selected state must follow.
+  private func openFromShell(_ key: String, _ screen: String, _ marker: String) {
+    let control = element("shell-root").children(matching: .any)
+      .matching(NSPredicate(format: "identifier == %@", key)).firstMatch
+    wait(control, "\(screen) navigation control")
+    XCTAssertTrue(control.isHittable, "\(screen) navigation control is not hittable")
+    control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait(element(marker), "the \(screen) screen marker (\(marker))")
+    let selected = XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "isSelected == true"), object: control)], timeout: 30)
+    XCTAssertEqual(selected, .completed, "\(screen) control is not marked selected within 30 s of tapping it")
+  }
+
   // MARK: - tests
 
   /// Onboarding, every primary and contextual destination, and Apple's
@@ -741,13 +760,13 @@ final class AthleteKineticsUITests: XCTestCase {
     log("visited Ready")
     issues += audit("Ready")
 
-    tap("tab-coach", "Plan before opening Library")
+    openFromShell("tab-coach", "Plan", "shell-primary-tabs")
     tap("plan-open-library", "Library from Plan")
     wait(element("library-list"), "the Library screen marker (library-list)")
     log("visited Library")
     issues += audit("Library")
 
-    tap("tab-today", "Today before opening focused Workout")
+    openFromShell("tab-today", "Today", "shell-primary-tabs")
     let startToday = element("today-primary-start")
     let startAdhoc = element("today-adhoc-session")
     if startToday.waitForExistence(timeout: 10) {
@@ -767,21 +786,8 @@ final class AthleteKineticsUITests: XCTestCase {
       ("tab-progress", "Progress", "progress-screen"),
       ("header-athlete", "Profile", "athlete-screen-shown"),
     ]
-    // XCTest exposes the fixed controls as direct children of shell-root.
-    // Use the same scoped control for the gesture and the selection check.
-    let controls = element("shell-root").children(matching: .any)
     for (key, screen, marker) in destinations {
-      let control = controls
-        .matching(NSPredicate(format: "identifier == %@", key)).firstMatch
-      wait(control, "\(screen) navigation control")
-      XCTAssertTrue(control.isHittable, "\(screen) navigation control is not hittable")
-      control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-      wait(element(marker), "the \(screen) screen marker (\(marker))")
-      // Today and Plan share a screen marker, so the marker alone does not
-      // prove the switch has rendered; the selected state must follow.
-      let selected = XCTWaiter.wait(for: [XCTNSPredicateExpectation(
-        predicate: NSPredicate(format: "isSelected == true"), object: control)], timeout: 30)
-      XCTAssertEqual(selected, .completed, "\(screen) control is not marked selected within 30 s of tapping it")
+      openFromShell(key, screen, marker)
       log("visited \(screen)")
       issues += audit(screen)
     }

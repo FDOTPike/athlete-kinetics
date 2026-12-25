@@ -1136,6 +1136,27 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     'falsifier: silently exiting the 60 s post-restore loop with restoreOfferHandled == false fails the restore race contract',
     !hasPostRestoreOfferLoop(silentDeadlineExitPostRestore),
   );
+  // An app-wide tab tap after an accessibility audit twice left the previous
+  // screen open (runs 50281024379 and 51846863206). test1 taps the shell's own
+  // controls and checks each switch.
+  const auditBody = suite.match(/func test1_onboardingNavigationAndAccessibility\([\s\S]*?\n  \}/)?.[0] ?? '';
+  const openShellBody = suite.match(/private func openFromShell\([\s\S]*?\n  \}/)?.[0] ?? '';
+  const opensShellControlsDirectly = (testSrc, helperSrc) => {
+    const test = stripSwiftComments(testSrc);
+    const helper = stripSwiftComments(helperSrc);
+    const order = ['element("shell-root").children(matching: .any)', 'XCTAssertTrue(control.isHittable',
+      'control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()', 'wait(element(marker)',
+      'NSPredicate(format: "isSelected == true"), object: control)', 'XCTAssertEqual(selected, .completed'].map((s) => helper.indexOf(s));
+    return order.every((at, i) => at !== -1 && (i === 0 || at > order[i - 1]))
+      && (helper.match(/\.tap\(\)/g) ?? []).length === 1
+      && !/\btap\("(?:tab|header)-/.test(test)
+      && (test.match(/\bopenFromShell\(/g) ?? []).length === 3;
+  };
+  check('test1 opens every tab with one direct tap on the shell control and checks that it is selected',
+    opensShellControlsDirectly(auditBody, openShellBody));
+  check('falsifier: an app-wide tab tap in test1, or dropping the selected-state check, fails closed',
+    !opensShellControlsDirectly(auditBody.replace('openFromShell("tab-coach", "Plan", "shell-primary-tabs")', 'tap("tab-coach", "Plan")'), openShellBody)
+      && !opensShellControlsDirectly(auditBody, openShellBody.replace('XCTAssertEqual(selected, .completed', 'log(String(describing: selected')));
   const unlockBody = suite.match(/private func unlockAdvancedTools\([\s\S]*?\n  \}/)?.[0] ?? '';
   // The app forgets the count after 5 s without a tap. A gesture the runner held
   // up is repeated; seven taps in good time that unlock nothing are a failure.
