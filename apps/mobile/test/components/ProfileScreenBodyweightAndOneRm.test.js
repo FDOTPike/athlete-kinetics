@@ -296,6 +296,13 @@ describe('ProfileScreen one-rep-max clamp notice', () => {
     expect(screen.queryByText(TOO_LOW)).toBeNull();
   });
 
+  test('D-6: Profile does not promise that every imported session is shown', () => {
+    renderProfile();
+    fireEvent.press(screen.getByLabelText('History and data'));
+    expect(screen.queryByText(/always appear in the timeline/)).toBeNull();
+    expect(screen.getByText(/^Training history stays on this device\. Measured days shows your 14 most recent days with a record\. Only an explicitly verified import can support capability guidance\./)).toBeOnTheScreen();
+  });
+
   test('D-2: Profile no longer offers an app text size that changed nothing', () => {
     renderProfile();
     fireEvent.press(screen.getByLabelText('Display'));

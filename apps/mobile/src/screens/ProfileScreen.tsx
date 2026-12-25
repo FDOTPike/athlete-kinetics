@@ -1300,7 +1300,7 @@ export default function ProfileScreen(): React.JSX.Element {
         <View style={styles.mgmtSection}>
           <Text style={styles.mgmtHeading}>HISTORY &amp; MEASUREMENTS</Text>
           <Text style={styles.fieldHint}>
-            Training history stays on this device. Imported sessions always appear in the timeline; only an explicitly verified import can support capability guidance. Recent imports stay outside readiness until you explicitly mark their load history complete.
+            Training history stays on this device. Measured days shows your 14 most recent days with a record. Only an explicitly verified import can support capability guidance. Recent imports stay outside readiness until you explicitly mark their load history complete.
           </Text>
           <Text style={styles.fieldLabel}>BODYWEIGHT TODAY (KG)</Text>
           <View style={styles.numberRow}>
@@ -1393,7 +1393,7 @@ export default function ProfileScreen(): React.JSX.Element {
                     const result = importHistory(historyText, importVerified, includeImportReadiness);
                     setHistoryPreview(result.preview);
                     setHistoryNotice(result.committed
-                      ? 'History imported. It is visible in the local timeline.'
+                      ? 'History imported. Measured days shows your 14 most recent days with a record.'
                       : result.duplicate ? 'This exact import was already recorded.' : 'Import was not saved. Correct the preview issues first.');
                     if (result.committed) setRecentMeasures(loadMeasuredHistory(14));
                   }}
