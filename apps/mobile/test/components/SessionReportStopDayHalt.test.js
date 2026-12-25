@@ -19,6 +19,7 @@ import { authorizeAthleteDataBoot } from '../../src/state/dataMaintenanceLock';
 import { buildSessionSummary } from '../../src/state/sessionSummary';
 import { isSessionReportStop, SESSION_REPORT_STOP_SENTENCE } from '../../src/state/sessionReportStop';
 import { makeNodeSqliteDriver } from '../helpers/nodeSqliteOpDriver';
+import { RED_FLAG_PAIN, RED_FLAG_SYSTEMIC } from '../../../../packages/inference/src/semantic/redFlag';
 
 let mockDriver;
 jest.mock('../../src/navigation/navigation', () => ({ useSubViewBack: () => undefined }));
@@ -270,6 +271,30 @@ describe('F-01: a stop never outlives the day it was recorded for', () => {
     expect(dayHalted()).toBe(true);
     state().startSession();
     expect(state().session).toBeNull();
+  });
+
+  test('every phrase that can stop training still stops it with no readiness data, whatever the training age', () => {
+    const { entries } = require('../../../../packages/inference/assets/phrase-codebase.json');
+    const halting = [...entries, RED_FLAG_PAIN, RED_FLAG_SYSTEMIC].filter((entry) => entry.guardrail.halt).map((entry) => entry.id);
+    expect(halting.length).toBeGreaterThan(2);
+    const lost = [];
+    for (const age of ['beginner', 'intermediate', 'advanced', 'elite']) {
+      setAge(age);
+      for (const id of halting) {
+        for (const severity of [1, 10]) {
+          raw().exec('DELETE FROM report_severity; DELETE FROM subjective_report');
+          raw().prepare(`INSERT INTO subjective_report (date, reported_at_ms, raw_text, matched_entry_id, similarity, halt, load_modifier, set_modifier, rpe_cap)
+            VALUES (?, 1, 'x', ?, NULL, 1, 0, 0, 0)`).run(state().today, id);
+          raw().prepare('INSERT INTO report_severity (report_id, severity) SELECT report_id, ? FROM subjective_report').run(severity);
+          for (const lastTriage of [null, state().lastTriage]) {
+            useStore.setState({ vector: null, lastTriage });
+            state().computePrescription([]);
+            if (!dayHalted()) lost.push(`${age} ${id} ${severity}`);
+          }
+        }
+      }
+    }
+    expect(lost).toEqual([]);
   });
 
   test('a halting report still being checked as the day changes lands on the new day and stops it', async () => {
