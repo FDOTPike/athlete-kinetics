@@ -187,12 +187,10 @@ Expected outputs:
 - Play upload: `apps/mobile/android/app/build/outputs/bundle/release/app-release.aab`
 - Device QA: `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`
 
-Install the APK on a connected test device with `adb install -r` and record the
-AAB SHA-256 alongside the version code/name used for the build.
-
-Check the permissions of the release build itself. `verify:qa-candidate` reads
-only the QA APK, so it does not cover this one. The release APK and the Play
-bundle above come from the same release variant.
+Before you install the APK or upload the bundle, check the permissions of the
+release build itself. `verify:qa-candidate` reads only the QA APK, so it does not
+cover this one. The release APK and the Play bundle above come from the same
+release variant.
 
 `aapt` is part of the Android SDK build tools and is not on `PATH`, so call it by
 its full path. `36.0.0` is `buildToolsVersion` in `apps/mobile/android/build.gradle`.
@@ -204,7 +202,10 @@ its full path. `36.0.0` is `buildToolsVersion` in `apps/mobile/android/build.gra
 ```
 
 It must not list any permission in `REMOVED_ANDROID_PERMISSIONS`
-(`tools/verify_qa_artifact.mjs`).
+(`tools/verify_qa_artifact.mjs`). If it does, do not install or upload the build.
+
+Install the APK on a connected test device with `adb install -r` and record the
+AAB SHA-256 alongside the version code/name used for the build.
 
 ### Beta builds (question box on)
 
