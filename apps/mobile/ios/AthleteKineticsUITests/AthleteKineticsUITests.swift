@@ -223,6 +223,7 @@ final class AthleteKineticsUITests: XCTestCase {
     return finalLabel
   }
 
+  private var launches = 0
   private func launch(_ arguments: [String] = []) {
     var effectiveArguments = arguments
     if isInitialLaunchOfTest {
@@ -233,6 +234,9 @@ final class AthleteKineticsUITests: XCTestCase {
     }
     app.launchEnvironment["ORT_DISABLE_TELEMETRY"] = "1"
     app.launchArguments = effectiveArguments
+    // Printed first: a launch that never gets a process ends the test on the next line.
+    launches += 1
+    log("launch \(launches): \(arguments.joined(separator: " "))")
     app.launch()
     wait(element("shell-root"), "the app shell", timeout: 90)
   }
