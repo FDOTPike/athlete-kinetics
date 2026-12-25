@@ -833,3 +833,13 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
    - Migration `083_warmup_presets.sql` adds `athlete_conditioning_preference` (`profile_id = 1`, `tight_hips`, `tight_shoulders`, `tight_core`, `include_post_session_core_finisher`), preserved across `resetTrainingData` and encrypted backups.
    - Multi-lift sessions run one `120s` pulse raiser, deduplicated top-priority lift-class drills, lift-complementary conditioning add-ons (`Plank` + `Side Plank` on Squat/Deadlift vs `Reverse Plank` on Bench), and `preferLoadedAnchor` ramp sets.
    - High-demand trunk finishers (`Supine GHD Hold` `2×20–30s`, automatically down-scaled to `1×10–15s` when Squat and Deadlift share a session) surface post-session (`CF-01`..`CF-04`) for Intermediate+ athletes (or Beginner opt-in), never inside the pre-session warm-up.
+
+## 2026-12-25 — Six small owner rulings (WO-ASTRA-001 D-2, D-5, D-8, D-10; WO-SOL-002 OD-02, OD-03)
+
+- **D-2:** Profile no longer offers "App text size". Nothing on screen read it. The stored preference is left in place (no migration). The phone's own text size works as before.
+- **D-5:** a one-rep max under 20 kg is not saved, the earlier value stays, and the field says: "Not saved. The lowest one-rep max this field accepts is 20 kg. Check the number you typed." An empty field still clears the max.
+- **D-8:** Plan shows `INTRODUCTORY_WEEK1_NOTE` during the first seven days of a program's first block, the week the generator eases in.
+- **D-10:** while the swap buttons wait for a reason and an exercise, the sheet says: "Choose a reason and an exercise first."
+- **OD-02:** `CF-04` says "1 × 10–15 seconds", the dose already ruled and returned by `resolvePostSessionCoreFinisher`.
+- **OD-03:** a warm-up item's dose carries its number of sets. The prescribed amount, the amount stored for "done" and the extra-work limit cover all of them, up to the 3600 a row can hold. Warm-ups frozen before this carry no sets and are read as one set, as before.
+- **OD-04 (no change needed):** a saved warm-up already leaves out an exercise the athlete cannot use, with the reason shown.

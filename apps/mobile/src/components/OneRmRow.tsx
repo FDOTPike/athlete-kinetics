@@ -25,6 +25,14 @@ export const oneRmKeptKg = (kg: number): number =>
 export const oneRmClampNote = (typedKg: number): string | null =>
   typedKg > 500 ? `Saved as 500.0 kg, the highest one-rep max this field accepts. Check the number you typed.` : null;
 
+/** Owner decision D-5: a typed number under 20 kg is not saved, and says so. */
+export const ONE_RM_TOO_LOW_NOTE =
+  'Not saved. The lowest one-rep max this field accepts is 20 kg. Check the number you typed.';
+const isOneRmTooLow = (text: string): boolean => {
+  const typed = Number.parseFloat(text.replace(',', '.'));
+  return Number.isFinite(typed) && typed < 20;
+};
+
 /** A typed max as the field commits it: null for empty, garbage or under
  *  20 kg (which clears the max), otherwise the number as typed. */
 export const parseOneRmText = (text: string): number | null => {
@@ -61,6 +69,11 @@ export function OneRmRow({ label, valueKg, onChange, onTextChange, athleteId, re
     }
   }, [valueKg, athleteId]);
   const saveText = (): void => {
+    if (isOneRmTooLow(text)) {
+      setText(valueKg !== undefined ? formatMaxKg(valueKg) : '');
+      setClampNote(ONE_RM_TOO_LOW_NOTE);
+      return;
+    }
     const parsed = parseOneRmText(text);
     if (parsed === null) {
       if (onChange(null) === false) {

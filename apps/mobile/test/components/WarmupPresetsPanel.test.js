@@ -329,6 +329,32 @@ describe('Real SQLite + useStore session preparation integration', () => {
     expect(screen.getByText(/90-90 hip switch/)).toBeOnTheScreen();
   });
 
+  test('OD-03: an item with several sets counts all of them, so finishing it is not extra work', () => {
+    expect(state().createTrainingProgram({ horizon: { kind: 'weeks', blockCount: 2 }, schemaType: 'LINEAR', dayIndices: [1, 3, 5] })).toBe(true);
+    const physio = (overrides) => item({ sourceKind: 'custom_physio', catalogDrillId: null, sets: 3, doseKind: 'reps', doseAmount: 10, perSide: false, ...overrides });
+    expect(state().saveWarmupPreset(draft({ name: 'Three sets', includeRampSets: false, items: [
+      physio({ itemOrder: 0, title: 'Done as written' }), physio({ itemOrder: 1, title: 'Nearly all' }),
+      physio({ itemOrder: 2, title: 'Far more' }), physio({ itemOrder: 3, title: 'Long hold', sets: 5, doseKind: 'time', doseAmount: 1800 }),
+    ] }))).toBe(true);
+    expect(state().setWarmupSessionTypeAssignment(state().todayPlan.focus, state().warmupPresets[0].presetId)).toBe(true);
+    state().startSession();
+    expect(state().error).toBeNull();
+    const rows = () => raw().prepare('SELECT status, prescribed_amount AS p, performed_amount AS d, extra_work AS x FROM session_preparation_item ORDER BY item_index').all().map((r) => ({ ...r }));
+    // 5 x 1800 s is over the most a row can hold, so it is held at that.
+    expect(rows().map((r) => r.p)).toEqual([30, 30, 30, 3600]);
+    const record = (index, write) => state().recordPreparationItem(index, write, state().preparation.revision);
+    state().beginPreparation(state().preparation.revision);
+    record(0, { status: 'done' });
+    record(1, { status: 'modified', performedAmount: 28 });
+    record(2, { status: 'modified', performedAmount: 46 });
+    expect(rows().slice(0, 3)).toEqual([
+      { status: 'done', p: 30, d: 30, x: 0 }, { status: 'modified', p: 30, d: 28, x: 0 }, { status: 'modified', p: 30, d: 46, x: 1 },
+    ]);
+    // The wording on screen still gives the sets and the amount per set.
+    render(<PreparationPanel preparation={state().preparation} onBegin={jest.fn()} onRecordItem={jest.fn()} onFinish={jest.fn()} onStopSession={jest.fn()} />);
+    expect(screen.getByTestId('preparation-item-0-dose').props.children).toBe('10 reps');
+  });
+
   test('includeRampSets=false freezes preset items ONLY without rehearsal or ramp sets', () => {
     expect(state().createTrainingProgram({ horizon: { kind: 'weeks', blockCount: 2 }, schemaType: 'LINEAR', dayIndices: [1, 3, 5] })).toBe(true);
     const todayFocus = state().todayPlan.focus;

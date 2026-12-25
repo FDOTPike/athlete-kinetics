@@ -1248,21 +1248,6 @@ export default function ProfileScreen(): React.JSX.Element {
               onPress={() => saveUiPreferences({ descriptionMode: 'expanded' })}
             />
           </View>
-          <Text style={[styles.fieldLabel, styles.preferenceLabel]}>APP TEXT SIZE</Text>
-          <View style={styles.chipWrap}>
-            {(['system', 'large', 'extra_large'] as const).map((value) => (
-              <Chip
-                key={value}
-                label={value.replace(/_/g, ' ').toUpperCase()}
-                selected={uiPreferences.textScale === value}
-                onPress={() => saveUiPreferences({ textScale: value })}
-                accessibilityLabel={`${value.replace(/_/g, ' ')} text size`}
-              />
-            ))}
-          </View>
-          <Text style={styles.fieldHint}>
-            Your device accessibility text size is always respected; this adds an optional app preference on top.
-          </Text>
         </View>
       </Disclosure>
 

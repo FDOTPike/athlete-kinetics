@@ -1822,6 +1822,10 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
         </View>
       )}
       <View style={{ marginTop: theme.space[3], gap: theme.space[2] }}>
+        {/* D-10: both buttons wait for both choices; say so while they do. */}
+        {(neutralReason === null || neutralCandidateId === null) && (
+          <Text style={styles.subBody}>Choose a reason and an exercise first.</Text>
+        )}
         <SecondaryButton
           label="For today only"
           accessibilityLabel="For today only"
