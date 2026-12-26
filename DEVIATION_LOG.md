@@ -837,7 +837,7 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
 ## 2026-12-25 — A chest-symptom stop keeps its own advice (D-1, WO-ASTRA-001)
 
 - **Ruling (owner, 2026-12-25):** for as long as a chest-symptom stop lasts, the app keeps showing the `pain-chest` entry's own sentence, word for word: "Chest symptoms under load: stop immediately. This is outside training; seek medical assessment."
-- **What changed:** Today, Plan, Ready, the held screen, the stopped workout and the saved report show it. It takes the place of the general stop sentence (#178), because "check in tomorrow" must not stand in for "seek medical assessment". Today's saved reports decide it, so another stop the same day does not hide it.
+- **What changed:** Today, Plan, Ready, the workout screen and the saved report show it, also while a health note has coach suggestions on hold. Plan and the workout screen used to show only the hold then, for any stop; now the stop stays visible above it, with the wording Today and Ready already use. It takes the place of the general stop sentence (#178), because "check in tomorrow" must not stand in for "seek medical assessment". Today's saved reports decide it, so another stop the same day does not hide it.
 - **Unchanged:** what sets or clears a stop, matching, thresholds and all other wording. No migration.
 - **Left to the clinical review:** whether to ask anything before training resumes, and chest reports made while the matching model is not available (docket item 8).
 

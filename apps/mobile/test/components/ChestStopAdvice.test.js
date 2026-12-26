@@ -11,6 +11,7 @@ import { render, screen } from '@testing-library/react-native';
 import ReadinessScreen from '../../src/screens/ReadinessScreen';
 import BlockScreen from '../../src/screens/BlockScreen';
 import TodayScreen from '../../src/screens/TodayScreen';
+import SessionScreen from '../../src/screens/SessionScreen';
 import { HaltNextText } from '../../src/components/HaltNextText';
 import { SafetyReportView } from '../../src/components/SafetyReportView';
 import { HALT_NEXT_TEXT } from '../../src/state/haltCopy';
@@ -67,7 +68,8 @@ const stateWith = (lastTriage, reports, overrides = {}) => ({
   startSession: jest.fn(), returnCheckin: null, confirmReturnCheckin: jest.fn(), dismissReturnCheckin: jest.fn(),
   getMovementAvailabilityVerdicts: jest.fn(() => []), previewTrainingProgram: jest.fn(() => ({ plan: { sessions: [] } })),
   recordedDurationsForFocus: jest.fn(() => []), beginSuspension: jest.fn(), endSuspension: jest.fn(),
-  suspension: null, program: null, movements: [], niggles: [], ...overrides,
+  suspension: null, program: null, movements: [], niggles: [], sessionPlan: [], sets: [], freeFormStartIsEmpty: () => true,
+  substitution: null, setLog: [], ...overrides,
 });
 
 const SCREENS = [
@@ -76,8 +78,10 @@ const SCREENS = [
   ['Plan with no readiness data', <BlockScreen key="pn" />, { vector: null }],
   ['Ready', <ReadinessScreen key="r" />, {}],
   ['Ready with no readiness data', <ReadinessScreen key="rn" />, { vector: null }],
-  ['Ready held by a support note', <ReadinessScreen key="rh" />,
-    { getTrainingSupportDecision: () => ({ status: 'held', holdIds: [1] }) }],
+  ['Workout with none open', <SessionScreen key="w" />, {}],
+  ...[['held by a support note', { status: 'held', holdIds: [1] }], ['with support unavailable', { status: 'support_unavailable' }]]
+    .flatMap(([when, decision]) => [['Today', TodayScreen], ['Plan', BlockScreen], ['Ready', ReadinessScreen], ['Workout', SessionScreen]]
+      .map(([name, Screen]) => [`${name} ${when}`, <Screen key={`${name} ${when}`} />, { getTrainingSupportDecision: () => decision }])),
 ];
 const chestOnly = () => {
   expect(screen.getAllByText(CHEST).length).toBeGreaterThan(0);
@@ -113,6 +117,30 @@ test('the advice stays when the saved reports cannot be read', () => {
   mockState.loadTodaySafetyReports = () => { throw new Error('database closed'); };
   render(<HaltNextText />);
   chestOnly();
+});
+
+test('saved reports that could not be read are read again the next time the screen draws', () => {
+  mockState = stateWith(stopFor('pain-sharp'), [saved('pain-chest'), saved('pain-sharp')]);
+  let locked = true;
+  const reports = mockState.loadTodaySafetyReports();
+  mockState.loadTodaySafetyReports = jest.fn(() => { if (locked) throw new Error('database is locked'); return reports; });
+  const view = render(<HaltNextText />);
+  locked = false;
+  view.rerender(<HaltNextText />);
+  chestOnly();
+  // Once read, the answer is kept until the stop changes.
+  const reads = mockState.loadTodaySafetyReports.mock.calls.length;
+  view.rerender(<HaltNextText />);
+  chestOnly();
+  expect(mockState.loadTodaySafetyReports.mock.calls.length - reads).toBeLessThanOrEqual(1);
+});
+
+test('Plan on hold with no stop shows the hold notice alone', () => {
+  mockState = stateWith(null, [], { getTrainingSupportDecision: () => ({ status: 'held', holdIds: [1] }) });
+  render(<BlockScreen />);
+  expect(screen.getByTestId('training-support-notice')).toBeOnTheScreen();
+  expect(screen.queryByTestId('held-screen-halt-card')).toBeNull();
+  expect(screen.queryByText(HALT_NEXT_TEXT)).toBeNull();
 });
 
 test('a new report is read as soon as it changes the stop', () => {
