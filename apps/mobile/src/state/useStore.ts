@@ -10537,8 +10537,8 @@ export const useStore = create<KineticsStore>()((set, get) => {
     // derivePrescription (verify:policy [6]); this is only its SQL adapter.
     const { reports, chestStop } = readTodaysReports(d, today);
     // A recorded halt still governs on a day with no readiness inputs.
-    if (vector === null) {
-      set({ prescription: null });
+    if (vector === null) { set({ prescription: null });
+      // Reads recorded halts only: nothing is prescribed here.
       get().showRecordedStop(today);
       return;
     }
