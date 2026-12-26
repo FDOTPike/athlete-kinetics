@@ -19,6 +19,7 @@ import { render } from '@testing-library/react-native';
 import { flattenTexts } from '@ak/inference';
 import { HaltNextText } from '../../src/components/HaltNextText';
 import SessionScreen from '../../src/screens/SessionScreen';
+import { ScrollView } from 'react-native';
 import { HALT_NEXT_TEXT } from '../../src/state/haltCopy';
 import { useStore } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot } from '../../src/state/dataMaintenanceLock';
@@ -408,6 +409,30 @@ describe('F-01: a stop never outlives the day it was recorded for', () => {
     const view = render(<SessionScreen />);
     expect(view.getByText('This plan needs Coach review.')).toBeTruthy();
     expect(view.queryAllByText(CHEST)).toHaveLength(1);
+    view.unmount();
+  });
+
+  // At the largest text sizes these views outgrow the screen, so what they hold,
+  // the advice and the way out included, has to be inside a scrolling container.
+  test.each([
+    ['held for Coach review', async () => {
+      startWorking();
+      useStore.setState({ sessionPlan: state().sessionPlan.map((slot) => ({ ...slot, movementId: 999999 })) });
+    }, 'This plan needs Coach review.'],
+    ['opened after the planned session was stopped', async () => {
+      const today = state().today;
+      useStore.setState({
+        todayPlan: { plannedSessionId: 7, focus: 'lower', slots: [] },
+        blockSessions: [{ plannedSessionId: 7, weekIndex: 1, dayIndex: 1, focus: 'lower', phase: 'accumulation', sessionDate: today, slotCount: 1, completionStatus: 'halted' }],
+        lastTriage: null,
+      });
+    }, 'Lower — stopped'],
+  ])('the workout screen %s scrolls', async (_name, arrange, title) => {
+    await arrange();
+    const view = render(<SessionScreen />);
+    const inScroller = (node) => { for (let at = node; at !== null; at = at.parent) if (at.type === ScrollView) return true; return false; };
+    expect(inScroller(view.getByText(title))).toBe(true);
+    expect(inScroller(view.getByTestId('session-close-button'))).toBe(true);
     view.unmount();
   });
 

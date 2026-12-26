@@ -1354,12 +1354,12 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
       hasArchivedBlock: state.hasArchivedBlock ?? false,
     }).kind === 'stopped_today') {
       return (
-        <View style={styles.idle}>
+        <ScrollView style={styles.idleScroll} contentContainerStyle={styles.idleContent}>
           {renderFocusedBar('pikeMethods')}
           <Text style={styles.kicker}>SESSION</Text>
           <Text style={styles.idleTitle}>{`${todayPlan.focus === 'full' ? 'Full body' : sessionFocusName(todayPlan.focus)} — stopped`}</Text>
           <Text style={styles.idleBody}>{STOPPED_TODAY_TEXT}</Text>
-        </View>
+        </ScrollView>
       );
     }
     return (
@@ -1443,7 +1443,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
 
   if (tierPlanViolation) {
     return (
-      <View style={styles.idle} accessibilityRole="alert">
+      <ScrollView style={styles.idleScroll} contentContainerStyle={styles.idleContent} accessibilityRole="alert">
         {renderFocusedBar('pikeMethods')}
         <Text style={styles.kicker}>SESSION CHECK</Text>
         <Text style={styles.idleTitle}>This plan needs Coach review.</Text>
@@ -1461,7 +1461,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
           accessibilityLabel="Finish the blocked session"
           style={{ marginTop: theme.space[5] }}
         />
-      </View>
+      </ScrollView>
     );
   }
 
@@ -3051,13 +3051,7 @@ const styles = StyleSheet.create({
     color: theme.color.textMid,
     marginTop: theme.space[2],
   },
-  idle: {
-    flex: 1,
-    padding: theme.space[5],
-    backgroundColor: theme.color.ink0,
-    justifyContent: 'center',
-  },
-  // The same layout for text that may outgrow the screen at large text sizes.
+  // Centred, and scrolling when large text outgrows the screen.
   idleScroll: {
     flex: 1,
     backgroundColor: theme.color.ink0,
