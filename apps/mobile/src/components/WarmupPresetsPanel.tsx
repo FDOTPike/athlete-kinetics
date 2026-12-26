@@ -9,7 +9,7 @@
  *   - Touch targets >= 56pt, Dynamic Type wrap-friendly flex layout.
  *   - Copy strictly from WARMUP_COPY (WP-01..WP-20) and ratified @ak/inference exports.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   CUE_NOTE_MAX_LEN,
@@ -51,6 +51,7 @@ import {
 import { useSubViewBack } from '../navigation/navigation';
 import { useStore, type Movement } from '../state/useStore';
 import { theme } from '../theme/theme';
+import { useScrollIntoView } from './KeyboardAwareScrollView';
 import { Chip, Disclosure, PrimaryButton, SecondaryButton, Stepper } from './ui';
 
 const PATTERN_LABELS: Record<string, string> = {
@@ -124,6 +125,13 @@ function WarmupPresetsPanelBody({
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingPresetId, setEditingPresetId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  // F-18: the form closes on save and the page shrinks. Keep the saved preset in view.
+  const [lastSaved, setLastSaved] = useState<{ presetId: number } | null>(null);
+  const presetRows = useRef(new Map<number, View>());
+  const scrollIntoView = useScrollIntoView();
+  useEffect(() => {
+    if (lastSaved !== null) scrollIntoView(presetRows.current.get(lastSaved.presetId) ?? null, 'start');
+  }, [lastSaved, scrollIntoView]);
 
   const [presetName, setPresetName] = useState('');
   const [purpose, setPurpose] = useState<WarmupPurpose>('gpp');
@@ -479,11 +487,15 @@ function WarmupPresetsPanelBody({
       setEditorError(validation.error);
       return;
     }
+    const earlierIds = new Set(warmupPresets.map((preset) => preset.presetId));
     const ok = saveWarmupPreset(validation.value, editingPresetId, contextRevision);
     if (!ok) {
       setEditorError(useStore.getState().error ?? WARMUP_COPY['WP-17'].presetCap);
       return;
     }
+    const savedId = editingPresetId
+      ?? useStore.getState().warmupPresets.find((preset) => !earlierIds.has(preset.presetId))?.presetId;
+    if (savedId !== undefined) setLastSaved({ presetId: savedId });
     cancelEditor();
   };
 
@@ -507,7 +519,16 @@ function WarmupPresetsPanelBody({
           ) : (
             <View style={styles.list}>
               {warmupPresets.map((preset) => (
-                <View key={preset.presetId} style={styles.card} testID={`warmup-preset-row-${preset.presetId}`}>
+                <View
+                  key={preset.presetId}
+                  ref={(node) => {
+                    if (node === null) presetRows.current.delete(preset.presetId);
+                    else presetRows.current.set(preset.presetId, node);
+                  }}
+                  collapsable={false}
+                  style={styles.card}
+                  testID={`warmup-preset-row-${preset.presetId}`}
+                >
                   <Text style={styles.cardTitle}>{preset.name}</Text>
                   <Text style={styles.dim}>{WARMUP_PURPOSE_LABEL[preset.purpose]}</Text>
                   {preset.weaknessTarget !== null && (

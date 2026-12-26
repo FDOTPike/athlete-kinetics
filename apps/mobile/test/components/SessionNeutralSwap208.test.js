@@ -4,12 +4,14 @@
  * persistence against real useStore + real SQLite migrations.
  */
 import React from 'react';
-import { render, screen, fireEvent, act } from '@testing-library/react-native';
+import { render, screen, fireEvent, act, within } from '@testing-library/react-native';
 import { EQUIPMENT_ITEMS, NEUTRAL_SWAP_SUBTITLE, deriveAvoidPromotionsFromSwaps } from '@ak/inference';
 import { useStore } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot, resetDataMaintenanceLockForTests } from '../../src/state/dataMaintenanceLock';
 import { makeNodeSqliteDriver } from '../helpers/nodeSqliteOpDriver';
 import SessionScreen from '../../src/screens/SessionScreen';
+import * as keyboardScroll from '../../src/components/KeyboardAwareScrollView';
+import { theme } from '../../src/theme/theme';
 
 let mockDrivers;
 let mockRegistry;
@@ -388,4 +390,93 @@ test('Q2 "For the rest of this block" with equipment_busy/time updates remaining
   });
   act(() => { expect(state().resetTrainingData()).toBe(true); });
   expect(db.prepare('SELECT COUNT(*) AS c FROM session_slot_swap_cause').get().c).toBe(0);
+});
+
+/**
+ * Android audit 2026-12-22, finding F-08: the two confirm buttons sat below the
+ * whole option list (19 or more rows, five swipes down), with nothing pointing
+ * to them, and the page stayed low after the swap.
+ */
+describe('F-08: the swap can be confirmed where the exercise is chosen', () => {
+  /** Test ids and button labels in the order they are drawn. */
+  const drawnOrder = () => {
+    const found = [];
+    const walk = (node) => {
+      if (node === null || typeof node === 'string') return;
+      const { testID, accessibilityLabel } = node.props ?? {};
+      if (/^neutral-swap-option-/.test(testID ?? '')) found.push(testID);
+      else if (['For today only', 'For the rest of this block'].includes(accessibilityLabel)) found.push(accessibilityLabel);
+      (node.children ?? []).forEach(walk);
+    };
+    [screen.toJSON()].flat().forEach(walk);
+    return found;
+  };
+
+  const openSheet = () => {
+    const seeded = seedActiveProgramAndBlock();
+    const slot = startAndActivateTarget(seeded.target.movement_id);
+    render(<SessionScreen />);
+    fireEvent.press(screen.getByLabelText(`Swap exercise: ${seeded.target.name}`));
+    const options = state().substitution.neutralOptions.map((o) => `neutral-swap-option-${o.movement_id}`);
+    expect(options.length).toBeGreaterThan(3);
+    return { ...seeded, slot, options };
+  };
+
+  test('both buttons follow the chosen exercise directly, once, and move with the choice', () => {
+    const { options } = openSheet();
+    const buttons = ['For today only', 'For the rest of this block'];
+    // Nothing chosen: at the end of the list, disabled, as before.
+    expect(drawnOrder()).toEqual([...options, ...buttons]);
+    fireEvent.press(screen.getByTestId('neutral-swap-reason-time'));
+    fireEvent.press(screen.getByTestId(options[0]));
+    expect(drawnOrder()).toEqual([options[0], ...buttons, ...options.slice(1)]);
+    expect(screen.getByLabelText('For today only').props.accessibilityState?.disabled).toBe(false);
+    fireEvent.press(screen.getByTestId(options[2]));
+    expect(drawnOrder()).toEqual([...options.slice(0, 3), ...buttons, ...options.slice(3)]);
+  });
+
+  test('D-10: while the buttons are disabled the sheet says what is missing', () => {
+    openSheet();
+    const HINT = 'Choose a reason and an exercise first.';
+    const inConfirm = () => within(screen.getByTestId('neutral-swap-confirm'));
+    expect(inConfirm().getByText(HINT)).toBeOnTheScreen();
+    fireEvent.press(screen.getAllByTestId(/^neutral-swap-option-/)[0]);
+    expect(inConfirm().getByText(HINT)).toBeOnTheScreen(); // still no reason
+    fireEvent.press(screen.getByRole('button', { name: 'Equipment busy' }));
+    expect(screen.queryByText(HINT)).toBeNull();
+    expect(screen.getByRole('button', { name: 'For today only' })).toBeEnabled();
+  });
+
+  test('the buttons are brought into view on a choice, and the new exercise after the swap', () => {
+    const rafSpy = jest.spyOn(global, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 1; });
+    const intoView = jest.spyOn(keyboardScroll, 'scrollNodeIntoViewport').mockReturnValue(true);
+    try {
+      const { altZero, target } = openSheet();
+      fireEvent.press(screen.getByTestId('neutral-swap-reason-time'));
+      expect(intoView).not.toHaveBeenCalled();
+      fireEvent.press(screen.getByTestId(`neutral-swap-option-${altZero.movement_id}`));
+      expect(intoView).toHaveBeenCalledTimes(1);
+      expect(intoView.mock.calls[0][2]).toBe('end');
+
+      // The current card is measured and scrolled as after a logged set
+      // (SessionScrollAfterSkipPreparation). No set is logged, so the slot is kept.
+      const { ScrollView } = require('react-native');
+      const scroller = screen.UNSAFE_getAllByType(ScrollView).map((node) => node.instance)
+        .find((instance) => instance && typeof instance.scrollTo === 'function');
+      scroller.getInnerViewRef = () => ({ name: 'scroll inner view' });
+      const scrollTo = jest.spyOn(scroller, 'scrollTo');
+      let row = screen.getByTestId('session-current-row');
+      expect(within(row).getAllByText(target.name).length).toBeGreaterThan(0);
+      while (row && !(row.instance && typeof row.instance.measureLayout === 'function')) row = row.parent;
+      row.instance.measureLayout = jest.fn((_relativeTo, onSuccess) => onSuccess(0, 250, 0, 0));
+      fireEvent.press(screen.getByLabelText('For today only'));
+      expect(state().substitution).toBeNull();
+      expect(within(screen.getByTestId('session-current-row')).getAllByText(altZero.name).length).toBeGreaterThan(0);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollTo).toHaveBeenCalledWith({ y: 250 - theme.space[4], animated: true });
+    } finally {
+      intoView.mockRestore();
+      rafSpy.mockRestore();
+    }
+  });
 });

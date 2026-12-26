@@ -664,6 +664,9 @@ export interface ActiveBlock {
   startDate: string;
   objective: string;
   createdAtMs: number;
+  /** Its place in its program (1 = first). Null for a block outside any program,
+   *  such as one made while the program is paused. */
+  programSequenceIndex: number | null;
 }
 
 /** One cell of the block grid (a planned training day). */
@@ -6566,6 +6569,9 @@ export const useStore = create<KineticsStore>()((set, get) => {
         startDate: blockRow.start_date,
         objective: blockRow.objective,
         createdAtMs: blockRow.created_at_ms,
+        programSequenceIndex: rowsOf<{ sequence_index: number }>(d.executeSync(
+          'SELECT sequence_index FROM training_block_program WHERE block_id = ?', [blockRow.block_id],
+        ))[0]?.sequence_index ?? null,
       },
       blockMeta: metaRow !== undefined
         ? {
@@ -10515,6 +10521,15 @@ export const useStore = create<KineticsStore>()((set, get) => {
         if (derivedHalt.directive?.halt === true) {
           set({ lastTriage: { kind: 'matched', directive: derivedHalt.directive }, today });
         }
+        return;
+      }
+      // No halt is recorded for today, so one still in memory is an earlier
+      // day's and ends with it, as on a day with readiness (below). Every halt
+      // is saved before it is shown, so today's own can never be cleared here.
+      // Today's report that does not stop training keeps its banner.
+      const shown = get().lastTriage;
+      if (shown !== null && (reports.length === 0 || (shown.kind === 'matched' && shown.directive.halt))) {
+        set({ lastTriage: null, today });
       }
       return;
     }

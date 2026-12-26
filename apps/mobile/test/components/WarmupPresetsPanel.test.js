@@ -20,6 +20,7 @@ import { authorizeAthleteDataBoot, resetDataMaintenanceLockForTests } from '../.
 import ProfileScreen from '../../src/screens/ProfileScreen';
 import { WarmupPresetsPanel } from '../../src/components/WarmupPresetsPanel';
 import { PreparationPanel } from '../../src/components/PreparationPanel';
+import { ScrollIntoViewContext } from '../../src/components/KeyboardAwareScrollView';
 import { makeNodeSqliteDriver } from '../helpers/nodeSqliteOpDriver';
 
 let mockDrivers;
@@ -326,6 +327,48 @@ describe('Real SQLite + useStore session preparation integration', () => {
     expect(screen.getByText(WARMUP_COPY['WP-23']('Session Prep', WARMUP_PURPOSE_LABEL.prehab))).toBeOnTheScreen();
     expect(screen.getByText(WARMUP_COPY['WP-24'](PREHAB_TARGET_LABEL.hip_groin))).toBeOnTheScreen();
     expect(screen.getByText(/90-90 hip switch/)).toBeOnTheScreen();
+  });
+
+  test('OD-03: an item with several sets counts all of them, so finishing it is not extra work', () => {
+    expect(state().createTrainingProgram({ horizon: { kind: 'weeks', blockCount: 2 }, schemaType: 'LINEAR', dayIndices: [1, 3, 5] })).toBe(true);
+    const physio = (overrides) => item({ sourceKind: 'custom_physio', catalogDrillId: null, sets: 3, doseKind: 'reps', doseAmount: 10, perSide: false, ...overrides });
+    expect(state().saveWarmupPreset(draft({ name: 'Three sets', includeRampSets: false, items: [
+      physio({ itemOrder: 0, title: 'Done as written' }), physio({ itemOrder: 1, title: 'Nearly all' }),
+      physio({ itemOrder: 2, title: 'Far more' }), physio({ itemOrder: 3, title: 'Long hold', sets: 5, doseKind: 'time', doseAmount: 1800 }),
+    ] }))).toBe(true);
+    expect(state().setWarmupSessionTypeAssignment(state().todayPlan.focus, state().warmupPresets[0].presetId)).toBe(true);
+    state().startSession();
+    expect(state().error).toBeNull();
+    const rows = () => raw().prepare('SELECT status, prescribed_amount AS p, performed_amount AS d, extra_work AS x FROM session_preparation_item ORDER BY item_index').all().map((r) => ({ ...r }));
+    // 5 x 1800 s is over the most a row can hold, so it is held at that.
+    expect(rows().map((r) => r.p)).toEqual([30, 30, 30, 3600]);
+    const record = (index, write) => state().recordPreparationItem(index, write, state().preparation.revision);
+    state().beginPreparation(state().preparation.revision);
+    record(0, { status: 'done' });
+    record(1, { status: 'modified', performedAmount: 28 });
+    record(2, { status: 'modified', performedAmount: 46 });
+    expect(rows().slice(0, 3)).toEqual([
+      { status: 'done', p: 30, d: 30, x: 0 }, { status: 'modified', p: 30, d: 28, x: 0 }, { status: 'modified', p: 30, d: 46, x: 1 },
+    ]);
+    // The wording on screen still gives the sets and the amount per set.
+    render(<PreparationPanel preparation={state().preparation} onBegin={jest.fn()} onRecordItem={jest.fn()} onFinish={jest.fn()} onStopSession={jest.fn()} />);
+    expect(screen.getByTestId('preparation-item-0-dose').props.children).toBe('10 reps');
+  });
+
+  test('OD-03: the amount editor starts at all the sets and still moves in the steps of one', () => {
+    expect(state().createTrainingProgram({ horizon: { kind: 'weeks', blockCount: 2 }, schemaType: 'LINEAR', dayIndices: [1, 3, 5] })).toBe(true);
+    expect(state().saveWarmupPreset(draft({ name: 'Four holds', includeRampSets: false, items: [
+      item({ sourceKind: 'custom_physio', catalogDrillId: null, title: 'Hold', sets: 4, doseKind: 'time', doseAmount: 30, perSide: false }),
+    ] }))).toBe(true);
+    expect(state().setWarmupSessionTypeAssignment(state().todayPlan.focus, state().warmupPresets[0].presetId)).toBe(true);
+    state().startSession();
+    state().beginPreparation(state().preparation.revision);
+    const onRecordItem = jest.fn();
+    render(<PreparationPanel preparation={state().preparation} onBegin={jest.fn()} onRecordItem={onRecordItem} onFinish={jest.fn()} onStopSession={jest.fn()} />);
+    press('preparation-item-0-change');
+    pressLabel(/^Decrease Seconds you did/);
+    press('preparation-item-0-save');
+    expect(onRecordItem.mock.calls[0][1]).toMatchObject({ performedAmount: 115 });
   });
 
   test('includeRampSets=false freezes preset items ONLY without rehearsal or ramp sets', () => {
@@ -863,5 +906,34 @@ describe('PR #394 regressions (safety, isolation, reactivity, WP-19b, compact Di
     } finally {
       raw().exec('PRAGMA foreign_keys = ON');
     }
+  });
+});
+
+// Android audit 2026-12-22, finding F-18: the preset form closes on save and the
+// page shrinks, which left the athlete in an unrelated section below.
+describe('F-18: a saved preset stays in view', () => {
+  test('saving a new preset and saving an edit bring that preset into view; a refused save does not scroll', () => {
+    const intoView = jest.fn();
+    render(<ScrollIntoViewContext.Provider value={intoView}><WarmupPresetsPanel /></ScrollIntoViewContext.Provider>);
+    pressLabel(WARMUP_COPY['WP-03'].manage);
+    const create = (name) => {
+      press('warmup-preset-new');
+      type('warmup-preset-name-input', name);
+      press('warmup-preset-save'); // no item yet
+      expect(screen.getByTestId('warmup-editor-error')).toBeOnTheScreen();
+      press('warmup-item-add');
+      press('warmup-preset-save');
+    };
+    create('First');
+    create('Second');
+    expect(state().warmupPresets).toHaveLength(2);
+    expect(intoView).toHaveBeenCalledTimes(2);
+    expect(intoView.mock.calls.every(([node, align]) => node !== null && node !== undefined && align === 'start')).toBe(true);
+    expect(intoView.mock.calls[0][0]).not.toBe(intoView.mock.calls[1][0]);
+    const first = state().warmupPresets.find((preset) => preset.name === 'First');
+    press(`warmup-preset-edit-${first.presetId}`);
+    press('warmup-preset-save');
+    expect(intoView).toHaveBeenCalledTimes(3);
+    expect(intoView.mock.calls[2][0]).toBe(intoView.mock.calls[0][0]);
   });
 });

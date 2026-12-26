@@ -1,0 +1,27 @@
+Captured output of the deliberate breaks (WO-ASTRA-001). Each guard was broken in
+a separate checkout, its suite was run, and the code was restored.
+1 to 6 at 9bc5a0e6; 7 at 757c2945. Node 24.24.0.
+
+[A1 today halt ignored with no readiness] exit 1
+   ✕ a Stop with no sets logged still closes the day (118 ms)
+   ✕ a stop recorded today still governs with no readiness data, and after a restart (128 ms)
+   ✕ a halting report still being checked as the day changes lands on the new day and stops it (264 ms)
+   Tests:       3 failed, 10 passed, 13 total
+[B1 athlete check removed] exit 1
+   ✕ nothing is saved while the database is closed, or once another athlete is active (255 ms)
+   Tests:       1 failed, 10 passed, 11 total
+[B3 hidden field not brought back] exit 1
+   ✕ F-09: when the Android keyboard hides, a field in view stays put and one out of view is brought back (4 ms)
+   Tests:       1 failed, 19 passed, 20 total
+[B2 typed load overwritten] exit 1
+   ✕ a load already typed for the next set is kept (34 ms)
+   Tests:       1 failed, 3 passed, 4 total
+[D1 no scroll after a swap] exit 1
+   ✕ the buttons are brought into view on a choice, and the new exercise after the swap (274 ms)
+   Tests:       1 failed, 4 passed, 5 total
+[A2 Plan offers a start again] exit 1
+   ✕ Plan says it is closed and offers no "Start session" (155 ms)
+   Tests:       1 failed, 13 passed, 14 total
+[D2 old "movements" wording restored] exit 1
+   ✕ F-17: a routine with one movement says "1 movement", and with more "movements" (37 ms)
+   Tests:       1 failed, 3 passed, 4 total

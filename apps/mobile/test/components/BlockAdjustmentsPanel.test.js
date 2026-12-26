@@ -122,6 +122,27 @@ describe('Changed in this block panel', () => {
     expect(screen.getByText('These adjustments were applied when this block was built.')).toBeOnTheScreen();
   });
 
+  // Android audit 2026-12-22, finding F-07: the store lists sessions by week,
+  // then weekday number. A block that starts on a Tuesday ends on a Monday,
+  // which sorts first in its week, so the badge showed the Saturday before it.
+  test('F-07: a block that starts midweek is fixed until its latest session, not the last one listed', () => {
+    const session = (plannedSessionId, weekIndex, dayIndex, sessionDate) => ({
+      plannedSessionId, weekIndex, dayIndex, sessionDate, focus: 'lower', phase: 'accumulation', slotCount: 3, completionStatus: null,
+    });
+    mockState = stateWith([], {
+      today: '2026-12-22',
+      block: { ...sampleBlock, startDate: '2026-12-22' },
+      blockSessions: [
+        session(1, 1, 2, '2026-12-22'), session(2, 1, 6, '2026-12-26'),
+        session(3, 4, 1, '2027-01-18'), session(4, 4, 6, '2027-01-16'),
+      ],
+    });
+    render(<BlockScreen onSessionStarted={jest.fn()} />);
+    expect(screen.getByText(`FIXED UNTIL ${formatAthleteDate('2027-01-18')}`)).toBeOnTheScreen();
+    expect(screen.getByLabelText(`Fixed until ${formatAthleteDate('2027-01-18')}`)).toBeOnTheScreen();
+    expect(screen.queryByText(`FIXED UNTIL ${formatAthleteDate('2027-01-16')}`)).toBeNull();
+  });
+
   test('lists a movement once although it has a row for every planned slot', () => {
     mockState = stateWith([
       row(601, 20, 'Back Squat', 'eased'),

@@ -2,6 +2,8 @@ import React from 'react';
 import { AccessibilityInfo, Alert, Modal, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { RoutineTemplateBuilder } from '../../src/components/RoutineTemplateBuilder';
+import * as keyboardScroll from '../../src/components/KeyboardAwareScrollView';
+import { theme } from '../../src/theme/theme';
 import { SELECTABLE_SCHEMA_TYPES } from '@ak/inference';
 
 let mockState;
@@ -306,6 +308,38 @@ describe('RoutineTemplateBuilder', () => {
     revokeButtons.find((button) => button.text === 'Revoke').onPress();
     expect(mockState.revokeMovementPriorExperience).toHaveBeenCalledWith(3);
     alert.mockRestore();
+  });
+
+  // Android audit 2026-12-22, finding F-17: Save is several screens below the
+  // top of the form, where the reason it was refused appears.
+  test('F-17: a refused save brings its reason into view every time', () => {
+    const rafSpy = jest.spyOn(global, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 1; });
+    const intoView = jest.spyOn(keyboardScroll, 'scrollNodeIntoViewport').mockReturnValue(true);
+    try {
+      render(<RoutineTemplateBuilder onSaved={jest.fn()} onCancel={jest.fn()} />);
+      expect(intoView).not.toHaveBeenCalled();
+      fireEvent.press(screen.getByLabelText('Save routine template'));
+      expect(screen.getByRole('alert')).toHaveTextContent('Template name must be between 1 and 80 characters.');
+      expect(intoView).toHaveBeenCalledTimes(1);
+      expect(intoView.mock.calls[0][1]).not.toBeNull();
+      expect(intoView.mock.calls[0][2]).toBe('start');
+      // The same reason again: the athlete is back at the bottom, so show it again.
+      fireEvent.press(screen.getByLabelText('Save routine template'));
+      expect(intoView).toHaveBeenCalledTimes(2);
+      expect(saveRoutineTemplate).not.toHaveBeenCalled();
+    } finally {
+      intoView.mockRestore();
+      rafSpy.mockRestore();
+    }
+  });
+
+  test('F-17: role and remove controls meet the minimum touch size', () => {
+    render(<RoutineTemplateBuilder onSaved={jest.fn()} />);
+    for (const label of ['Set day 1 slot 1 role to major', 'Set day 1 slot 1 role to accessory', 'Remove day 1 slot 1']) {
+      const style = StyleSheet.flatten(screen.getByLabelText(label).props.style);
+      expect(style.minHeight).toBeGreaterThanOrEqual(theme.touch.min);
+      expect(style.minWidth).toBeGreaterThanOrEqual(theme.touch.min);
+    }
   });
 
   test('Beginner sees the deliberate standalone-routine lock', () => {

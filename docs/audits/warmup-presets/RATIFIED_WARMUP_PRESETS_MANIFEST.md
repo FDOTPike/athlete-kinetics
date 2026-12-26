@@ -168,4 +168,5 @@ Appended **after** the general lift-class warm-up with slightly harder condition
     - **Supine GHD Isometric Hold**: `2 sets · 20–30 seconds` (`CF-03`: `'End-of-session trunk finisher: Supine GHD Hold — 2 × 20–30 seconds. Brace ribs down with glutes engaged; stop before lower-back arch.'`)
   - **Combined Squat AND Deadlift session (dual axial loading — fatigue down-scaled):**
     - Automatically lowers intensity & volume (`CF-04`: `'End-of-session trunk finisher (intensity lowered after combined Squat + Deadlift): Tucked Supine GHD Hold or Dead Bug — 1–2 × 10–15 seconds easy-moderate tension so fatigued spinal erectors are not overloaded.'`)
+    - **Correction, 2026-12-25 (OD-02):** `CF-04` now says "1 × 10–15 seconds". The owner had ruled one set, and the finisher always returned one. The line above is kept as first recorded.
   - **Optional toggle in Profile / Warm-Up & Conditioning settings (`CF-02`):** `'Include end-of-session core finisher on Squat & Deadlift days'` (default ON for `intermediate` / `advanced` / `elite`, OFF for `beginner`, toggleable anytime by the athlete/coach).

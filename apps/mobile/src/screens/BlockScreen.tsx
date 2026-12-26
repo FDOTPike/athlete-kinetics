@@ -11,6 +11,7 @@ import {
   NO_EMPHASIS_EXPLANATION,
   SELECTABLE_SCHEMA_TYPES,
   addDaysIso,
+  INTRODUCTORY_WEEK1_NOTE,
   applyLoadModifier,
   applyPrescriptionToSlot,
   isPrescriptionReduced,
@@ -40,7 +41,7 @@ import InfoTip from '../components/InfoTip';
 import { blockWeekTotals, phaseCardText } from '../state/blockWeekChanges';
 import { REPORT_NOT_SENT_TEXT } from '../components/SubjectiveReportPanel';
 import { EmphasisReportCard } from '../components/EmphasisReportCard';
-import { deriveTodayState } from '../state/todayState';
+import { deriveTodayState, STOPPED_TODAY_TEXT } from '../state/todayState';
 import { theme } from '../theme/theme';
 import { IS_BETA_BUILD } from '../config/features';
 import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
@@ -48,7 +49,8 @@ import { appliedAdjustmentLines, autopilotReasonCopy } from '../state/autopilotC
 import { EMPTY_ACTIVITY_LEDGER } from '../state/activityStore';
 import { sessionFocusName } from '../state/sessionSummary';
 import { formatAthleteDate } from '../state/athleteDate';
-import { HALT_NEXT_TEXT, HALT_PAUSE_CARD_TEXT, HALT_TODAY_TEXT } from '../state/haltCopy';
+import { HALT_PAUSE_CARD_TEXT, HALT_TODAY_TEXT } from '../state/haltCopy';
+import { HaltNextText } from '../components/HaltNextText';
 import { operativeReportLine } from '../state/operativeReportLine';
 import { notedReportShowsCue, reportEffectText, reportEntryName } from '../state/reportCopy';
 import { SafetyReportView } from '../components/SafetyReportView';
@@ -357,7 +359,11 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
   };
   const appliedAdjustments = useStore((s) => s.pendingAutopilotAdjustments) ?? [];
   const appliedLines = appliedAdjustmentLines(appliedAdjustments);
-  const blockEndDate = blockSessions.length > 0 ? blockSessions[blockSessions.length - 1].sessionDate : null;
+  // The list is ordered by week, then weekday number, so its last row is not
+  // always the latest date (a block that starts midweek).
+  const blockEndDate = blockSessions.reduce<string | null>(
+    (latest, s) => (latest === null || s.sessionDate > latest ? s.sessionDate : latest), null,
+  );
 
   const routineTemplates = useStore((s) => s.routineTemplates) ?? [];
   const freezeRoutineTemplateToPlannedSession = useStore(
@@ -877,6 +883,12 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
         </View>
       ) : (
         <>
+          {/* D-8: only program setup said why the first week is shorter. The first
+              block of a program is the one the generator eases in. */}
+          {block.programSequenceIndex === 1
+            && today >= block.startDate && today < addDaysIso(block.startDate, 7) && (
+            <Text style={styles.captionText} testID="plan-introductory-week">{INTRODUCTORY_WEEK1_NOTE}</Text>
+          )}
           {(() => {
             const seenPhaseTerms = new Set<string>();
             return rows.map((row) => {
@@ -1292,7 +1304,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
             <Text style={styles.cardTitle}>Stop training today</Text>
             {/* Halt-only wording (#178): never the entry's adjustment cue. */}
             <Text style={styles.bodyText}>{HALT_TODAY_TEXT}</Text>
-            <Text style={styles.bodyText}>{HALT_NEXT_TEXT}</Text>
+            <HaltNextText style={styles.bodyText} />
             {lastTriage.directive.followUp !== null && (
               <Text style={styles.followUpText}>{lastTriage.directive.followUp}</Text>
             )}
@@ -1420,7 +1432,9 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
 
   // #200: the same derivation Today uses, so a planned session that is already
   // finalized as complete reads as done here too, not as still to start.
-  const todaySessionDone = todayPlan !== null && deriveTodayState({
+  // F-04: one stopped safely is closed for the day. The store would start any
+  // further session as free_form, so Plan offers no start for it either.
+  const todayKind = todayPlan === null ? null : deriveTodayState({
     today,
     hasActiveSession: session !== null,
     halted,
@@ -1432,7 +1446,9 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
     blockSessions,
     hasActiveBlock: block !== null,
     hasArchivedBlock,
-  }).kind === 'completed_today';
+  }).kind;
+  const todaySessionDone = todayKind === 'completed_today';
+  const todaySessionStopped = todayKind === 'stopped_today';
 
   let todayTitle = 'Recovery day';
   let todayMessage = nextPlanned === undefined
@@ -1455,6 +1471,9 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
   } else if (todaySessionDone && todayPlan !== null) {
     todayTitle = `Today: ${focusName(todayPlan.focus)} — done`;
     todayMessage = 'Today\'s session is recorded. Recover well.';
+  } else if (todaySessionStopped && todayPlan !== null) {
+    todayTitle = `${focusName(todayPlan.focus)} — stopped`;
+    todayMessage = STOPPED_TODAY_TEXT;
   } else if (todayPlan !== null) {
     todayTitle = `Today: ${focusName(todayPlan.focus)}`;
     todayMessage = `${todayPlan.slots.length} ${todayPlan.slots.length === 1 ? 'movement is' : 'movements are'} planned. Start when you are ready.`;
@@ -1482,7 +1501,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
           <Text style={styles.cardTitle}>Stop training today</Text>
           {/* Halt-only wording (#178): never the entry's adjustment cue. */}
           <Text style={styles.bodyText}>{HALT_TODAY_TEXT}</Text>
-          <Text style={styles.bodyText}>{HALT_NEXT_TEXT}</Text>
+          <HaltNextText style={styles.bodyText} />
           {lastTriage.directive.followUp !== null && (
             <Text style={styles.followUpText}>{lastTriage.directive.followUp}</Text>
           )}
@@ -1526,6 +1545,8 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
                   ? 'Active session'
                   : todaySessionDone
                     ? 'Session done'
+                    : todaySessionStopped
+                    ? 'Stopped'
                     : todayPlan !== null
                       ? 'Planned session'
                       : block === null
@@ -1576,7 +1597,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
                 />
               </>
             )
-          ) : todayPlan !== null && !todaySessionDone ? (
+          ) : todayPlan !== null && !todaySessionDone && !todaySessionStopped ? (
             <PrimaryButton label="Start session" onPress={startAndOpenSession} accessibilityLabel="Start session" />
           ) : (
             <PrimaryButton
@@ -1796,7 +1817,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
                   <View style={styles.slotMain}>
                     <Text style={styles.slotName}>{t.name}</Text>
                     <Text style={styles.slotTarget}>
-                      {SCHEMA_LABEL[t.schemaType]} - {t.slots.length} movements across {new Set(t.slots.map((slot) => slot.dayIndex)).size} day{new Set(t.slots.map((slot) => slot.dayIndex)).size === 1 ? '' : 's'}
+                      {SCHEMA_LABEL[t.schemaType]} - {t.slots.length} {t.slots.length === 1 ? 'movement' : 'movements'} across {new Set(t.slots.map((slot) => slot.dayIndex)).size} day{new Set(t.slots.map((slot) => slot.dayIndex)).size === 1 ? '' : 's'}
                     </Text>
                   </View>
                   <View style={styles.routineActions}>

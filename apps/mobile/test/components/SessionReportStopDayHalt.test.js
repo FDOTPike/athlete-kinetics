@@ -14,11 +14,17 @@
  * Store tests run the REAL store over the production migration chain
  * (node:sqlite stands in for op-sqlite), as in SessionFeelStore.test.js.
  */
+import React from 'react';
+import { render } from '@testing-library/react-native';
+import { flattenTexts } from '@ak/inference';
+import { HaltNextText } from '../../src/components/HaltNextText';
+import { HALT_NEXT_TEXT } from '../../src/state/haltCopy';
 import { useStore } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot } from '../../src/state/dataMaintenanceLock';
 import { buildSessionSummary } from '../../src/state/sessionSummary';
 import { isSessionReportStop, SESSION_REPORT_STOP_SENTENCE } from '../../src/state/sessionReportStop';
 import { makeNodeSqliteDriver } from '../helpers/nodeSqliteOpDriver';
+import { RED_FLAG_PAIN, RED_FLAG_SYSTEMIC } from '../../../../packages/inference/src/semantic/redFlag';
 
 let mockDriver;
 jest.mock('../../src/navigation/navigation', () => ({ useSubViewBack: () => undefined }));
@@ -72,7 +78,20 @@ beforeEach(async () => {
     .run(idOf('Push-up'));
 });
 
-afterEach(() => { jest.restoreAllMocks(); });
+afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); });
+
+/** Move forward by local calendar days (a day is not always 24 hours); only Date
+ *  is faked, so boot's setImmediate still runs. */
+const advanceDays = (days) => {
+  const target = new Date(Date.now());
+  target.setDate(target.getDate() + days);
+  jest.useFakeTimers({
+    now: target.getTime(),
+    doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame',
+      'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate',
+      'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+  });
+};
 
 /** Start a session, pass preparation, optionally log one set. Returns its id. */
 const startWorking = ({ logOne = true } = {}) => {
@@ -192,5 +211,167 @@ describe('a manual Stop session does not halt the day', () => {
     expect(state().lastEndedSessionId).toBeNull();
     state().startSession();
     expect(state().session).not.toBeNull();
+  });
+});
+
+/**
+ * Android audit 2026-12-22, finding F-01: the app stayed in memory for two days
+ * after a chest-pain report. With no readiness row for the new day, the null
+ * vector branch of computePrescription never cleared the old halt, so Today,
+ * Plan and READY kept saying training was stopped "for today".
+ */
+describe('F-01: a stop never outlives the day it was recorded for', () => {
+  const CHEST_PAIN = 'I have chest pain and I feel dizzy';
+  /** A finished session and a restart give today a readiness row, which Plan's
+   *  report form needs before it takes a report. */
+  const finishASession = async () => {
+    startWorking();
+    state().runnerHalt('manual');
+    state().endSession();
+    await boot();
+    expect(state().session).toBeNull();
+    expect(state().vector).not.toBeNull();
+  };
+
+  test.each([
+    ['a Stop reached through Report discomfort', async () => {
+      startWorking();
+      expect(state().reportNiggle('wrist', 8)).toBe(true);
+    }],
+    ['a halting safety report', async () => {
+      await finishASession();
+      expect(await state().reportSubjective(CHEST_PAIN, 8)).toBe(true);
+    }],
+  ])('%s: two days later, with no readiness data and no restart, training is open again', async (_name, stop) => {
+    await stop();
+    expect(dayHalted()).toBe(true);
+    expect(state().session).toBeNull();
+
+    advanceDays(2);
+    state().rolloverDay();
+    expect(state().vector).toBeNull(); // the branch under test
+    expect(state().loadTodaySafetyReports()).toEqual([]);
+    expect(state().lastTriage).toBeNull();
+    // The record itself is kept.
+    expect(count('SELECT COUNT(*) AS c FROM subjective_report WHERE halt = 1')).toBe(1);
+    state().startSession();
+    expect(state().session).not.toBeNull();
+  });
+
+  test('a stop recorded today still governs with no readiness data, and after a restart', async () => {
+    advanceDays(2);
+    state().rolloverDay();
+    startWorking({ logOne: false });
+    expect(state().reportNiggle('knee', 8)).toBe(true);
+    useStore.setState({ vector: null });
+    state().computePrescription([]);
+    expect(state().vector).toBeNull();
+    expect(dayHalted()).toBe(true);
+    // The in-memory halt is not what carries it: the saved report does.
+    useStore.setState({ lastTriage: null });
+    state().computePrescription([]);
+    expect(dayHalted()).toBe(true);
+    await boot();
+    expect(state().vector).toBeNull();
+    expect(dayHalted()).toBe(true);
+    state().startSession();
+    expect(state().session).toBeNull();
+  });
+
+  test('a chest-symptom report decides the advice beside an earlier stop and after a restart, until the day ends', async () => {
+    const CHEST = 'Chest symptoms under load: stop immediately. This is outside training; seek medical assessment.';
+    const codebase = require('../../../../packages/inference/assets/phrase-codebase.json');
+    const { vectors } = require('../../../../packages/inference/assets/phrase-codebase.vectors.json');
+    // Close to an entry's own phrase, so the real matching runs.
+    const vectorOf = (id) => vectors[flattenTexts(codebase).findIndex((row) => row.text === codebase.entries.find((e) => e.id === id).text)];
+    const reportAs = async (id, text) => {
+      state().setEmbedder({ embed: async () => Float32Array.from(vectorOf(id), (x) => x * 0.95) });
+      try { expect(await state().reportSubjective(text, 6)).toBe(true); } finally { state().setEmbedder(null); }
+    };
+    const shown = () => { const view = render(<HaltNextText />); const text = view.toJSON().children.join(''); view.unmount(); return text; };
+
+    await finishASession();
+    await reportAs('pain-sharp', 'sharp pain in my knee');
+    expect(shown()).toBe(HALT_NEXT_TEXT);
+    // Two stops tie, so the first stays the operative one; the chest report still decides the advice.
+    await reportAs('pain-chest', 'I have chest pain');
+    expect(raw().prepare('SELECT matched_entry_id AS id FROM subjective_report WHERE halt = 1 ORDER BY report_id').all().map((r) => r.id))
+      .toEqual(['pain-sharp', 'pain-chest']);
+    expect(shown()).toBe(CHEST);
+    await boot();
+    expect(dayHalted()).toBe(true);
+    expect(shown()).toBe(CHEST);
+
+    advanceDays(1);
+    state().rolloverDay();
+    expect(state().lastTriage).toBeNull();
+    startWorking({ logOne: false });
+    expect(state().reportNiggle('knee', 8)).toBe(true);
+    expect(shown()).toBe(HALT_NEXT_TEXT);
+  });
+
+  test('every phrase that can stop training still stops it with no readiness data, whatever the training age', () => {
+    const { entries } = require('../../../../packages/inference/assets/phrase-codebase.json');
+    const halting = [...entries, RED_FLAG_PAIN, RED_FLAG_SYSTEMIC].filter((entry) => entry.guardrail.halt).map((entry) => entry.id);
+    expect(halting.length).toBeGreaterThan(2);
+    const lost = [];
+    for (const age of ['beginner', 'intermediate', 'advanced', 'elite']) {
+      setAge(age);
+      for (const id of halting) {
+        for (const severity of [1, 10]) {
+          raw().exec('DELETE FROM report_severity; DELETE FROM subjective_report');
+          raw().prepare(`INSERT INTO subjective_report (date, reported_at_ms, raw_text, matched_entry_id, similarity, halt, load_modifier, set_modifier, rpe_cap)
+            VALUES (?, 1, 'x', ?, NULL, 1, 0, 0, 0)`).run(state().today, id);
+          raw().prepare('INSERT INTO report_severity (report_id, severity) SELECT report_id, ? FROM subjective_report').run(severity);
+          for (const lastTriage of [null, state().lastTriage]) {
+            useStore.setState({ vector: null, lastTriage });
+            state().computePrescription([]);
+            if (!dayHalted()) lost.push(`${age} ${id} ${severity}`);
+          }
+        }
+      }
+    }
+    expect(lost).toEqual([]);
+  });
+
+  test('a halting report still being checked as the day changes lands on the new day and stops it', async () => {
+    await finishASession();
+    let failEmbedding;
+    state().setEmbedder({ embed: () => new Promise((_resolve, reject) => { failEmbedding = reject; }) });
+    try {
+      const pending = state().reportSubjective(CHEST_PAIN, 8);
+      const firstDay = state().today;
+      advanceDays(1);
+      state().rolloverDay(); // the app comes to the foreground while the report is in flight
+      failEmbedding(new Error('model unavailable'));
+      expect(await pending).toBe(true);
+      expect(state().vector).toBeNull();
+      expect(state().today).not.toBe(firstDay);
+      expect(raw().prepare('SELECT date FROM subjective_report WHERE halt = 1').all()).toEqual([{ date: state().today }]);
+      expect(dayHalted()).toBe(true);
+      state().computePrescription([]);
+      expect(dayHalted()).toBe(true);
+    } finally {
+      state().setEmbedder(null);
+    }
+  });
+
+  test('a report from today that does not stop training keeps its banner with no readiness data', async () => {
+    await finishASession();
+    // The row the semantic match writes; the embedding model is not loaded here.
+    raw().prepare(`INSERT INTO subjective_report (date, reported_at_ms, raw_text, matched_entry_id, similarity, halt, load_modifier, set_modifier, rpe_cap)
+      VALUES (?, 1, 'my knee aches when I squat', 'pain-mild', 0.9, 0, 0.9, 0, 7)`).run(state().today);
+    raw().prepare('INSERT INTO report_severity (report_id, severity) VALUES (last_insert_rowid(), 5)').run();
+    state().computePrescription([]);
+    const banner = state().lastTriage;
+    expect(banner?.kind).toBe('matched');
+    expect(banner.directive.halt).toBe(false);
+    useStore.setState({ vector: null });
+    state().computePrescription([]);
+    expect(state().lastTriage).toEqual(banner);
+    // It is today's banner only.
+    advanceDays(1);
+    state().rolloverDay();
+    expect(state().lastTriage).toBeNull();
   });
 });

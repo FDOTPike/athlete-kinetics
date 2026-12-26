@@ -9,7 +9,7 @@
  *   - progress is shown only from measurements they recorded;
  *   - nothing here promises an outcome.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   MAX_ACTIVE_GOALS,
@@ -24,6 +24,7 @@ import { useStore } from '../state/useStore';
 import { useSubViewBack } from '../navigation/navigation';
 import type { StoredFocus, StoredGoal } from '../state/focusGoalStore';
 import { theme } from '../theme/theme';
+import { useScrollIntoView } from './KeyboardAwareScrollView';
 import { CompactDescription, Disclosure, PrimaryButton, SecondaryButton } from './ui';
 import {
   BALANCED_FOCUS_DRAFT,
@@ -73,6 +74,14 @@ export function FocusGoalsPanel({ onDirtyChange }: FocusGoalsPanelProps = {}): R
   const [measureValue, setMeasureValue] = useState('');
   const [measureDate, setMeasureDate] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  // F-18: the form closes on save and the page shrinks. Keep the confirmation,
+  // with the saved goal above it, in view.
+  const [goalSaves, setGoalSaves] = useState(0);
+  const messageRef = useRef<View | null>(null);
+  const scrollIntoView = useScrollIntoView();
+  useEffect(() => {
+    if (goalSaves > 0) scrollIntoView(messageRef.current, 'end');
+  }, [goalSaves, scrollIntoView]);
 
   const goalFormOpen = editingGoalId !== null;
   const goalFormChanged = goalFormOpen && goalSnapshot !== JSON.stringify({ goalFields, goalExerciseId });
@@ -133,6 +142,7 @@ export function FocusGoalsPanel({ onDirtyChange }: FocusGoalsPanelProps = {}): R
       setMessage(existing === undefined
         ? 'Goal saved.'
         : 'Goal updated. Its earlier version and your recorded measurements are kept as they were.');
+      setGoalSaves((count) => count + 1);
     } else setMessage(storeError());
   };
 
@@ -315,7 +325,9 @@ export function FocusGoalsPanel({ onDirtyChange }: FocusGoalsPanelProps = {}): R
       )}
 
       {message !== null && (
-        <Text style={styles.message} accessibilityLiveRegion="polite" testID="focus-goals-message">{message}</Text>
+        <View ref={messageRef} collapsable={false}>
+          <Text style={styles.message} accessibilityLiveRegion="polite" testID="focus-goals-message">{message}</Text>
+        </View>
       )}
     </View>
   );

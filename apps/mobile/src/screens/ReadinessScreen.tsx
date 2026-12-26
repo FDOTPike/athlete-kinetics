@@ -11,13 +11,14 @@ import { ActivityIndicator, Platform, RefreshControl, ScrollView, StyleSheet, Te
 import type { StateVectorRow } from '@ak/inference';
 import { useStore } from '../state/useStore';
 import { IS_BETA_BUILD } from '../config/features';
-import { deriveTodayState } from '../state/todayState';
+import { deriveTodayState, STOPPED_TODAY_TEXT } from '../state/todayState';
 import { formatAthleteDate } from '../state/athleteDate';
 import { biometricsCopy, providerForPlatform } from '../state/biometricsCopy';
 import TrainingSupportNotice from '../components/TrainingSupportNotice';
 import { theme } from '../theme/theme';
-import { sessionFocusName } from '../state/sessionSummary';
-import { HALT_NEXT_TEXT, HALT_TODAY_TEXT } from '../state/haltCopy';
+import { NO_NEXT_SESSION_TEXT, sessionFocusName } from '../state/sessionSummary';
+import { HALT_TODAY_TEXT } from '../state/haltCopy';
+import { HaltNextText } from '../components/HaltNextText';
 import { operativeReportLine } from '../state/operativeReportLine';
 import { SafetyReportView } from '../components/SafetyReportView';
 import {
@@ -129,7 +130,7 @@ export function HeldScreenWithHalt({ lastTriage, header, children }: {
         <Text style={styles.title}>{HALT_META.title}</Text>
         <Text style={styles.body}>{HALT_META.recommendation}</Text>
         {/* Halt-only wording (#178): never the entry's adjustment cue. */}
-        <Text style={styles.haltCue}>{HALT_NEXT_TEXT}</Text>
+        <HaltNextText style={styles.haltCue} />
       </View>
       {children}
     </ScrollView>
@@ -238,7 +239,10 @@ function AvailableReadinessScreen({
   const hasLiveSession = session !== null;
   const primaryHandler = hasLiveSession ? onOpenSession : onOpenCoach;
   const nextPlanned = (blockSessions ?? []).find((planned) => planned.sessionDate > today);
-  const todaySessionDone = todayPlan !== null && deriveTodayState({
+  // #200: the same derivation Today uses. A planned session already finalized
+  // as complete is reported as recorded, not as still planned.
+  // F-04: one stopped safely is closed for the day, not still planned.
+  const todayKind = todayPlan === null ? null : deriveTodayState({
     today,
     hasActiveSession: hasLiveSession,
     halted,
@@ -250,7 +254,9 @@ function AvailableReadinessScreen({
     blockSessions: blockSessions ?? [],
     hasActiveBlock: block != null,
     hasArchivedBlock: hasArchivedBlock ?? false,
-  }).kind === 'completed_today';
+  }).kind;
+  const todaySessionDone = todayKind === 'completed_today';
+  const todaySessionStopped = todayKind === 'stopped_today';
 
   const renderScheduleCard = (): React.JSX.Element | null => {
     if (halted) return null;
@@ -270,13 +276,22 @@ function AvailableReadinessScreen({
           <Text style={styles.title}>
             {todaySessionDone
               ? `Scheduled today: ${formatFocus(todayPlan.focus)} — done`
-              : `Scheduled today: ${formatFocus(todayPlan.focus)}`}
+              : todaySessionStopped
+                ? `Scheduled today: ${formatFocus(todayPlan.focus)} — stopped`
+                : `Scheduled today: ${formatFocus(todayPlan.focus)}`}
           </Text>
           <Text style={styles.body}>
             {todaySessionDone
               ? nextPlanned !== undefined
                 ? `Next workout: ${formatFocus(nextPlanned.focus)} · ${formatAthleteDate(nextPlanned.sessionDate)}`
                 : "Today's scheduled workout is complete."
+              : todaySessionStopped
+              // The recommendation card below says so too, when there is one.
+              ? vector === null
+                ? STOPPED_TODAY_TEXT
+                : nextPlanned !== undefined
+                  ? `Next workout: ${formatFocus(nextPlanned.focus)} · ${formatAthleteDate(nextPlanned.sessionDate)}`
+                  : NO_NEXT_SESSION_TEXT
               : `${todayPlan.slots.length} ${todayPlan.slots.length === 1 ? 'exercise' : 'exercises'} planned for today.`}
           </Text>
         </View>
@@ -321,7 +336,7 @@ function AvailableReadinessScreen({
             <Text style={styles.title}>{HALT_META.title}</Text>
             <Text style={styles.body}>{HALT_META.recommendation}</Text>
             {/* No "planned today" while halted (#178): no session may start. */}
-            <Text style={styles.caption}>{HALT_NEXT_TEXT}</Text>
+            <HaltNextText style={styles.caption} />
             {/* #185: the saved reports, read-only, wherever READY is opened from. */}
             <PrimaryButton label="Review safety report" onPress={() => setReportViewOpen(true)} />
           </View>
@@ -427,7 +442,7 @@ function AvailableReadinessScreen({
     ? 'Review safety report'
     : hasLiveSession
       ? 'Open active session'
-      : todaySessionDone
+      : todaySessionDone || todaySessionStopped
         ? 'Review your plan'
         : todayPlan !== null
           ? "Review today's plan"
@@ -670,19 +685,25 @@ function AvailableReadinessScreen({
         <Text style={styles.title}>{meta.title}</Text>
         {/* #253: once today's session is recorded, this line no longer tells the athlete to follow the plan. */}
         <Text style={styles.body}>
-          {todaySessionDone ? "Today's session is done. Rest and recover." : meta.recommendation}
+          {todaySessionDone
+            ? "Today's session is done. Rest and recover."
+            : todaySessionStopped
+              ? STOPPED_TODAY_TEXT
+              : meta.recommendation}
         </Text>
         {todaysReport !== null && (
           <Text style={styles.caption} testID="readiness-report-line">{operativeReportLine(todaysReport)}</Text>
         )}
         {/* While halted, READY names no planned or resumable session (#178). */}
-        {halted && <Text style={styles.caption}>{HALT_NEXT_TEXT}</Text>}
+        {halted && <HaltNextText style={styles.caption} />}
         {!halted && hasLiveSession && <Text style={styles.caption}>Your active workout is ready to resume.</Text>}
         {!halted && !hasLiveSession && todayPlan !== null && (
           <Text style={styles.caption}>
             {todaySessionDone
               ? `Today's ${formatFocus(todayPlan.focus)} session is recorded.`
-              : `${formatFocus(todayPlan.focus)} session planned today.`}
+              : todaySessionStopped
+                ? `${formatFocus(todayPlan.focus)} — stopped`
+                : `${formatFocus(todayPlan.focus)} session planned today.`}
           </Text>
         )}
         {!hasLiveSession && todayPlan === null && !halted && (

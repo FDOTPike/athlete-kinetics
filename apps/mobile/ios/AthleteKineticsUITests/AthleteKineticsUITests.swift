@@ -1358,6 +1358,30 @@ final class AthleteKineticsUITests: XCTestCase {
     app.navigationBars.matching(NSPredicate(format: "identifier CONTAINS 'DocumentManager'")).firstMatch
   }
 
+  /// Waits for the Files import sheet to open after RESTORE was tapped, and
+  /// returns when the wait began. CI evidence (Xcode 27, run 51403070002): the
+  /// first sheet's Cancel was ready 27.6 s after RESTORE (9.4 to 23.5 s in
+  /// three passing runs). After the second RESTORE the sheet's bar was still
+  /// absent when the waits for its Browse and On My iPhone controls ran out,
+  /// and was up once the 30 s wait for the file had failed. Those waits had
+  /// been spent on the sheet opening. They now start once its bar is up. The
+  /// log does not say when that sheet opened, only that it took more than 30 s
+  /// and was up by the failure; 120 s bounds it, and every run now records it.
+  @discardableResult
+  private func waitForFilesSheet(file: StaticString = #filePath, line: UInt = #line) -> Date {
+    let began = Date()
+    while (try? filesSheetBar().snapshot()) == nil {
+      if Date().timeIntervalSince(began) >= 120 {
+        let status = currentLabel(element("backup-status-message")) ?? "<absent>"
+        XCTFail("the Files sheet did not open within 120 s of RESTORE; the status read: \(status)", file: file, line: line)
+        return began
+      }
+      usleep(500_000)
+    }
+    log("files sheet open \(String(format: "%.1f", Date().timeIntervalSince(began))) s after RESTORE")
+    return began
+  }
+
   /// Backs out of the Files import sheet with its own Cancel (or Close) and
   /// returns when the tap was made. CI evidence (Xcode 27, runs 38299228248
   /// and 38345092343): 30 s after the tap the app's tree still held the
@@ -1376,6 +1400,7 @@ final class AthleteKineticsUITests: XCTestCase {
   private func cancelFilesSheet(file: StaticString = #filePath, line: UInt = #line) -> Date {
     let names = ["Cancel", "Close"]
     let named = NSPredicate(format: "label IN %@ OR identifier IN %@", names, names)
+    let restoreTapped = waitForFilesSheet(file: file, line: line)
     let opened = Date()
     var found: XCUIElement?
     var foundSnap: XCUIElementSnapshot?
@@ -1446,7 +1471,7 @@ final class AthleteKineticsUITests: XCTestCase {
       XCTFail("the Files sheet's Cancel was not on screen and still within 30 s", file: file, line: line)
       return Date()
     }
-    let shown = Date().timeIntervalSince(opened)
+    let shown = Date().timeIntervalSince(restoreTapped)
     let barWasUp = (try? filesSheetBar().snapshot()) != nil
     let snap = foundSnap ?? (try? cancel.snapshot())
     let f = snap?.frame ?? cancel.frame
@@ -1536,6 +1561,7 @@ final class AthleteKineticsUITests: XCTestCase {
   /// Picks the saved backup (not a recovery copy) in the Files import sheet
   /// and waits for the app to show its restore preview.
   private func pickBackupInFiles() {
+    waitForFilesSheet()
     onMyIPhone()
     let file = app.descendants(matching: .any)
       .matching(NSPredicate(format: "label BEGINSWITH 'pikeMethods-' AND NOT (label CONTAINS 'recovery')")).firstMatch

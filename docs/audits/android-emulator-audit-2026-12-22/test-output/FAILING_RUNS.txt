@@ -1,0 +1,290 @@
+Captured output of each new test on the code before its fix (WO-ASTRA-001).
+
+Each run had the new test in place and the fix not yet written. "Before" is the
+commit the run was made on; "fixed in" is the commit that holds test and fix.
+Trimmed to the failing tests, their assertion lines and the totals. Node 24.24.0.
+Every run below ended with exit code 1.
+
+==============================================================================
+A1
+before: d04a16ac   fixed in: 78c736fc
+$ npx jest --config apps/mobile/jest.config.js SessionReportStopDayHalt
+------------------------------------------------------------------------------
+✕ a Stop reached through Report discomfort: two days later, with no readiness data and no restart, training is open again (137 ms)
+    ✕ a halting safety report: two days later, with no readiness data and no restart, training is open again (284 ms)
+    ✕ a report from today that does not stop training keeps its banner with no readiness data (297 ms)
+
+● F-01: a stop never outlives the day it was recorded for › a Stop reached through Report discomfort: two days later, with no readiness data and no restart, training is open again
+    expect(received).toBeNull()
+    Received: {"directive": {"followUp": null, "halt": true, "matchedCue": "Report discomfort: stop during a session", "similarity": 1, "vector": {"coaching_cue": "You stopped today's session after a report. No more training today.", "load_modifier": 0, "rpe_c
+    > 247 |     expect(state().lastTriage).toBeNull();
+
+● F-01: a stop never outlives the day it was recorded for › a halting safety report: two days later, with no readiness data and no restart, training is open again
+    expect(received).toBeNull()
+    Received: {"directive": {"followUp": "Are the symptoms easing at complete rest right now?", "halt": true, "matchedCue": "systemic red flag keyword override", "similarity": 1, "vector": {"coaching_cue": "Systemic red flag (dizziness or chest symptoms): stop
+    > 247 |     expect(state().lastTriage).toBeNull();
+
+● F-01: a stop never outlives the day it was recorded for › a report from today that does not stop training keeps its banner with no readiness data
+    expect(received).toBeNull()
+    Received: {"directive": {"followUp": "Does the pain worsen as the set progresses?", "halt": false, "matchedCue": "mild pain around three out of ten, more of an ache", "similarity": 1, "vector": {"coaching_cue": "Mild pain reported: load drops 30% and effor
+    > 312 |     expect(state().lastTriage).toBeNull();
+
+Test Suites: 1 failed, 1 total
+Tests:       3 failed, 10 passed, 13 total
+exit 1
+
+==============================================================================
+A2
+before: d04a16ac   fixed in: 78c736fc
+$ npx jest --config apps/mobile/jest.config.js PlanReadyTodayDone
+------------------------------------------------------------------------------
+✕ Plan says it is closed and offers no "Start session" (18 ms)
+    ✕ READY says it is closed, not planned, at a good score (3 ms)
+    ✕ READY says it is closed, not planned, at a low score (3 ms)
+
+● F-04: today's planned session was stopped safely › Plan says it is closed and offers no "Start session"
+    Unable to find an element with text: Lower — stopped
+    > 192 |     expect(screen.getByText('Lower — stopped')).toBeOnTheScreen();
+
+● F-04: today's planned session was stopped safely › READY says it is closed, not planned, at a good score
+    Unable to find an element with text: Lower — stopped
+    > 204 |     expect(screen.getByText('Lower — stopped')).toBeOnTheScreen();
+
+● F-04: today's planned session was stopped safely › READY says it is closed, not planned, at a low score
+    Unable to find an element with text: Lower — stopped
+    > 204 |     expect(screen.getByText('Lower — stopped')).toBeOnTheScreen();
+
+Test Suites: 1 failed, 1 total
+Tests:       3 failed, 11 passed, 14 total
+exit 1
+
+==============================================================================
+A2, workout screen
+before: 3816cae9   fixed in: 757c2945
+$ npx jest --config apps/mobile/jest.config.js -t "idle on a day whose" components/SessionScreen.test
+------------------------------------------------------------------------------
+✕ idle on a day whose planned session was stopped says it is closed and offers no start (124 ms)
+
+● idle on a day whose planned session was stopped says it is closed and offers no start
+    Unable to find an element with text: Lower — stopped
+    > 1880 |   expect(screen.getByText('Lower — stopped')).toBeOnTheScreen();
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 216 skipped, 217 total
+exit 1
+
+==============================================================================
+B1, B2, B3
+before: 78c736fc   fixed in: 1f90eb52
+$ npx jest --config apps/mobile/jest.config.js ProfileScreenBodyweightAndOneRm SessionSlotLoadCarryForward KeyboardLayout
+------------------------------------------------------------------------------
+✕ F-09: when the Android keyboard hides, a field in view stays put and one out of view is brought back (4 ms)
+    ✕ set 2 starts at the corrected load and the suggestion text does not change (37 ms)
+    ✕ keyboard hidden with Back: saved once, and shown again on return (163 ms)
+    ✕ Profile closed while the field still has focus: saved once (157 ms)
+    ✕ the existing rules still hold: out of range is refused, blank clears, untouched text saves nothing (185 ms)
+
+● KeyboardAwareScrollView contract › F-09: when the Android keyboard hides, a field in view stays put and one out of view is brought back
+    expect(jest.fn()).not.toHaveBeenCalled()
+    Expected number of calls: 0
+    Received number of calls: 1
+    > 183 |       expect(scrollToKeyboard).not.toHaveBeenCalled();
+
+● F-06: a corrected load carries to the next set when the suggestion comes from a one-rep max › set 2 starts at the corrected load and the suggestion text does not change
+    expect(received).toBe(expected) // Object.is equality
+    Expected: "75.0"
+    Received: "185.0"
+    > 342 |     expect(loadField()).toBe('75.0');
+    > 266 |     useStore.setState({ status: 'booting' });
+    > 266 |     useStore.setState({ status: 'booting' });
+    > 266 |     useStore.setState({ status: 'booting' });
+    > 266 |     useStore.setState({ status: 'booting' });
+
+● F-03: a typed bodyweight is saved when the keyboard closes without end of editing › keyboard hidden with Back: saved once, and shown again on return
+    expect(received).toBe(expected) // Object.is equality
+    Expected: 90
+    Received: null
+    > 165 |     expect(savedToday()).toBe(90);
+
+● F-03: a typed bodyweight is saved when the keyboard closes without end of editing › Profile closed while the field still has focus: saved once
+    expect(jest.fn()).toHaveBeenCalledTimes(expected)
+    Expected number of calls: 1
+    Received number of calls: 0
+    > 180 |     expect(saves).toHaveBeenCalledTimes(1);
+
+● F-03: a typed bodyweight is saved when the keyboard closes without end of editing › the existing rules still hold: out of range is refused, blank clears, untouched text saves nothing
+    expect(received).toBe(expected) // Object.is equality
+    Expected: "82.5"
+    Received: "15"
+    > 193 |     expect(field().props.value).toBe('82.5');
+
+Test Suites: 3 failed, 3 total
+Tests:       5 failed, 23 passed, 28 total
+exit 1
+
+==============================================================================
+C1
+before: 1f90eb52   fixed in: 8b836b98
+$ npx jest --config apps/mobile/jest.config.js BlockAdjustmentsPanel
+------------------------------------------------------------------------------
+✕ F-07: a block that starts midweek is fixed until its latest session, not the last one listed (15 ms)
+
+● Changed in this block panel › F-07: a block that starts midweek is fixed until its latest session, not the last one listed
+    Unable to find an element with text: FIXED UNTIL Mon, Jan 18, 2027
+    > 141 |     expect(screen.getByText(`FIXED UNTIL ${formatAthleteDate('2027-01-18')}`)).toBeOnTheScreen();
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 7 passed, 8 total
+exit 1
+
+==============================================================================
+C2
+before: 1f90eb52   fixed in: 8b836b98
+$ npm run verify:beta-reader
+------------------------------------------------------------------------------
+PASS password refused on argv, ignored in the environment, prompt needs a terminal; nothing written
+PASS output inside the repository refused before the password prompt
+PASS manifest with a non-consenting entry refused before the password prompt
+PASS manifest athlete missing from the backup is refused
+PASS wrong password gives authentication_failed and writes nothing
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+82 !== 80
+exit 1
+
+==============================================================================
+D1
+before: 8b836b98   fixed in: 9bc5a0e6
+$ npx jest --config apps/mobile/jest.config.js SessionNeutralSwap208
+------------------------------------------------------------------------------
+✕ both buttons follow the chosen exercise directly, once, and move with the choice (302 ms)
+    ✕ the buttons are brought into view on a choice, and the new exercise after the swap (148 ms)
+
+● F-08: the swap can be confirmed where the exercise is chosen › both buttons follow the chosen exercise directly, once, and move with the choice
+    expect(received).toEqual(expected) // deep equality
+    > 431 |     expect(drawnOrder()).toEqual([options[0], ...buttons, ...options.slice(1)]);
+
+● F-08: the swap can be confirmed where the exercise is chosen › the buttons are brought into view on a choice, and the new exercise after the swap
+    > 439 |     const intoView = jest.spyOn(keyboardScroll, 'scrollNodeIntoViewport').mockReturnValue(true);
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 3 passed, 5 total
+exit 1
+
+==============================================================================
+D2
+before: 8b836b98   fixed in: 9bc5a0e6
+$ npx jest --config apps/mobile/jest.config.js RoutineTemplateBuilder.test
+------------------------------------------------------------------------------
+✕ F-17: a refused save brings its reason into view every time (1 ms)
+    ✕ F-17: role and remove controls meet the minimum touch size (7 ms)
+
+● RoutineTemplateBuilder › F-17: a refused save brings its reason into view every time
+    > 317 |     const intoView = jest.spyOn(keyboardScroll, 'scrollNodeIntoViewport').mockReturnValue(true);
+
+● RoutineTemplateBuilder › F-17: role and remove controls meet the minimum touch size
+    expect(received).toBeGreaterThanOrEqual(expected)
+    Received has value: undefined
+    > 340 |       expect(style.minHeight).toBeGreaterThanOrEqual(theme.touch.min);
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 21 passed, 23 total
+exit 1
+
+==============================================================================
+D3, goals
+before: 8b836b98   fixed in: 9bc5a0e6
+$ npx jest --config apps/mobile/jest.config.js OnboardingFocusGoal
+------------------------------------------------------------------------------
+✕ saving brings the confirmation into view with the goal above it; a refused save does not scroll (136 ms)
+
+● F-18: a saved goal stays in view › saving brings the confirmation into view with the goal above it; a refused save does not scroll
+    TypeError: Cannot read properties of undefined (reading 'Provider')
+    > 581 |     render(<ScrollIntoViewContext.Provider value={intoView}><FocusGoalsPanel /></ScrollIntoViewContext.Provider>);
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 18 passed, 19 total
+exit 1
+
+==============================================================================
+D3, warm-ups, and the scroll helper
+before: 8b836b98   fixed in: 9bc5a0e6
+$ npx jest --config apps/mobile/jest.config.js "WarmupPresetsPanel|KeyboardLayout"
+------------------------------------------------------------------------------
+✕ a node out of view is moved: above, to the top
+    ✕ a node out of view is moved: above, to the bottom so what precedes it shows too (1 ms)
+    ✕ a node out of view is moved: below, to the top
+    ✕ a node out of view is moved: below, to the bottom (1 ms)
+    ✕ a node out of view is moved: near the start of the page: never a negative offset
+    ✕ a node in view does not move, and nothing is done when it cannot be measured (1 ms)
+    ✕ a panel inside the scroll view can ask for it (36 ms)
+    ✕ saving a new preset and saving an edit bring that preset into view; a refused save does not scroll (125 ms)
+
+● scrollNodeIntoViewport › a node out of view is moved: above, to the top
+    TypeError: scrollNodeIntoViewport is not a function
+    > 517 |     expect(scrollNodeIntoViewport(responder, node, align)).toBe(true);
+
+● scrollNodeIntoViewport › a node out of view is moved: above, to the bottom so what precedes it shows too
+    TypeError: scrollNodeIntoViewport is not a function
+    > 517 |     expect(scrollNodeIntoViewport(responder, node, align)).toBe(true);
+
+● scrollNodeIntoViewport › a node out of view is moved: below, to the top
+    TypeError: scrollNodeIntoViewport is not a function
+    > 517 |     expect(scrollNodeIntoViewport(responder, node, align)).toBe(true);
+
+● scrollNodeIntoViewport › a node out of view is moved: below, to the bottom
+    TypeError: scrollNodeIntoViewport is not a function
+    > 517 |     expect(scrollNodeIntoViewport(responder, node, align)).toBe(true);
+
+● scrollNodeIntoViewport › a node out of view is moved: near the start of the page: never a negative offset
+    TypeError: scrollNodeIntoViewport is not a function
+    > 517 |     expect(scrollNodeIntoViewport(responder, node, align)).toBe(true);
+
+● scrollNodeIntoViewport › a node in view does not move, and nothing is done when it cannot be measured
+    TypeError: scrollNodeIntoViewport is not a function
+    > 524 |     expect(scrollNodeIntoViewport(responder, node, 'start')).toBe(true);
+
+● scrollNodeIntoViewport › a panel inside the scroll view can ask for it
+    TypeError: Cannot read properties of undefined (reading '$$typeof')
+    > 534 |     const Panel = () => { ask = React.useContext(ScrollIntoViewContext); return null; };
+    > 9082 |     set({ warmupPresets: readWarmupPresets(d), error: null });
+    > 9082 |     set({ warmupPresets: readWarmupPresets(d), error: null });
+    > 796 |       useStore.setState({ getMovementAvailabilityVerdicts: realVerdicts });
+    > 807 |     useStore.setState({ getMovementAvailabilityVerdicts: () => [] });
+    > 820 |       useStore.setState({ getMovementAvailabilityVerdicts: realVerdicts });
+
+● F-18: a saved preset stays in view › saving a new preset and saving an edit bring that preset into view; a refused save does not scroll
+    TypeError: Cannot read properties of undefined (reading 'Provider')
+    > 875 |     render(<ScrollIntoViewContext.Provider value={intoView}><WarmupPresetsPanel /></ScrollIntoViewContext.Provider>);
+
+Test Suites: 2 failed, 2 total
+Tests:       8 failed, 33 passed, 41 total
+exit 1
+
+==============================================================================
+E4
+before: 9bc5a0e6   fixed in: 939ef7a2
+$ npm run verify:native-config
+------------------------------------------------------------------------------
+[N12] Android permissions
+  PASS  the app asks only for its three Health Connect reads  [android.permission.health.READ_HEART_RATE_VARIABILITY, android.permission.health.READ_RESTING_HEART_RATE, android.permission.health.READ_SLEEP]
+  FAIL  the network, shared-storage and download permissions are removed  [android.permission.ACCESS_NETWORK_STATE, android.permission.ACCESS_WIFI_STATE, android.permission.READ_EXTERNAL_STORAGE, android.permission.WRITE_EXTERNAL_STORAGE, android.permission.DO
+  PASS  react-native-blob-util injects no permission this check does not know
+1 NATIVE CONFIG CHECK(S) FAILED
+exit 1
+
+==============================================================================
+Review of PR 418: reset
+before: c0596a53   fixed in: 681d825c
+$ npx jest --config apps/mobile/jest.config.js ProfileScreenBodyweightAndOneRm
+------------------------------------------------------------------------------
+✕ a training data reset that closes Profile does not save the deleted bodyweight again (171 ms)
+
+● F-03: a typed bodyweight is saved when the keyboard closes without end of editing › a training data reset that closes Profile does not save the deleted bodyweight again
+    expect(jest.fn()).not.toHaveBeenCalled()
+    Expected number of calls: 0
+    Received number of calls: 1
+    > 223 |     expect(saves).not.toHaveBeenCalled();
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 11 passed, 12 total
+exit 1

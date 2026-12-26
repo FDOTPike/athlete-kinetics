@@ -114,6 +114,25 @@ export function safetyReaderManifestProblems(declared) {
  *  the organisation OR organisational unit. A release/upload key satisfies none
  *  of these, so this remains a real signing-class assertion and not a
  *  "self-signed is good enough" waiver. */
+/**
+ * F-20 (WO-ASTRA-001): react-native-blob-util injects these through library
+ * merging and this app removes them. The app uses that library only for local
+ * file copies: no network, no shared storage, no downloads. verify_native_config
+ * [N13] holds the source manifest to the same list.
+ */
+export const REMOVED_ANDROID_PERMISSIONS = Object.freeze([
+  'INTERNET', 'ACCESS_NETWORK_STATE', 'ACCESS_WIFI_STATE', 'READ_EXTERNAL_STORAGE',
+  'WRITE_EXTERNAL_STORAGE', 'DOWNLOAD_WITHOUT_NOTIFICATION',
+].map((name) => `android.permission.${name}`));
+
+/** Every permission in an `aapt dump badging` output. */
+export const permissionsInBadging = (dump) =>
+  [...dump.matchAll(/uses-permission(?:-sdk-\d+)?: name='([^']+)'/g)].map((match) => match[1]);
+
+/** The removed permissions that came back, in list order. */
+export const returnedPermissions = (permissions) =>
+  REMOVED_ANDROID_PERMISSIONS.filter((name) => permissions.includes(name));
+
 export const ANDROID_DEBUG_CN = 'Android Debug';
 export const ANDROID_DEBUG_COUNTRY = 'US';
 export const DEBUG_CLASS_DESCRIPTION =
@@ -846,11 +865,16 @@ export async function verifyQaArtifact(apkPath, options = {}) {
     // runtime has no in-process network client and the debug-only Metro
     // permission must never leak into a packaged artifact. Read from the same
     // authoritative aapt dump, never from the source tree.
-    const usesPermissions = [...dump.matchAll(/uses-permission: name='([^']+)'/g)].map((m) => m[1]);
+    const usesPermissions = permissionsInBadging(dump);
     const internetPerms = usesPermissions.filter((p) => p === 'android.permission.INTERNET');
     check('packaged QA manifest carries NO android.permission.INTERNET',
       internetPerms.length === 0,
       internetPerms.length > 0 ? internetPerms.join(',') : `${usesPermissions.length} permissions, none networking`);
+    // F-20: the source check (verify_native_config [N13]) cannot see what the
+    // variants and libraries merge to, so the built APK is read here too.
+    const returned = returnedPermissions(usesPermissions);
+    check('packaged QA manifest carries none of the permissions the app removes',
+      returned.length === 0, returned.join(','));
     check('generated manifest agrees with the binary manifest',
       manifest.packageId === PACKAGE_ID && manifest.buildVariant === 'qa',
       `${manifest.packageId} / ${manifest.buildVariant}`);

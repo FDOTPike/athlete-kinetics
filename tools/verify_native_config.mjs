@@ -25,6 +25,9 @@
  *        glog's namespace-included headers textual for Swift/C++ interop.
  *   [N11] beta orientation lock (#168): the Android main activity and iPhone
  *        are portrait only; iPad keeps its own orientation list.
+ *   [N13] Android permissions (WO-ASTRA-001 F-20): the app asks only for its
+ *        three Health Connect reads, and every other permission that
+ *        react-native-blob-util injects through library merging is removed.
  *
  * Run: npm run verify:native-config
  */
@@ -38,6 +41,7 @@ import {
   SAFETY_READER_ARTIFACT,
 } from '../scripts/safety-reader-integrity.mjs';
 import { splitJobs, splitSteps, stripYamlComments } from './verify_ci_structure.mjs';
+import { REMOVED_ANDROID_PERMISSIONS } from './verify_qa_artifact.mjs';
 
 const ROOT = join(import.meta.dirname, '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -414,6 +418,32 @@ console.log('[N7] font parity');
   const font = join(ROOT, 'apps/mobile/assets/fonts/Archivo/Archivo-VariableFont_wdth,wght.ttf');
   const sha = existsSync(font) ? createHash('sha256').update(readFileSync(font)).digest('hex') : null;
   check('iOS bundles the Android hash-pinned Archivo file', pin !== undefined && sha === pin && pbx.includes('Archivo-VariableFont_wdth,wght.ttf in Resources'), sha ?? 'missing');
+}
+
+console.log('[N13] Android permissions');
+{
+  const permissionsIn = (xml) => [...stripXmlComments(xml).matchAll(/<uses-permission\b[^>]*>/g)].map(([tag]) => ({
+    name: tag.match(/android:name="([^"]+)"/)?.[1] ?? tag,
+    removed: /tools:node="remove"/.test(tag),
+  }));
+  const main = permissionsIn(read('apps/mobile/android/app/src/main/AndroidManifest.xml'));
+  const asked = main.filter((permission) => !permission.removed).map((permission) => permission.name).sort();
+  check('the app asks only for its three Health Connect reads', JSON.stringify(asked) === JSON.stringify([
+    'android.permission.health.READ_HEART_RATE_VARIABILITY',
+    'android.permission.health.READ_RESTING_HEART_RATE',
+    'android.permission.health.READ_SLEEP',
+  ]), asked.join(', '));
+  const removed = new Set(main.filter((permission) => permission.removed).map((permission) => permission.name));
+  const left = REMOVED_ANDROID_PERMISSIONS.filter((name) => !removed.has(name));
+  check('the network, shared-storage and download permissions are removed', left.length === 0, left.join(', '));
+  // A library update that adds a permission must be looked at, not shipped unseen.
+  // A manifest that is missing, or lists nothing, was not checked: that fails too.
+  const library = join(ROOT, 'node_modules', 'react-native-blob-util', 'android', 'src', 'main', 'AndroidManifest.xml');
+  const injected = existsSync(library) ? permissionsIn(readFileSync(library, 'utf8')).map((permission) => permission.name) : [];
+  check('the react-native-blob-util manifest was found and lists permissions', injected.length > 0, library);
+  const known = new Set([...REMOVED_ANDROID_PERMISSIONS, 'android.permission.WAKE_LOCK']);
+  const unseen = injected.filter((name) => !known.has(name));
+  check('react-native-blob-util injects no permission this check does not know', injected.length > 0 && unseen.length === 0, unseen.join(', '));
 }
 
 console.log('[N8] privacy manifest and device backup');
@@ -1641,6 +1671,37 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
   check('falsifier: opening History and data by any element of that name fails closed',
     !opensHistoryByItsButton(openHistoryBody.replace(/app\.buttons\.matching\([^\n]*/, 'element("History and data")'))
       && !opensHistoryByItsButton('tap("History and data", "the History and data heading")'));
+
+  // The Files sheet can take longer to open than the waits for what is inside
+  // it, so those waits may only start once the sheet's own bar is up.
+  const openWaitBody = suite.match(/private func waitForFilesSheet\([\s\S]*?\n  \}/)?.[0] ?? '';
+  const pickInFilesBody = suite.match(/private func pickBackupInFiles\([\s\S]*?\n  \}/)?.[0] ?? '';
+  const waitsForFilesSheetFirst = (openSrc, cancelSrc, pickSrc) => {
+    const open = stripSwiftComments(openSrc);
+    const before = (src, first, then) => {
+      const code = stripSwiftComments(src);
+      const i = code.indexOf(first);
+      const j = code.indexOf(then);
+      return i !== -1 && j !== -1 && i < j;
+    };
+    return /while \(try\? filesSheetBar\(\)\.snapshot\(\)\) == nil \{\s*if Date\(\)\.timeIntervalSince\(began\) >= 120 \{/.test(open)
+      && /XCTFail\("the Files sheet did not open within 120 s of RESTORE/.test(open)
+      && before(cancelSrc, 'waitForFilesSheet(', 'let opened = Date()')
+      && before(pickSrc, 'waitForFilesSheet(', 'onMyIPhone()');
+  };
+  check(
+    'cancelFilesSheet and pickBackupInFiles wait for the Files sheet to open, and fail if it does not, before their own waits start',
+    waitsForFilesSheetFirst(openWaitBody, cancelFilesBody, pickInFilesBody),
+  );
+  const unwaitedPick = pickInFilesBody.replace(/\n\s*waitForFilesSheet\([^\n]*/, '');
+  const unwaitedCancel = cancelFilesBody.replace(/\n[^\n]*waitForFilesSheet\([^\n]*/, '');
+  const silentOpenWait = openWaitBody.replace('XCTFail(', 'log(');
+  check(
+    'falsifier: dropping either wait for the Files sheet, or its failure, fails closed',
+    unwaitedPick !== pickInFilesBody && !waitsForFilesSheetFirst(openWaitBody, cancelFilesBody, unwaitedPick)
+      && unwaitedCancel !== cancelFilesBody && !waitsForFilesSheetFirst(openWaitBody, unwaitedCancel, pickInFilesBody)
+      && silentOpenWait !== openWaitBody && !waitsForFilesSheetFirst(silentOpenWait, cancelFilesBody, pickInFilesBody),
+  );
 
   const saveInFilesBody = suite.match(/private func saveInFiles\([\s\S]*?\n  \}/)?.[0] ?? '';
   const isHardenedSaveInFiles = (src) => {

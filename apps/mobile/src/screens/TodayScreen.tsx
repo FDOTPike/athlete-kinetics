@@ -63,6 +63,7 @@ import {
   describeAdjustment,
   durationCopy,
   durationEstimate,
+  STOPPED_TODAY_TEXT,
   type SessionRef,
   type TodayState,
 } from '../state/todayState';
@@ -72,7 +73,7 @@ import { formatAthleteDate } from '../state/athleteDate';
 import { coachModeAthleteName } from '../state/coachModeAthlete';
 import { Chip, CompactDescription, PrimaryButton, QuietAction, Disclosure, ListRow } from '../components/ui';
 import { sessionFocusName } from '../state/sessionSummary';
-import { HALT_NEXT_TEXT } from '../state/haltCopy';
+import { HaltNextText } from '../components/HaltNextText';
 import { operativeReportLine } from '../state/operativeReportLine';
 import { offPlanStartCaption, offPlanStartTarget } from '../state/offPlanStart';
 import { isSessionReportStop, SESSION_REPORT_STOP_SENTENCE } from '../state/sessionReportStop';
@@ -486,7 +487,7 @@ function AvailableTodayScreen({
                 ? SESSION_REPORT_STOP_SENTENCE
                 : 'A safety report paused training for today. Review it before doing more work.'}
             </Text>
-            <Text style={styles.body}>{HALT_NEXT_TEXT}</Text>
+            <HaltNextText style={styles.body} />
             <QuietAction
               label="Open your plan"
               onPress={() => onOpenPlan?.()}
@@ -711,9 +712,7 @@ function AvailableTodayScreen({
           <View style={styles.card} testID="today-card-stopped">
             <Text style={styles.eyebrow}>TODAY</Text>
             <Text style={styles.title}>{focusName(state.focus)} — stopped</Text>
-            <Text style={styles.body}>
-              You stopped today&apos;s session safely. That planned session is closed for today.
-            </Text>
+            <Text style={styles.body}>{STOPPED_TODAY_TEXT}</Text>
             {/* Sol R4 F3: no "Start workout" here. The planned attempt is
                 closed, and the store starts any further session as free_form,
                 so the only start offered says plainly that it is unplanned. */}
