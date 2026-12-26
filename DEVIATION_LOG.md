@@ -852,3 +852,4 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
 - **OD-02:** `CF-04` says "1 × 10–15 seconds", the dose already ruled and returned by `resolvePostSessionCoreFinisher`.
 - **OD-03:** a warm-up item's dose carries its number of sets. The prescribed amount, the amount stored for "done" and the extra-work limit cover all of them, up to the 3600 a row can hold. Warm-ups frozen before this carry no sets and are read as one set, as before.
 - **OD-04 (no change needed):** a saved warm-up already leaves out an exercise the athlete cannot use, with the reason shown.
+- **D-1, completed (reviews of PR 420 and PR 421):** the chest advice also shows on the summary after a workout, on the finished-work card (in place of "Take the win") and on the Coach-review view. It stays with the day of the chest report.
