@@ -330,6 +330,42 @@ describe('F-01: a stop never outlives the day it was recorded for', () => {
     }
   });
 
+  test("yesterday's chest advice is not carried into a new day's stop, even when the refresh after it fails", async () => {
+    await finishASession();
+    await reportAs('pain-chest', 'I have chest pain');
+    expect(shown()).toBe(CHEST);
+    const { computePrescription } = state();
+    // Sent before midnight, saved after it, with yesterday's stop still in memory.
+    state().setEmbedder({ embed: async () => { advanceDays(1); return Float32Array.from(vectorOf('pain-sharp'), (x) => x * 0.95); } });
+    try {
+      useStore.setState({ computePrescription: () => { throw new Error('database is locked'); } });
+      expect(await state().reportSubjective('sharp pain in my knee', 6)).toBe(true);
+    } finally {
+      useStore.setState({ computePrescription });
+      state().setEmbedder(null);
+    }
+    const rows = raw().prepare('SELECT date, matched_entry_id AS id FROM subjective_report WHERE halt = 1 ORDER BY report_id').all();
+    expect(rows.map((r) => r.id)).toEqual(['pain-chest', 'pain-sharp']);
+    expect(rows[1].date).not.toBe(rows[0].date);
+    expect(dayHalted()).toBe(true);
+    expect(shown()).toBe(HALT_NEXT_TEXT);
+  });
+
+  test("with no readiness data, one read of today's reports is enough to restore the stop", async () => {
+    await finishASession();
+    await reportAs('pain-chest', 'I have chest pain');
+    useStore.setState({ vector: null, lastTriage: null });
+    const reads = jest.spyOn(mockDriver, 'executeSync');
+    try {
+      state().computePrescription([]);
+      expect(reads.mock.calls.filter(([sql]) => /FROM subjective_report sr LEFT JOIN report_severity/.test(sql))).toHaveLength(1);
+    } finally {
+      reads.mockRestore();
+    }
+    expect(dayHalted()).toBe(true);
+    expect(shown()).toBe(CHEST);
+  });
+
   describe('while a health note has coach suggestions on hold', () => {
     const holdSuggestions = () => {
       raw().prepare(`INSERT INTO health_support_hold (hold_id,revision,origin,state,reason_code,created_at_ms,updated_at_ms)

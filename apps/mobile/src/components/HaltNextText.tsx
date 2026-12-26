@@ -15,6 +15,6 @@ import { useStore } from '../state/useStore';
 import { CHEST_STOP_TEXT, HALT_NEXT_TEXT } from '../state/haltCopy';
 
 export function HaltNextText({ style }: { style?: StyleProp<TextStyle> }): React.JSX.Element {
-  const chestStop = useStore((s) => s.lastTriage?.kind === 'matched' && s.lastTriage.chestStop);
+  const chestStop = useStore((s) => s.lastTriage?.kind === 'matched' && s.lastTriage.chestStopDay != null);
   return <Text style={style}>{chestStop ? CHEST_STOP_TEXT : HALT_NEXT_TEXT}</Text>;
 }
