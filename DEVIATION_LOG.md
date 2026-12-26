@@ -837,8 +837,9 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
 ## 2026-12-25 — A chest-symptom stop keeps its own advice (D-1, WO-ASTRA-001)
 
 - **Ruling (owner, 2026-12-25):** for as long as a chest-symptom stop lasts, the app keeps showing the `pain-chest` entry's own sentence, word for word: "Chest symptoms under load: stop immediately. This is outside training; seek medical assessment."
-- **What changed:** Today, Plan, Ready, the workout screen and the saved report show it, also while a health note has coach suggestions on hold. Plan and the workout screen used to show only the hold then, for any stop; now the stop stays visible above it, with the wording Today and Ready already use. It takes the place of the general stop sentence (#178), because "check in tomorrow" must not stand in for "seek medical assessment". Today's saved reports decide it, so another stop the same day does not hide it.
-- **Unchanged:** what sets or clears a stop, matching, thresholds and all other wording. No migration.
+- **What changed:** Today, Plan, Ready, the workout screen and the saved report show it, also while a health note has coach suggestions on hold. Plan and the workout screen used to show only the hold then, for any stop; now the stop stays visible above it, with the wording Today and Ready already use. It takes the place of the general stop sentence (#178), because "check in tomorrow" must not stand in for "seek medical assessment". It is settled with the stop itself, from the same read of today's reports, so another stop the same day does not hide it and no screen has a second read that can fail.
+- **Also fixed (review of PR 420):** while coach suggestions were on hold, a restart lost today's stop on every screen, and without a restart an earlier day's stop did not clear. Both now follow the recorded reports. The hold still withholds every suggestion.
+- **Unchanged:** which reports stop training and for how long, matching, thresholds and all other wording. No migration.
 - **Left to the clinical review:** whether to ask anything before training resumes, and chest reports made while the matching model is not available (docket item 8).
 
 ## 2026-12-25 — Seven small owner rulings (WO-ASTRA-001 D-2, D-5, D-6, D-8, D-10; WO-SOL-002 OD-02, OD-03)

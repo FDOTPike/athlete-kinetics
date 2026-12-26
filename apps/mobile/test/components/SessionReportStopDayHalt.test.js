@@ -233,6 +233,17 @@ describe('F-01: a stop never outlives the day it was recorded for', () => {
     expect(state().vector).not.toBeNull();
   };
 
+  const CHEST = 'Chest symptoms under load: stop immediately. This is outside training; seek medical assessment.';
+  const codebase = require('../../../../packages/inference/assets/phrase-codebase.json');
+  const { vectors } = require('../../../../packages/inference/assets/phrase-codebase.vectors.json');
+  // Close to an entry's own phrase, so the real matching runs.
+  const vectorOf = (id) => vectors[flattenTexts(codebase).findIndex((row) => row.text === codebase.entries.find((e) => e.id === id).text)];
+  const reportAs = async (id, text) => {
+    state().setEmbedder({ embed: async () => Float32Array.from(vectorOf(id), (x) => x * 0.95) });
+    try { expect(await state().reportSubjective(text, 6)).toBe(true); } finally { state().setEmbedder(null); }
+  };
+  const shown = () => { const view = render(<HaltNextText />); const text = view.toJSON().children.join(''); view.unmount(); return text; };
+
   test.each([
     ['a Stop reached through Report discomfort', async () => {
       startWorking();
@@ -279,17 +290,6 @@ describe('F-01: a stop never outlives the day it was recorded for', () => {
   });
 
   test('a chest-symptom report decides the advice beside an earlier stop and after a restart, until the day ends', async () => {
-    const CHEST = 'Chest symptoms under load: stop immediately. This is outside training; seek medical assessment.';
-    const codebase = require('../../../../packages/inference/assets/phrase-codebase.json');
-    const { vectors } = require('../../../../packages/inference/assets/phrase-codebase.vectors.json');
-    // Close to an entry's own phrase, so the real matching runs.
-    const vectorOf = (id) => vectors[flattenTexts(codebase).findIndex((row) => row.text === codebase.entries.find((e) => e.id === id).text)];
-    const reportAs = async (id, text) => {
-      state().setEmbedder({ embed: async () => Float32Array.from(vectorOf(id), (x) => x * 0.95) });
-      try { expect(await state().reportSubjective(text, 6)).toBe(true); } finally { state().setEmbedder(null); }
-    };
-    const shown = () => { const view = render(<HaltNextText />); const text = view.toJSON().children.join(''); view.unmount(); return text; };
-
     await finishASession();
     await reportAs('pain-sharp', 'sharp pain in my knee');
     expect(shown()).toBe(HALT_NEXT_TEXT);
@@ -308,6 +308,65 @@ describe('F-01: a stop never outlives the day it was recorded for', () => {
     startWorking({ logOne: false });
     expect(state().reportNiggle('knee', 8)).toBe(true);
     expect(shown()).toBe(HALT_NEXT_TEXT);
+  });
+
+  // Review (PR 420): the advice comes with the stop itself, not from a second read that can fail.
+  test('the chest advice stays when the saved reports cannot be read, or the refresh after a report fails', async () => {
+    await finishASession();
+    await reportAs('pain-sharp', 'sharp pain in my knee');
+    const { computePrescription, loadTodaySafetyReports } = state();
+    const broken = () => { throw new Error('database is locked'); };
+    try {
+      useStore.setState({ computePrescription: broken, loadTodaySafetyReports: broken });
+      await reportAs('pain-chest', 'I have chest pain');
+      expect(dayHalted()).toBe(true);
+      expect(shown()).toBe(CHEST);
+      useStore.setState({ computePrescription });
+      state().computePrescription([]);
+      expect(state().lastTriage.directive.matchedCue).not.toMatch(/chest/i); // the knee stop is the operative one
+      expect(shown()).toBe(CHEST);
+    } finally {
+      useStore.setState({ computePrescription, loadTodaySafetyReports });
+    }
+  });
+
+  describe('while a health note has coach suggestions on hold', () => {
+    const holdSuggestions = () => {
+      raw().prepare(`INSERT INTO health_support_hold (hold_id,revision,origin,state,reason_code,created_at_ms,updated_at_ms)
+        VALUES ('test-hold',1,'user_requested','held','review_requested',1,1)`).run();
+      raw().prepare("UPDATE health_support_profile SET review_state='review_requested'").run();
+      expect(state().getTrainingSupportDecision().status).toBe('held');
+    };
+
+    test('a restart brings the stop and its advice back, and no coach suggestion with it', async () => {
+      await finishASession();
+      await reportAs('pain-sharp', 'sharp pain in my knee');
+      await reportAs('pain-chest', 'I have chest pain');
+      holdSuggestions();
+      await boot();
+      expect(state().getTrainingSupportDecision().status).toBe('held');
+      expect(dayHalted()).toBe(true);
+      expect(shown()).toBe(CHEST);
+      expect(state().prescription).toBeNull();
+    });
+
+    test('the stop still ends with its day', async () => {
+      await finishASession();
+      await reportAs('pain-chest', 'I have chest pain');
+      holdSuggestions();
+      state().computePrescription([]);
+      expect(dayHalted()).toBe(true);
+      advanceDays(2);
+      state().rolloverDay();
+      expect(state().lastTriage).toBeNull();
+    });
+
+    test('a restart with no stop today shows none', async () => {
+      await finishASession();
+      holdSuggestions();
+      await boot();
+      expect(state().lastTriage).toBeNull();
+    });
   });
 
   test('every phrase that can stop training still stops it with no readiness data, whatever the training age', () => {

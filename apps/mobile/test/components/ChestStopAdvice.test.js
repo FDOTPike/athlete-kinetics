@@ -55,7 +55,11 @@ const stateWith = (lastTriage, reports, overrides = {}) => ({
     equipment_inventory: ['barbell', 'dumbbells', 'bench'], base_rpe_cap: 8.5, session_duration_cap_min: 60 },
   vector, trend: [], session: null,
   todayPlan: { plannedSessionId: 1, focus: 'lower', phase: 'accumulation', slots: [slot] },
-  lastTriage, loadTodaySafetyReports: jest.fn(() => reports),
+  // The store settles this with the stop, from the same read of today's reports
+  // (SessionReportStopDayHalt.test.js runs the real one).
+  lastTriage: lastTriage === null ? null
+    : { ...lastTriage, chestStop: reports.some((report) => report.halt && report.entryId === 'pain-chest') },
+  loadTodaySafetyReports: jest.fn(() => reports),
   uiPreferences: { sessionModeOverride: null, readinessDetail: 'summary', restTimerEnabled: true, textScale: 'system' },
   boot: jest.fn(), refreshVector: jest.fn(), loadDemoAthlete: jest.fn(), resetTrainingData: jest.fn(),
   prescription: null, profileNotes: [], triageReady: true, triaging: false,
@@ -112,27 +116,12 @@ describe.each(SCREENS)('%s', (_name, element, overrides) => {
   });
 });
 
-test('the advice stays when the saved reports cannot be read', () => {
-  mockState = stateWith(stopFor('pain-chest'), []);
-  mockState.loadTodaySafetyReports = () => { throw new Error('database closed'); };
+test('the line reads no saved reports: the advice comes with the stop', () => {
+  mockState = stateWith(stopFor('pain-sharp'), [saved('pain-chest'), saved('pain-sharp')]);
+  mockState.loadTodaySafetyReports = jest.fn(() => { throw new Error('database is locked'); });
   render(<HaltNextText />);
   chestOnly();
-});
-
-test('saved reports that could not be read are read again the next time the screen draws', () => {
-  mockState = stateWith(stopFor('pain-sharp'), [saved('pain-chest'), saved('pain-sharp')]);
-  let locked = true;
-  const reports = mockState.loadTodaySafetyReports();
-  mockState.loadTodaySafetyReports = jest.fn(() => { if (locked) throw new Error('database is locked'); return reports; });
-  const view = render(<HaltNextText />);
-  locked = false;
-  view.rerender(<HaltNextText />);
-  chestOnly();
-  // Once read, the answer is kept until the stop changes.
-  const reads = mockState.loadTodaySafetyReports.mock.calls.length;
-  view.rerender(<HaltNextText />);
-  chestOnly();
-  expect(mockState.loadTodaySafetyReports.mock.calls.length - reads).toBeLessThanOrEqual(1);
+  expect(mockState.loadTodaySafetyReports).not.toHaveBeenCalled();
 });
 
 test('Plan on hold with no stop shows the hold notice alone', () => {
@@ -143,11 +132,11 @@ test('Plan on hold with no stop shows the hold notice alone', () => {
   expect(screen.queryByText(HALT_NEXT_TEXT)).toBeNull();
 });
 
-test('a new report is read as soon as it changes the stop', () => {
+test('the line changes as soon as the stop does', () => {
   mockState = stateWith(stopFor('pain-sharp'), [saved('pain-sharp')]);
   const view = render(<HaltNextText />);
   generalOnly();
-  mockState = { ...mockState, lastTriage: stopFor('pain-chest'), loadTodaySafetyReports: () => [saved('pain-sharp'), saved('pain-chest')] };
+  mockState = stateWith(stopFor('pain-chest'), [saved('pain-sharp'), saved('pain-chest')]);
   view.rerender(<HaltNextText />);
   chestOnly();
 });
