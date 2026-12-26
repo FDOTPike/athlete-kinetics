@@ -14,6 +14,11 @@
  * Store tests run the REAL store over the production migration chain
  * (node:sqlite stands in for op-sqlite), as in SessionFeelStore.test.js.
  */
+import React from 'react';
+import { render } from '@testing-library/react-native';
+import { flattenTexts } from '@ak/inference';
+import { HaltNextText } from '../../src/components/HaltNextText';
+import { HALT_NEXT_TEXT } from '../../src/state/haltCopy';
 import { useStore } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot } from '../../src/state/dataMaintenanceLock';
 import { buildSessionSummary } from '../../src/state/sessionSummary';
@@ -271,6 +276,38 @@ describe('F-01: a stop never outlives the day it was recorded for', () => {
     expect(dayHalted()).toBe(true);
     state().startSession();
     expect(state().session).toBeNull();
+  });
+
+  test('a chest-symptom report decides the advice beside an earlier stop and after a restart, until the day ends', async () => {
+    const CHEST = 'Chest symptoms under load: stop immediately. This is outside training; seek medical assessment.';
+    const codebase = require('../../../../packages/inference/assets/phrase-codebase.json');
+    const { vectors } = require('../../../../packages/inference/assets/phrase-codebase.vectors.json');
+    // Close to an entry's own phrase, so the real matching runs.
+    const vectorOf = (id) => vectors[flattenTexts(codebase).findIndex((row) => row.text === codebase.entries.find((e) => e.id === id).text)];
+    const reportAs = async (id, text) => {
+      state().setEmbedder({ embed: async () => Float32Array.from(vectorOf(id), (x) => x * 0.95) });
+      try { expect(await state().reportSubjective(text, 6)).toBe(true); } finally { state().setEmbedder(null); }
+    };
+    const shown = () => { const view = render(<HaltNextText />); const text = view.toJSON().children.join(''); view.unmount(); return text; };
+
+    await finishASession();
+    await reportAs('pain-sharp', 'sharp pain in my knee');
+    expect(shown()).toBe(HALT_NEXT_TEXT);
+    // Two stops tie, so the first stays the operative one; the chest report still decides the advice.
+    await reportAs('pain-chest', 'I have chest pain');
+    expect(raw().prepare('SELECT matched_entry_id AS id FROM subjective_report WHERE halt = 1 ORDER BY report_id').all().map((r) => r.id))
+      .toEqual(['pain-sharp', 'pain-chest']);
+    expect(shown()).toBe(CHEST);
+    await boot();
+    expect(dayHalted()).toBe(true);
+    expect(shown()).toBe(CHEST);
+
+    advanceDays(1);
+    state().rolloverDay();
+    expect(state().lastTriage).toBeNull();
+    startWorking({ logOne: false });
+    expect(state().reportNiggle('knee', 8)).toBe(true);
+    expect(shown()).toBe(HALT_NEXT_TEXT);
   });
 
   test('every phrase that can stop training still stops it with no readiness data, whatever the training age', () => {

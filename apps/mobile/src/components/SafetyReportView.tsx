@@ -13,6 +13,7 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useStore, type TodaySafetyReport } from '../state/useStore';
+import { CHEST_STOP_ENTRY_ID, CHEST_STOP_TEXT } from '../state/haltCopy';
 import { reportEffectText, reportEntryName } from '../state/reportCopy';
 import { theme } from '../theme/theme';
 import { SecondaryButton } from './ui';
@@ -33,6 +34,8 @@ function ReportRow({ report }: { report: TodaySafetyReport }): React.JSX.Element
       <Text style={styles.body}>
         {report.effect === null ? 'It matched no entry, so it changed nothing today.' : reportEffectText(report.effect)}
       </Text>
+      {/* D-1: the chest-symptom advice stays with its report. */}
+      {report.halt && report.entryId === CHEST_STOP_ENTRY_ID && <Text style={styles.body}>{CHEST_STOP_TEXT}</Text>}
       {report.followUp !== null && (
         <>
           <Text style={styles.caption}>{`Follow-up question: ${report.followUp}`}</Text>

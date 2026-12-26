@@ -834,6 +834,13 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
    - Multi-lift sessions run one `120s` pulse raiser, deduplicated top-priority lift-class drills, lift-complementary conditioning add-ons (`Plank` + `Side Plank` on Squat/Deadlift vs `Reverse Plank` on Bench), and `preferLoadedAnchor` ramp sets.
    - High-demand trunk finishers (`Supine GHD Hold` `2×20–30s`, automatically down-scaled to `1×10–15s` when Squat and Deadlift share a session) surface post-session (`CF-01`..`CF-04`) for Intermediate+ athletes (or Beginner opt-in), never inside the pre-session warm-up.
 
+## 2026-12-25 — A chest-symptom stop keeps its own advice (D-1, WO-ASTRA-001)
+
+- **Ruling (owner, 2026-12-25):** for as long as a chest-symptom stop lasts, the app keeps showing the `pain-chest` entry's own sentence, word for word: "Chest symptoms under load: stop immediately. This is outside training; seek medical assessment."
+- **What changed:** Today, Plan, Ready, the held screen, the stopped workout and the saved report show it. It takes the place of the general stop sentence (#178), because "check in tomorrow" must not stand in for "seek medical assessment". Today's saved reports decide it, so another stop the same day does not hide it.
+- **Unchanged:** what sets or clears a stop, matching, thresholds and all other wording. No migration.
+- **Left to the clinical review:** whether to ask anything before training resumes, and chest reports made while the matching model is not available (docket item 8).
+
 ## 2026-12-25 — Seven small owner rulings (WO-ASTRA-001 D-2, D-5, D-6, D-8, D-10; WO-SOL-002 OD-02, OD-03)
 
 - **D-2:** Profile no longer offers "App text size". Nothing on screen read it. The stored preference is left in place (no migration). The phone's own text size works as before.

@@ -29,7 +29,7 @@ import { MovementPreview } from '../components/movementPreview/MovementPreview';
 import { resolveSafeFallbackVideoUrl } from '../components/movementPreview/fallbackVideoUrl';
 import { formatAthleteDate } from '../state/athleteDate';
 import { SessionFeelPanel, describeSessionFeel } from '../components/SessionFeelPanel';
-import { HALT_NEXT_TEXT } from '../state/haltCopy';
+import { HaltNextText } from '../components/HaltNextText';
 import { operativeReportLine } from '../state/operativeReportLine';
 import { SubjectiveReportPanel } from '../components/SubjectiveReportPanel';
 
@@ -1887,7 +1887,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
               {formatRunnerHaltReason(runner?.haltReason)}
             </Text>
             {(triageHalted || runner?.haltReason === 'safety') && (
-              <Text style={styles.haltBody}>{HALT_NEXT_TEXT}</Text>
+              <HaltNextText style={styles.haltBody} />
             )}
             <View style={{ marginTop: theme.space[4], alignSelf: 'stretch' }}>
               <SecondaryButton
