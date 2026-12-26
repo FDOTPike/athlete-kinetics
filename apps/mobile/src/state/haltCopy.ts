@@ -21,5 +21,3 @@ export const CHEST_STOP_ENTRY_ID = 'pain-chest';
 const chestStopEntry = phraseCodebase.entries.find((entry) => entry.id === CHEST_STOP_ENTRY_ID);
 if (chestStopEntry === undefined) throw new Error('phrase codebase has no chest-symptom entry');
 export const CHEST_STOP_TEXT: string = chestStopEntry.cue;
-/** How a directive names the entry it matched. */
-export const CHEST_STOP_MATCHED_TEXT: string = chestStopEntry.text;
