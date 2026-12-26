@@ -8,7 +8,7 @@
 
 > Stop training for today.
 
-`apps/mobile/src/screens/SessionScreen.tsx:1881`
+`apps/mobile/src/screens/SessionScreen.tsx:1888`
 
 > pikeMethods provides training guidance, not medical advice. It is not a medical device. Stop if something feels unsafe and seek qualified professional advice when needed.
 

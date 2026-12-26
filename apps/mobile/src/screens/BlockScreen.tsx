@@ -35,6 +35,7 @@ import {
 import { RoutineTemplateBuilder } from '../components/RoutineTemplateBuilder';
 import { useNavigation, useSubViewBack } from '../navigation/navigation';
 import ProgramSetupScreen from './ProgramSetupScreen';
+import { HeldScreenWithHalt } from './ReadinessScreen';
 import NewBlockChooserScreen from './NewBlockChooserScreen';
 import InfoTip from '../components/InfoTip';
 import { blockWeekTotals, phaseCardText } from '../state/blockWeekChanges';
@@ -302,9 +303,12 @@ export default function BlockScreen(props: BlockScreenProps): React.JSX.Element 
   const narrowScopeOnly = decision.status === 'held' && typeof state.isBroadHoldFromNarrowScopes === 'function'
     ? state.isBroadHoldFromNarrowScopes(undefined, decision)
     : false;
-  if (decision.status !== 'available') return <TrainingSupportNotice unavailable={decision.status === 'support_unavailable'}
-    narrowScopeOnly={narrowScopeOnly}
-    onOpenSession={state.session !== null ? props.onSessionStarted : undefined} />;
+  // A stop stays visible above the hold, as on Today and Ready (D-1).
+  if (decision.status !== 'available') return <HeldScreenWithHalt lastTriage={state.lastTriage}>
+    <TrainingSupportNotice unavailable={decision.status === 'support_unavailable'}
+      narrowScopeOnly={narrowScopeOnly}
+      onOpenSession={state.session !== null ? props.onSessionStarted : undefined} />
+  </HeldScreenWithHalt>;
   return <AvailableBlockScreen key={state.activeAthleteId} {...props} />;
 }
 

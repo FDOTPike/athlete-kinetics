@@ -17,15 +17,19 @@ export function HaltNextText({ style }: { style?: StyleProp<TextStyle> }): React
   const lastTriage = useStore((s) => s.lastTriage);
   const loadTodaySafetyReports = useStore((s) => s.loadTodaySafetyReports);
   // Every report that changes the stop replaces lastTriage, so this reads again then.
-  const chestStop = useMemo(() => {
+  const readChestStop = (): boolean | null => {
     if (lastTriage?.kind === 'matched' && lastTriage.directive.halt
       && lastTriage.directive.matchedCue === CHEST_STOP_MATCHED_TEXT) return true;
     if (typeof loadTodaySafetyReports !== 'function') return false;
     try {
       return loadTodaySafetyReports().some((report) => report.halt && report.entryId === CHEST_STOP_ENTRY_ID);
     } catch {
-      return false;
+      return null;
     }
-  }, [lastTriage, loadTodaySafetyReports]);
+  };
+  const answer = useMemo(readChestStop, [lastTriage, loadTodaySafetyReports]);
+  // Reports that could not be read say nothing about a chest stop, so that
+  // answer is not kept: they are read again each time the screen draws.
+  const chestStop = answer ?? readChestStop();
   return <Text style={style}>{chestStop ? CHEST_STOP_TEXT : HALT_NEXT_TEXT}</Text>;
 }

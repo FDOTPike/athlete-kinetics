@@ -29,6 +29,7 @@ import { MovementPreview } from '../components/movementPreview/MovementPreview';
 import { resolveSafeFallbackVideoUrl } from '../components/movementPreview/fallbackVideoUrl';
 import { formatAthleteDate } from '../state/athleteDate';
 import { SessionFeelPanel, describeSessionFeel } from '../components/SessionFeelPanel';
+import { HALT_TODAY_TEXT } from '../state/haltCopy';
 import { HaltNextText } from '../components/HaltNextText';
 import { operativeReportLine } from '../state/operativeReportLine';
 import { SubjectiveReportPanel } from '../components/SubjectiveReportPanel';
@@ -1316,14 +1317,19 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     ? state.getTrainingSupportDecision(sessionPlan.map((slot) => slot.movementId))
     : { status: 'support_unavailable' as const };
   if (trainingSupport.status !== 'available') {
-    return <View style={styles.idle} accessibilityRole="alert">
+    return <ScrollView style={styles.idleScroll} contentContainerStyle={styles.idleContent} accessibilityRole="alert">
       {renderFocusedBar('pikeMethods')}
+      {/* A stop stays visible above the hold, as on Today and Ready (D-1). */}
+      {lastTriage?.kind === 'matched' && lastTriage.directive.halt && <>
+        <Text style={styles.idleTitle}>{HALT_TODAY_TEXT}</Text>
+        <HaltNextText style={styles.idleBody} />
+      </>}
       <Text style={styles.idleTitle}>Coach suggestions on hold</Text>
       <Text style={styles.idleBody}>{trainingSupport.status === 'held' ? SUPPORT_HELD_MESSAGE : SUPPORT_UNAVAILABLE_MESSAGE}</Text>
       <Text style={styles.idleBody}>You can continue resting. Your completed work stays recorded.</Text>
       {session !== null && <SecondaryButton label="Finish session" accessibilityLabel="Finish session while support is on hold"
         onPress={() => { runnerHalt('manual'); endSession(); }} />}
-    </View>;
+    </ScrollView>;
   }
 
   if (session === null) {
@@ -1351,7 +1357,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
       );
     }
     return (
-      <View style={styles.idle}>
+      <ScrollView style={styles.idleScroll} contentContainerStyle={styles.idleContent}>
         {renderFocusedBar('pikeMethods')}
         <Text style={styles.kicker}>SESSION</Text>
         <Text style={styles.idleTitle}>
@@ -1367,6 +1373,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
             ? 'You will move one clear step at a time.'
             : 'Your session will stay in one clear vertical timeline.'}
         </Text>
+        {blocked && <HaltNextText style={styles.idleBody} />}
         {!blocked && (
           emptyStartPromptOpen ? (
             <View style={[styles.emptyCard, { marginTop: theme.space[5] }]} testID="empty-free-form-start-card">
@@ -1405,7 +1412,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
             />
           )
         )}
-      </View>
+      </ScrollView>
     );
   }
 
@@ -2957,6 +2964,16 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: theme.space[5],
     backgroundColor: theme.color.ink0,
+    justifyContent: 'center',
+  },
+  // The same layout for text that may outgrow the screen at large text sizes.
+  idleScroll: {
+    flex: 1,
+    backgroundColor: theme.color.ink0,
+  },
+  idleContent: {
+    flexGrow: 1,
+    padding: theme.space[5],
     justifyContent: 'center',
   },
   idleTitle: {
