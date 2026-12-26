@@ -1082,6 +1082,11 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     completeRest();
   }, [resting, restRemaining, rest?.slotId, rest?.startedAtMs, runnerResting]);
 
+  // D-1: a chest stop keeps its advice on every view of this screen, also those
+  // that show no halt card.
+  const chestAdvice = lastTriage?.kind === 'matched' && lastTriage.chestStopDay != null
+    ? <HaltNextText style={styles.haltBody} /> : null;
+
   if (session === null && lastEndedSessionId != null && outcome !== null) {
     // Phase-18 post-session quiet line (Outcome View)
     const isBeginner = profile.training_age === 'beginner';
@@ -1173,6 +1178,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
           <View style={styles.outcomeDash} />
           <Text style={styles.outcomeText}>{displayMsg}</Text>
           <Text style={styles.outcomeDate}>{outcome.dateStr}</Text>
+          {chestAdvice}
           {/* W3/R1: persisted facts only, below the status. Typed lines carry
               stable movement-based keys (D6); the no-next case renders the
               ratified fallback text (D4). */}
@@ -1441,6 +1447,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
         {renderFocusedBar('pikeMethods')}
         <Text style={styles.kicker}>SESSION CHECK</Text>
         <Text style={styles.idleTitle}>This plan needs Coach review.</Text>
+        {chestAdvice}
         {/* P2-1: the copy states exactly what the predicate above tests — a
             movement above the athlete's difficulty tier, or a tier that cannot
             be confirmed at all. It claims nothing about equipment, safety,
@@ -1910,7 +1917,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
         {complete && (
           <View style={styles.completeCard} accessibilityRole="summary">
             <Text style={styles.completeTitle}>{runner?.skippedSessionPlanSlotIds.length ? 'No exercises remain.' : 'All planned work is logged.'}</Text>
-            <Text style={styles.completeBody}>{runner?.skippedSessionPlanSlotIds.length ? 'Finish this session when you are ready.' : 'Take the win. There is nothing else you need to decide here.'}</Text>
+            {chestAdvice ?? <Text style={styles.completeBody}>{runner?.skippedSessionPlanSlotIds.length ? 'Finish this session when you are ready.' : 'Take the win. There is nothing else you need to decide here.'}</Text>}
             {Boolean(runner?.skippedSessionPlanSlotIds.length) && (
               <View testID="session-complete-skipped">
                 {sessionPlan

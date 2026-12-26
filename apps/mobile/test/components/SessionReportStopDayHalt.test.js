@@ -18,6 +18,7 @@ import React from 'react';
 import { render } from '@testing-library/react-native';
 import { flattenTexts } from '@ak/inference';
 import { HaltNextText } from '../../src/components/HaltNextText';
+import SessionScreen from '../../src/screens/SessionScreen';
 import { HALT_NEXT_TEXT } from '../../src/state/haltCopy';
 import { useStore } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot } from '../../src/state/dataMaintenanceLock';
@@ -364,6 +365,50 @@ describe('F-01: a stop never outlives the day it was recorded for', () => {
     }
     expect(dayHalted()).toBe(true);
     expect(shown()).toBe(CHEST);
+  });
+
+  // Review (PR 421): the summary after "End session" is the last thing the
+  // athlete reads about a stop inside a workout, and it names the next workout.
+  test.each([['pain-chest', true, 'I have chest pain'], ['pain-sharp', false, 'sharp pain in my knee']])(
+    'the summary of a workout stopped by %s shows the chest advice: %s', async (id, expected, text) => {
+      startWorking();
+      await boot(); // resumes the workout, with today's readiness row the report form needs
+      expect(state().session).not.toBeNull();
+      expect(state().vector).not.toBeNull();
+      await reportAs(id, text);
+      expect(dayHalted()).toBe(true);
+      state().endSession();
+      expect(state().session).toBeNull();
+      const view = render(<SessionScreen />);
+      expect(view.getByTestId('session-outcome-footer')).toBeTruthy();
+      expect(view.queryAllByText(CHEST)).toHaveLength(expected ? 1 : 0);
+      view.unmount();
+    });
+
+  test('chest symptoms reported after the last set: the finished-work card shows the advice', async () => {
+    await finishASession();
+    state().startSession();
+    state().finishPreparation('already_warm', state().preparation.revision);
+    const slot = state().sessionPlan[0];
+    state().logSet(slot.movementId, 5, 0, 7, undefined, undefined, undefined, undefined, slot.sessionPlanSlotId);
+    expect(state().runner.phase).toBe('complete');
+    await reportAs('pain-chest', 'I have chest pain');
+    const view = render(<SessionScreen />);
+    expect(view.getByText('All planned work is logged.')).toBeTruthy();
+    expect(view.queryAllByText(CHEST)).toHaveLength(1);
+    view.unmount();
+  });
+
+  test('a workout held for Coach review still shows the chest advice', async () => {
+    startWorking();
+    await boot();
+    await reportAs('pain-chest', 'I have chest pain');
+    // The same view a movement above the athlete's tier opens: here one the library does not hold.
+    useStore.setState({ sessionPlan: state().sessionPlan.map((slot) => ({ ...slot, movementId: 999999 })) });
+    const view = render(<SessionScreen />);
+    expect(view.getByText('This plan needs Coach review.')).toBeTruthy();
+    expect(view.queryAllByText(CHEST)).toHaveLength(1);
+    view.unmount();
   });
 
   describe('while a health note has coach suggestions on hold', () => {
