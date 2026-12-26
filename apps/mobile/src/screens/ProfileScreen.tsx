@@ -1248,21 +1248,6 @@ export default function ProfileScreen(): React.JSX.Element {
               onPress={() => saveUiPreferences({ descriptionMode: 'expanded' })}
             />
           </View>
-          <Text style={[styles.fieldLabel, styles.preferenceLabel]}>APP TEXT SIZE</Text>
-          <View style={styles.chipWrap}>
-            {(['system', 'large', 'extra_large'] as const).map((value) => (
-              <Chip
-                key={value}
-                label={value.replace(/_/g, ' ').toUpperCase()}
-                selected={uiPreferences.textScale === value}
-                onPress={() => saveUiPreferences({ textScale: value })}
-                accessibilityLabel={`${value.replace(/_/g, ' ')} text size`}
-              />
-            ))}
-          </View>
-          <Text style={styles.fieldHint}>
-            Your device accessibility text size is always respected; this adds an optional app preference on top.
-          </Text>
         </View>
       </Disclosure>
 
@@ -1315,7 +1300,7 @@ export default function ProfileScreen(): React.JSX.Element {
         <View style={styles.mgmtSection}>
           <Text style={styles.mgmtHeading}>HISTORY &amp; MEASUREMENTS</Text>
           <Text style={styles.fieldHint}>
-            Training history stays on this device. Imported sessions always appear in the timeline; only an explicitly verified import can support capability guidance. Recent imports stay outside readiness until you explicitly mark their load history complete.
+            Training history stays on this device. Measured days shows your 14 most recent days with a record. Only an explicitly verified import can support capability guidance. Recent imports stay outside readiness until you explicitly mark their load history complete.
           </Text>
           <Text style={styles.fieldLabel}>BODYWEIGHT TODAY (KG)</Text>
           <View style={styles.numberRow}>
@@ -1408,7 +1393,7 @@ export default function ProfileScreen(): React.JSX.Element {
                     const result = importHistory(historyText, importVerified, includeImportReadiness);
                     setHistoryPreview(result.preview);
                     setHistoryNotice(result.committed
-                      ? 'History imported. It is visible in the local timeline.'
+                      ? 'History imported. Measured days shows your 14 most recent days with a record.'
                       : result.duplicate ? 'This exact import was already recorded.' : 'Import was not saved. Correct the preview issues first.');
                     if (result.committed) setRecentMeasures(loadMeasuredHistory(14));
                   }}

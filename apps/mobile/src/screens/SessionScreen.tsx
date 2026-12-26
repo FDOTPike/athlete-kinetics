@@ -29,7 +29,8 @@ import { MovementPreview } from '../components/movementPreview/MovementPreview';
 import { resolveSafeFallbackVideoUrl } from '../components/movementPreview/fallbackVideoUrl';
 import { formatAthleteDate } from '../state/athleteDate';
 import { SessionFeelPanel, describeSessionFeel } from '../components/SessionFeelPanel';
-import { HALT_NEXT_TEXT } from '../state/haltCopy';
+import { HALT_TODAY_TEXT } from '../state/haltCopy';
+import { HaltNextText } from '../components/HaltNextText';
 import { operativeReportLine } from '../state/operativeReportLine';
 import { SubjectiveReportPanel } from '../components/SubjectiveReportPanel';
 
@@ -1081,6 +1082,11 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     completeRest();
   }, [resting, restRemaining, rest?.slotId, rest?.startedAtMs, runnerResting]);
 
+  // D-1: a chest stop keeps its advice on every view of this screen, also those
+  // that show no halt card.
+  const chestAdvice = lastTriage?.kind === 'matched' && lastTriage.chestStopDay != null
+    ? <HaltNextText style={styles.haltBody} /> : null;
+
   if (session === null && lastEndedSessionId != null && outcome !== null) {
     // Phase-18 post-session quiet line (Outcome View)
     const isBeginner = profile.training_age === 'beginner';
@@ -1172,6 +1178,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
           <View style={styles.outcomeDash} />
           <Text style={styles.outcomeText}>{displayMsg}</Text>
           <Text style={styles.outcomeDate}>{outcome.dateStr}</Text>
+          {chestAdvice}
           {/* W3/R1: persisted facts only, below the status. Typed lines carry
               stable movement-based keys (D6); the no-next case renders the
               ratified fallback text (D4). */}
@@ -1316,14 +1323,19 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     ? state.getTrainingSupportDecision(sessionPlan.map((slot) => slot.movementId))
     : { status: 'support_unavailable' as const };
   if (trainingSupport.status !== 'available') {
-    return <View style={styles.idle} accessibilityRole="alert">
+    return <ScrollView style={styles.idleScroll} contentContainerStyle={styles.idleContent} accessibilityRole="alert">
       {renderFocusedBar('pikeMethods')}
+      {/* A stop stays visible above the hold, as on Today and Ready (D-1). */}
+      {lastTriage?.kind === 'matched' && lastTriage.directive.halt && <>
+        <Text style={styles.idleTitle}>{HALT_TODAY_TEXT}</Text>
+        <HaltNextText style={styles.idleBody} />
+      </>}
       <Text style={styles.idleTitle}>Coach suggestions on hold</Text>
       <Text style={styles.idleBody}>{trainingSupport.status === 'held' ? SUPPORT_HELD_MESSAGE : SUPPORT_UNAVAILABLE_MESSAGE}</Text>
       <Text style={styles.idleBody}>You can continue resting. Your completed work stays recorded.</Text>
       {session !== null && <SecondaryButton label="Finish session" accessibilityLabel="Finish session while support is on hold"
         onPress={() => { runnerHalt('manual'); endSession(); }} />}
-    </View>;
+    </ScrollView>;
   }
 
   if (session === null) {
@@ -1342,16 +1354,16 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
       hasArchivedBlock: state.hasArchivedBlock ?? false,
     }).kind === 'stopped_today') {
       return (
-        <View style={styles.idle}>
+        <ScrollView style={styles.idleScroll} contentContainerStyle={styles.idleContent}>
           {renderFocusedBar('pikeMethods')}
           <Text style={styles.kicker}>SESSION</Text>
           <Text style={styles.idleTitle}>{`${todayPlan.focus === 'full' ? 'Full body' : sessionFocusName(todayPlan.focus)} — stopped`}</Text>
           <Text style={styles.idleBody}>{STOPPED_TODAY_TEXT}</Text>
-        </View>
+        </ScrollView>
       );
     }
     return (
-      <View style={styles.idle}>
+      <ScrollView style={styles.idleScroll} contentContainerStyle={styles.idleContent}>
         {renderFocusedBar('pikeMethods')}
         <Text style={styles.kicker}>SESSION</Text>
         <Text style={styles.idleTitle}>
@@ -1367,6 +1379,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
             ? 'You will move one clear step at a time.'
             : 'Your session will stay in one clear vertical timeline.'}
         </Text>
+        {blocked && <HaltNextText style={styles.idleBody} />}
         {!blocked && (
           emptyStartPromptOpen ? (
             <View style={[styles.emptyCard, { marginTop: theme.space[5] }]} testID="empty-free-form-start-card">
@@ -1405,7 +1418,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
             />
           )
         )}
-      </View>
+      </ScrollView>
     );
   }
 
@@ -1430,10 +1443,11 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
 
   if (tierPlanViolation) {
     return (
-      <View style={styles.idle} accessibilityRole="alert">
+      <ScrollView style={styles.idleScroll} contentContainerStyle={styles.idleContent} accessibilityRole="alert">
         {renderFocusedBar('pikeMethods')}
         <Text style={styles.kicker}>SESSION CHECK</Text>
         <Text style={styles.idleTitle}>This plan needs Coach review.</Text>
+        {chestAdvice}
         {/* P2-1: the copy states exactly what the predicate above tests — a
             movement above the athlete's difficulty tier, or a tier that cannot
             be confirmed at all. It claims nothing about equipment, safety,
@@ -1447,7 +1461,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
           accessibilityLabel="Finish the blocked session"
           style={{ marginTop: theme.space[5] }}
         />
-      </View>
+      </ScrollView>
     );
   }
 
@@ -1822,6 +1836,10 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
         </View>
       )}
       <View style={{ marginTop: theme.space[3], gap: theme.space[2] }}>
+        {/* D-10: both buttons wait for both choices; say so while they do. */}
+        {(neutralReason === null || neutralCandidateId === null) && (
+          <Text style={styles.subBody}>Choose a reason and an exercise first.</Text>
+        )}
         <SecondaryButton
           label="For today only"
           accessibilityLabel="For today only"
@@ -1883,7 +1901,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
               {formatRunnerHaltReason(runner?.haltReason)}
             </Text>
             {(triageHalted || runner?.haltReason === 'safety') && (
-              <Text style={styles.haltBody}>{HALT_NEXT_TEXT}</Text>
+              <HaltNextText style={styles.haltBody} />
             )}
             <View style={{ marginTop: theme.space[4], alignSelf: 'stretch' }}>
               <SecondaryButton
@@ -1899,7 +1917,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
         {complete && (
           <View style={styles.completeCard} accessibilityRole="summary">
             <Text style={styles.completeTitle}>{runner?.skippedSessionPlanSlotIds.length ? 'No exercises remain.' : 'All planned work is logged.'}</Text>
-            <Text style={styles.completeBody}>{runner?.skippedSessionPlanSlotIds.length ? 'Finish this session when you are ready.' : 'Take the win. There is nothing else you need to decide here.'}</Text>
+            {chestAdvice ?? <Text style={styles.completeBody}>{runner?.skippedSessionPlanSlotIds.length ? 'Finish this session when you are ready.' : 'Take the win. There is nothing else you need to decide here.'}</Text>}
             {Boolean(runner?.skippedSessionPlanSlotIds.length) && (
               <View testID="session-complete-skipped">
                 {sessionPlan
@@ -2953,10 +2971,14 @@ const styles = StyleSheet.create({
     color: theme.color.textMid,
     marginTop: theme.space[2],
   },
-  idle: {
+  // Centred, and scrolling when large text outgrows the screen.
+  idleScroll: {
     flex: 1,
-    padding: theme.space[5],
     backgroundColor: theme.color.ink0,
+  },
+  idleContent: {
+    flexGrow: 1,
+    padding: theme.space[5],
     justifyContent: 'center',
   },
   idleTitle: {

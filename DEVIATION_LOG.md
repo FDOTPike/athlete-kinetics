@@ -833,3 +833,23 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
    - Migration `083_warmup_presets.sql` adds `athlete_conditioning_preference` (`profile_id = 1`, `tight_hips`, `tight_shoulders`, `tight_core`, `include_post_session_core_finisher`), preserved across `resetTrainingData` and encrypted backups.
    - Multi-lift sessions run one `120s` pulse raiser, deduplicated top-priority lift-class drills, lift-complementary conditioning add-ons (`Plank` + `Side Plank` on Squat/Deadlift vs `Reverse Plank` on Bench), and `preferLoadedAnchor` ramp sets.
    - High-demand trunk finishers (`Supine GHD Hold` `2×20–30s`, automatically down-scaled to `1×10–15s` when Squat and Deadlift share a session) surface post-session (`CF-01`..`CF-04`) for Intermediate+ athletes (or Beginner opt-in), never inside the pre-session warm-up.
+
+## 2026-12-25 — A chest-symptom stop keeps its own advice (D-1, WO-ASTRA-001)
+
+- **Ruling (owner, 2026-12-25):** for as long as a chest-symptom stop lasts, the app keeps showing the `pain-chest` entry's own sentence, word for word: "Chest symptoms under load: stop immediately. This is outside training; seek medical assessment."
+- **What changed:** Today, Plan, Ready, the workout screen and the saved report show it, also while a health note has coach suggestions on hold. Plan and the workout screen used to show only the hold then, for any stop; now the stop stays visible above it, with the wording Today and Ready already use. It takes the place of the general stop sentence (#178), because "check in tomorrow" must not stand in for "seek medical assessment". It is settled with the stop itself, from the same read of today's reports, so another stop the same day does not hide it and no screen has a second read that can fail.
+- **Also fixed (review of PR 420):** while coach suggestions were on hold, a restart lost today's stop on every screen, and without a restart an earlier day's stop did not clear. Both now follow the recorded reports. The hold still withholds every suggestion.
+- **Unchanged:** which reports stop training and for how long, matching, thresholds and all other wording. No migration.
+- **Left to the clinical review:** whether to ask anything before training resumes, and chest reports made while the matching model is not available (docket item 8).
+
+## 2026-12-25 — Seven small owner rulings (WO-ASTRA-001 D-2, D-5, D-6, D-8, D-10; WO-SOL-002 OD-02, OD-03)
+
+- **D-2:** Profile no longer offers "App text size". Nothing on screen read it. The stored preference is left in place (no migration). The phone's own text size works as before.
+- **D-5:** a one-rep max under 20 kg is not saved, the earlier value stays, and the field says: "Not saved. The lowest one-rep max this field accepts is 20 kg. Check the number you typed." An empty field, or 0 as Profile says, still clears the max.
+- **D-6:** after an import the app says: "History imported. Measured days shows your 14 most recent days with a record." Profile's own note says the same instead of "Imported sessions always appear in the timeline". Listing imported sessions in Progress is left for later.
+- **D-8:** Plan shows `INTRODUCTORY_WEEK1_NOTE` during the first seven days of a program's first block, the week the generator eases in.
+- **D-10:** while the swap buttons wait for a reason and an exercise, the sheet says: "Choose a reason and an exercise first."
+- **OD-02:** `CF-04` says "1 × 10–15 seconds", the dose already ruled and returned by `resolvePostSessionCoreFinisher`.
+- **OD-03:** a warm-up item's dose carries its number of sets. The prescribed amount, the amount stored for "done" and the extra-work limit cover all of them, up to the 3600 a row can hold. Warm-ups frozen before this carry no sets and are read as one set, as before.
+- **OD-04 (no change needed):** a saved warm-up already leaves out an exercise the athlete cannot use, with the reason shown.
+- **D-1, completed (reviews of PR 420 and PR 421):** the chest advice also shows on the summary after a workout, on the finished-work card (in place of "Take the win") and on the Coach-review view. It stays with the day of the chest report.

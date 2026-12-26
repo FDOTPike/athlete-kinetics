@@ -148,6 +148,40 @@ test('a max still being typed when moving forward and back is kept on the step',
   expect(maxField('BENCH').props.value).toBe('102.5');
 });
 
+const TOO_LOW = /^Not saved\. The lowest one-rep max/;
+test('D-5: a refused max under 20 kg keeps the earlier one; an emptied field still clears', async () => {
+  openExperience();
+  openMaxes();
+  typeMax('SQUAT', '140');
+  typeMax('BENCH', '100');
+  typeMax('SQUAT', '15');
+  expect(maxField('SQUAT').props.value).toBe('140.0');
+  expect(screen.getByText(TOO_LOW)).toBeTruthy();
+  act(() => { fireEvent.changeText(maxField('BENCH'), ''); });
+  stage1ToReview(); // the notice was already shown, so NEXT does not stop again
+  await startTraining();
+  expect(savedMaxes()).toEqual([[idOf('Competition Squat'), 140]]);
+});
+
+test('D-5: NEXT tapped while a refused max is still being typed stays once, says why, then goes on', async () => {
+  openExperience();
+  openMaxes();
+  typeMax('SQUAT', '140');
+  act(() => { fireEvent.changeText(maxField('SQUAT'), '15'); });
+  const step = stepLabel();
+  next();
+  expect(stepLabel()).toBe(step);
+  expect(screen.getByText(TOO_LOW)).toBeTruthy();
+  expect(maxField('SQUAT').props.value).toBe('140.0');
+  // Closing and opening the section does not bring the old notice back.
+  act(() => { fireEvent.press(screen.getByText('One-rep maxes (optional)')); });
+  openMaxes();
+  expect(screen.queryByText(TOO_LOW)).toBeNull();
+  stage1ToReview();
+  await startTraining();
+  expect(savedMaxes()).toEqual([[idOf('Competition Squat'), 140]]);
+});
+
 test('a + after a typed max saves the stepped value, not the typed text', async () => {
   openExperience();
   openMaxes();

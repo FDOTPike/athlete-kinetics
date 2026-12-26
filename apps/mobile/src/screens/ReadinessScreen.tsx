@@ -15,7 +15,8 @@ import { deriveTodayState, STOPPED_TODAY_TEXT } from '../state/todayState';
 import TrainingSupportNotice from '../components/TrainingSupportNotice';
 import { theme } from '../theme/theme';
 import { sessionFocusName } from '../state/sessionSummary';
-import { HALT_NEXT_TEXT, HALT_TODAY_TEXT } from '../state/haltCopy';
+import { HALT_TODAY_TEXT } from '../state/haltCopy';
+import { HaltNextText } from '../components/HaltNextText';
 import { operativeReportLine } from '../state/operativeReportLine';
 import { SafetyReportView } from '../components/SafetyReportView';
 import {
@@ -127,7 +128,7 @@ export function HeldScreenWithHalt({ lastTriage, header, children }: {
         <Text style={styles.title}>{HALT_META.title}</Text>
         <Text style={styles.body}>{HALT_META.recommendation}</Text>
         {/* Halt-only wording (#178): never the entry's adjustment cue. */}
-        <Text style={styles.haltCue}>{HALT_NEXT_TEXT}</Text>
+        <HaltNextText style={styles.haltCue} />
       </View>
       {children}
     </ScrollView>
@@ -242,7 +243,7 @@ function AvailableReadinessScreen({
             <Text style={styles.title}>{HALT_META.title}</Text>
             <Text style={styles.body}>{HALT_META.recommendation}</Text>
             {/* No "planned today" while halted (#178): no session may start. */}
-            <Text style={styles.caption}>{HALT_NEXT_TEXT}</Text>
+            <HaltNextText style={styles.caption} />
             {/* #185: the saved reports, read-only, wherever READY is opened from. */}
             <PrimaryButton label="Review safety report" onPress={() => setReportViewOpen(true)} />
           </View>
@@ -540,7 +541,7 @@ function AvailableReadinessScreen({
           <Text style={styles.caption} testID="readiness-report-line">{operativeReportLine(todaysReport)}</Text>
         )}
         {/* While halted, READY names no planned or resumable session (#178). */}
-        {halted && <Text style={styles.caption}>{HALT_NEXT_TEXT}</Text>}
+        {halted && <HaltNextText style={styles.caption} />}
         {!halted && hasLiveSession && <Text style={styles.caption}>Your active workout is ready to resume.</Text>}
         {!halted && !hasLiveSession && todayPlan !== null && (
           <Text style={styles.caption}>

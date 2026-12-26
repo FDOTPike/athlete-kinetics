@@ -11,6 +11,7 @@ import {
   NO_EMPHASIS_EXPLANATION,
   SELECTABLE_SCHEMA_TYPES,
   addDaysIso,
+  INTRODUCTORY_WEEK1_NOTE,
   applyLoadModifier,
   applyPrescriptionToSlot,
   isPrescriptionReduced,
@@ -35,6 +36,7 @@ import {
 import { RoutineTemplateBuilder } from '../components/RoutineTemplateBuilder';
 import { useNavigation, useSubViewBack } from '../navigation/navigation';
 import ProgramSetupScreen from './ProgramSetupScreen';
+import { HeldScreenWithHalt } from './ReadinessScreen';
 import NewBlockChooserScreen from './NewBlockChooserScreen';
 import InfoTip from '../components/InfoTip';
 import { blockWeekTotals, phaseCardText } from '../state/blockWeekChanges';
@@ -48,7 +50,8 @@ import { appliedAdjustmentLines, autopilotReasonCopy } from '../state/autopilotC
 import { EMPTY_ACTIVITY_LEDGER } from '../state/activityStore';
 import { sessionFocusName } from '../state/sessionSummary';
 import { formatAthleteDate } from '../state/athleteDate';
-import { HALT_NEXT_TEXT, HALT_PAUSE_CARD_TEXT, HALT_TODAY_TEXT } from '../state/haltCopy';
+import { HALT_PAUSE_CARD_TEXT, HALT_TODAY_TEXT } from '../state/haltCopy';
+import { HaltNextText } from '../components/HaltNextText';
 import { operativeReportLine } from '../state/operativeReportLine';
 import { notedReportShowsCue, reportEffectText, reportEntryName } from '../state/reportCopy';
 import { SafetyReportView } from '../components/SafetyReportView';
@@ -301,9 +304,12 @@ export default function BlockScreen(props: BlockScreenProps): React.JSX.Element 
   const narrowScopeOnly = decision.status === 'held' && typeof state.isBroadHoldFromNarrowScopes === 'function'
     ? state.isBroadHoldFromNarrowScopes(undefined, decision)
     : false;
-  if (decision.status !== 'available') return <TrainingSupportNotice unavailable={decision.status === 'support_unavailable'}
-    narrowScopeOnly={narrowScopeOnly}
-    onOpenSession={state.session !== null ? props.onSessionStarted : undefined} />;
+  // A stop stays visible above the hold, as on Today and Ready (D-1).
+  if (decision.status !== 'available') return <HeldScreenWithHalt lastTriage={state.lastTriage}>
+    <TrainingSupportNotice unavailable={decision.status === 'support_unavailable'}
+      narrowScopeOnly={narrowScopeOnly}
+      onOpenSession={state.session !== null ? props.onSessionStarted : undefined} />
+  </HeldScreenWithHalt>;
   return <AvailableBlockScreen key={state.activeAthleteId} {...props} />;
 }
 
@@ -713,6 +719,12 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
         </View>
       ) : (
         <>
+          {/* D-8: only program setup said why the first week is shorter. The first
+              block of a program is the one the generator eases in. */}
+          {block.programSequenceIndex === 1
+            && today >= block.startDate && today < addDaysIso(block.startDate, 7) && (
+            <Text style={styles.captionText} testID="plan-introductory-week">{INTRODUCTORY_WEEK1_NOTE}</Text>
+          )}
           {(() => {
             const seenPhaseTerms = new Set<string>();
             return rows.map((row) => {
@@ -1169,7 +1181,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
             <Text style={styles.cardTitle}>Stop training today</Text>
             {/* Halt-only wording (#178): never the entry's adjustment cue. */}
             <Text style={styles.bodyText}>{HALT_TODAY_TEXT}</Text>
-            <Text style={styles.bodyText}>{HALT_NEXT_TEXT}</Text>
+            <HaltNextText style={styles.bodyText} />
             {lastTriage.directive.followUp !== null && (
               <Text style={styles.followUpText}>{lastTriage.directive.followUp}</Text>
             )}
@@ -1365,7 +1377,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
           <Text style={styles.cardTitle}>Stop training today</Text>
           {/* Halt-only wording (#178): never the entry's adjustment cue. */}
           <Text style={styles.bodyText}>{HALT_TODAY_TEXT}</Text>
-          <Text style={styles.bodyText}>{HALT_NEXT_TEXT}</Text>
+          <HaltNextText style={styles.bodyText} />
           {lastTriage.directive.followUp !== null && (
             <Text style={styles.followUpText}>{lastTriage.directive.followUp}</Text>
           )}
