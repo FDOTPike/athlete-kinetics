@@ -1171,7 +1171,7 @@ export const useBackupStore = create<BackupState>((set, get) => ({
     });
     let recoveryWork: string | null = null;
     let releaseMaintenance: (() => void) | null = null;
-    let safeToRestart = true;
+    let safeToRestart = true; let dataReplaced = false;
     try {
       if (!(await actionCanProceed(get(), set))) {
         pendingRestore = null;
@@ -1205,7 +1205,7 @@ export const useBackupStore = create<BackupState>((set, get) => ({
       // A retained previous-data recovery is the undo point being used: it is
       // never rewritten or superseded, and no replacement undo point is created.
       await replaceAllData(pending.archive);
-      pendingRestore = null;
+      dataReplaced = true; pendingRestore = null;
       set({ status: 'success', message: 'Restore complete. All athlete data was replaced from the backup.', preview: null, restoreRevision: get().restoreRevision + 1 });
     } catch (error) {
       pendingRestore = null;
@@ -1228,7 +1228,7 @@ export const useBackupStore = create<BackupState>((set, get) => ({
             set({ startupSafe: false, status: 'error', message: 'Data recovery must finish before athlete data can reopen.' });
           } else {
             authorizeAthleteDataBoot();
-            restartStoreAfterRestore();
+            restartStoreAfterRestore({ clearSessionPins: dataReplaced });
           }
         }
       } finally { actionInFlight = false; }

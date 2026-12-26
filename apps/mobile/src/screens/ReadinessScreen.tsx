@@ -6,16 +6,19 @@
  * available through inline disclosure.
  */
 import InfoTip from '../components/InfoTip';
-import React, { useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { StateVectorRow } from '@ak/inference';
 import { useStore } from '../state/useStore';
 import { IS_BETA_BUILD } from '../config/features';
 import { deriveTodayState, STOPPED_TODAY_TEXT } from '../state/todayState';
+import { formatAthleteDate } from '../state/athleteDate';
+import { biometricsCopy, providerForPlatform } from '../state/biometricsCopy';
 import TrainingSupportNotice from '../components/TrainingSupportNotice';
 import { theme } from '../theme/theme';
-import { sessionFocusName } from '../state/sessionSummary';
-import { HALT_NEXT_TEXT, HALT_TODAY_TEXT } from '../state/haltCopy';
+import { NO_NEXT_SESSION_TEXT, sessionFocusName } from '../state/sessionSummary';
+import { HALT_TODAY_TEXT } from '../state/haltCopy';
+import { HaltNextText } from '../components/HaltNextText';
 import { operativeReportLine } from '../state/operativeReportLine';
 import { SafetyReportView } from '../components/SafetyReportView';
 import {
@@ -127,7 +130,7 @@ export function HeldScreenWithHalt({ lastTriage, header, children }: {
         <Text style={styles.title}>{HALT_META.title}</Text>
         <Text style={styles.body}>{HALT_META.recommendation}</Text>
         {/* Halt-only wording (#178): never the entry's adjustment cue. */}
-        <Text style={styles.haltCue}>{HALT_NEXT_TEXT}</Text>
+        <HaltNextText style={styles.haltCue} />
       </View>
       {children}
     </ScrollView>
@@ -173,6 +176,9 @@ function AvailableReadinessScreen({
   const lastTriage = useStore((s) => s.lastTriage);
   const prescription = useStore((s) => s.prescription);
   const uiPreferences = useStore((s) => s.uiPreferences);
+  const saveUiPreferences = useStore((s) => s.saveUiPreferences);
+  const biometricsStatus = useStore((s) => s.biometricsStatus);
+  const activeAthleteId = useStore((s) => s.activeAthleteId);
   const boot = useStore((s) => s.boot);
   const refreshVector = useStore((s) => s.refreshVector);
   const loadDemoAthlete = useStore((s) => s.loadDemoAthlete);
@@ -187,6 +193,11 @@ function AvailableReadinessScreen({
   const [demoBlocked, setDemoBlocked] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [reportViewOpen, setReportViewOpen] = useState(false);
+  // Decision D: one-time contextual expansion stays strictly local unless "Keep this view" is pressed.
+  const [oneTimeDetailOpen, setOneTimeDetailOpen] = useState(false);
+  useEffect(() => {
+    setOneTimeDetailOpen(false);
+  }, [activeAthleteId]);
 
   const attemptDemoLoad = React.useCallback(() => {
     const result = loadDemoAthlete();
@@ -227,6 +238,89 @@ function AvailableReadinessScreen({
   const halted = lastTriage !== null && lastTriage.kind === 'matched' && lastTriage.directive.halt;
   const hasLiveSession = session !== null;
   const primaryHandler = hasLiveSession ? onOpenSession : onOpenCoach;
+  const nextPlanned = (blockSessions ?? []).find((planned) => planned.sessionDate > today);
+  // #200: the same derivation Today uses. A planned session already finalized
+  // as complete is reported as recorded, not as still planned.
+  // F-04: one stopped safely is closed for the day, not still planned.
+  const todayKind = todayPlan === null ? null : deriveTodayState({
+    today,
+    hasActiveSession: hasLiveSession,
+    halted,
+    todayPlan: {
+      plannedSessionId: todayPlan.plannedSessionId,
+      focus: todayPlan.focus,
+      slotCount: todayPlan.slots.length,
+    },
+    blockSessions: blockSessions ?? [],
+    hasActiveBlock: block != null,
+    hasArchivedBlock: hasArchivedBlock ?? false,
+  }).kind;
+  const todaySessionDone = todayKind === 'completed_today';
+  const todaySessionStopped = todayKind === 'stopped_today';
+
+  const renderScheduleCard = (): React.JSX.Element | null => {
+    if (halted) return null;
+    if (hasLiveSession) {
+      return (
+        <View style={styles.card} testID="readiness-schedule-card">
+          <Text style={styles.wordmark}>SCHEDULE</Text>
+          <Text style={styles.title}>Workout in progress</Text>
+          <Text style={styles.body}>Your active workout is ready to resume.</Text>
+        </View>
+      );
+    }
+    if (todayPlan !== null) {
+      return (
+        <View style={styles.card} testID="readiness-schedule-card">
+          <Text style={styles.wordmark}>SCHEDULE</Text>
+          <Text style={styles.title}>
+            {todaySessionDone
+              ? `Scheduled today: ${formatFocus(todayPlan.focus)} — done`
+              : todaySessionStopped
+                ? `Scheduled today: ${formatFocus(todayPlan.focus)} — stopped`
+                : `Scheduled today: ${formatFocus(todayPlan.focus)}`}
+          </Text>
+          <Text style={styles.body}>
+            {todaySessionDone
+              ? nextPlanned !== undefined
+                ? `Next workout: ${formatFocus(nextPlanned.focus)} · ${formatAthleteDate(nextPlanned.sessionDate)}`
+                : "Today's scheduled workout is complete."
+              : todaySessionStopped
+              // The recommendation card below says so too, when there is one.
+              ? vector === null
+                ? STOPPED_TODAY_TEXT
+                : nextPlanned !== undefined
+                  ? `Next workout: ${formatFocus(nextPlanned.focus)} · ${formatAthleteDate(nextPlanned.sessionDate)}`
+                  : NO_NEXT_SESSION_TEXT
+              : `${todayPlan.slots.length} ${todayPlan.slots.length === 1 ? 'exercise' : 'exercises'} planned for today.`}
+          </Text>
+        </View>
+      );
+    }
+    if (block !== null) {
+      return (
+        <View style={styles.card} testID="readiness-schedule-card">
+          <Text style={styles.wordmark}>SCHEDULE</Text>
+          <Text style={styles.title}>Scheduled rest day</Text>
+          <Text style={styles.body}>
+            No workout is scheduled today. Scheduled rest is part of your plan, separate from low-readiness recovery.
+          </Text>
+          {nextPlanned !== undefined && (
+            <Text style={styles.caption}>
+              {`Next workout: ${formatFocus(nextPlanned.focus)} · ${formatAthleteDate(nextPlanned.sessionDate)}`}
+            </Text>
+          )}
+        </View>
+      );
+    }
+    return (
+      <View style={styles.card} testID="readiness-schedule-card">
+        <Text style={styles.wordmark}>SCHEDULE</Text>
+        <Text style={styles.title}>No plan yet</Text>
+        <Text style={styles.body}>Set up a plan to schedule your workouts and rest days.</Text>
+      </View>
+    );
+  };
 
   if (vector === null) {
     return (
@@ -242,12 +336,13 @@ function AvailableReadinessScreen({
             <Text style={styles.title}>{HALT_META.title}</Text>
             <Text style={styles.body}>{HALT_META.recommendation}</Text>
             {/* No "planned today" while halted (#178): no session may start. */}
-            <Text style={styles.caption}>{HALT_NEXT_TEXT}</Text>
+            <HaltNextText style={styles.caption} />
             {/* #185: the saved reports, read-only, wherever READY is opened from. */}
             <PrimaryButton label="Review safety report" onPress={() => setReportViewOpen(true)} />
           </View>
         )}
         {halted && reportViewOpen && <SafetyReportView onClose={() => setReportViewOpen(false)} />}
+        {!halted && renderScheduleCard()}
         <View style={styles.card}>
           <Text style={styles.wordmark}>READY</Text>
           <Text style={styles.title}>No readiness yet</Text>
@@ -342,24 +437,6 @@ function AvailableReadinessScreen({
       : stateMeta;
   const explanation = !halted && hasNoReadinessInputs(vector) ? NEUTRAL_DEFAULT_EXPLANATION : meta.explanation;
   const isRestDay = todayPlan === null && !halted && !hasLiveSession;
-  // #200: the same derivation Today uses. A planned session already finalized
-  // as complete is reported as recorded, not as still planned.
-  // F-04: one stopped safely is closed for the day, not still planned.
-  const todayKind = todayPlan === null ? null : deriveTodayState({
-    today,
-    hasActiveSession: hasLiveSession,
-    halted,
-    todayPlan: {
-      plannedSessionId: todayPlan.plannedSessionId,
-      focus: todayPlan.focus,
-      slotCount: todayPlan.slots.length,
-    },
-    blockSessions: blockSessions ?? [],
-    hasActiveBlock: block != null,
-    hasArchivedBlock: hasArchivedBlock ?? false,
-  }).kind;
-  const todaySessionDone = todayKind === 'completed_today';
-  const todaySessionStopped = todayKind === 'stopped_today';
 
   const primaryLabel = halted
     ? 'Review safety report'
@@ -463,6 +540,83 @@ function AvailableReadinessScreen({
     );
   };
 
+  const renderSignalStatus = (): React.JSX.Element => {
+    const biometricsProvider = providerForPlatform(Platform.OS);
+    const hasDate = typeof vector.date === 'string' && vector.date.length > 0;
+    const stale = hasDate && vector.date < today;
+    const recencyText = !hasDate
+      ? 'Signal date is unavailable.'
+      : stale
+        ? `Latest signals are from ${formatAthleteDate(vector.date)} (earlier than today — stale).`
+        : `Signals recorded for today (${formatAthleteDate(vector.date)}).`;
+    const missingText = biometricsProvider === 'apple_health'
+      ? vector.sleep_efficiency_pct === null
+        ? 'Sleep efficiency is not available. HRV is not read on iPhone.'
+        : 'Sleep efficiency is included. HRV is not read on iPhone.'
+      : vector.hrv_z === null && vector.sleep_efficiency_pct === null
+        ? 'Missing signals: overnight HRV and sleep efficiency are not available.'
+        : vector.hrv_z === null
+          ? 'Missing signal: overnight HRV is not available.'
+          : vector.sleep_efficiency_pct === null
+            ? 'Missing signal: sleep efficiency is not available.'
+            : 'Both overnight HRV and sleep efficiency are included.';
+    const healthHint = biometricsStatus === 'unavailable'
+      ? biometricsCopy(biometricsProvider, 'unavailable').hint
+      : biometricsStatus === 'denied'
+        ? biometricsProvider === 'apple_health'
+          ? 'The Apple Health request did not complete. The coach still works fully from training data and your reports. You can change that in Profile.'
+          : 'Permission not granted. The coach still works fully from training data and your reports. You can change that in Profile.'
+        : biometricsStatus === 'idle'
+          ? 'Connecting health data is optional. You can change that in Profile.'
+          : null;
+    return (
+      <View style={styles.signalStatusBlock} testID="readiness-signal-status">
+        <Text style={styles.caption}>{recencyText}</Text>
+        <Text style={styles.caption}>{missingText}</Text>
+        {healthHint !== null && <Text style={styles.caption}>{healthHint}</Text>}
+      </View>
+    );
+  };
+
+  const renderDetailSection = (): React.JSX.Element => (
+    <View style={{ marginTop: theme.space[3], gap: theme.space[3] }}>
+      {uiPreferences.readinessDetail === 'full' ? (
+        <Disclosure label="Full readiness metrics" hint="Numbers and recent history">
+          {renderRawMetricsList()}
+        </Disclosure>
+      ) : (
+        <>
+          <Text style={styles.caption}>
+            Full metrics are hidden for this profile. You can change that in Profile.
+          </Text>
+          <SecondaryButton
+            label={oneTimeDetailOpen ? 'Hide full metrics' : 'Show full metrics once'}
+            onPress={() => setOneTimeDetailOpen((open) => !open)}
+            accessibilityLabel={oneTimeDetailOpen ? 'Hide full readiness metrics' : 'Show full readiness metrics once'}
+            testID="readiness-inspect-once"
+          />
+          {oneTimeDetailOpen && (
+            <View style={{ gap: theme.space[3] }} testID="readiness-onetime-metrics">
+              <Text style={styles.caption}>Showing full metrics for this visit only.</Text>
+              {renderRawMetricsList()}
+              <SecondaryButton
+                label="Keep this view"
+                onPress={() => {
+                  if (typeof saveUiPreferences === 'function') {
+                    saveUiPreferences({ readinessDetail: 'full' });
+                  }
+                  setOneTimeDetailOpen(false);
+                }}
+                accessibilityLabel="Keep full readiness detail view"
+                testID="readiness-keep-view"
+              />
+            </View>
+          )}
+        </>
+      )}
+    </View>
+  );
+
   if (isRestDay) {
     return (
       <ScrollView
@@ -477,27 +631,27 @@ function AvailableReadinessScreen({
         </View>
 
         {renderReturnCheckinCard()}
+        {renderScheduleCard()}
 
         {/* Rest day only when a block exists and today is unplanned. With no
             block, say what Today says (issue #156). */}
         <Text style={styles.displayMain}>{block != null ? 'Rest day.' : 'No plan yet.'}</Text>
         <Text style={styles.displaySub}>{block != null ? "That's the work." : 'Build a plan and today gets a workout with it.'}</Text>
 
+        <View style={styles.card}>
+          <View style={styles.statusBadge}>
+            <Text style={styles.statusBadgeText}>{meta.label.toUpperCase()}</Text>
+          </View>
+          <Text style={styles.title}>{meta.title}</Text>
+          <Text style={styles.body}>{meta.recommendation}</Text>
+        </View>
+
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>DETAILS</Text>
           <Disclosure label="Why this recommendation" hint="The short explanation first">
             <Text style={styles.body}>{explanation}</Text>
-            <View style={{ marginTop: theme.space[3] }}>
-              {uiPreferences.readinessDetail === 'full' ? (
-                <Disclosure label="Full readiness metrics" hint="Numbers and recent history">
-                  {renderRawMetricsList()}
-                </Disclosure>
-              ) : (
-                <Text style={styles.caption}>
-                  Full metrics are hidden for this profile. You can change that in Profile.
-                </Text>
-              )}
-            </View>
+            {renderSignalStatus()}
+            {renderDetailSection()}
             <View style={{ marginTop: theme.space[3] }}>
               <SecondaryButton label="Refresh readiness" onPress={refreshVector} />
             </View>
@@ -522,6 +676,7 @@ function AvailableReadinessScreen({
       </View>
 
       {renderReturnCheckinCard()}
+      {!halted && renderScheduleCard()}
 
       <View style={[styles.card, styles.cardActiveSpine]}>
         <View style={styles.statusBadge}>
@@ -540,7 +695,7 @@ function AvailableReadinessScreen({
           <Text style={styles.caption} testID="readiness-report-line">{operativeReportLine(todaysReport)}</Text>
         )}
         {/* While halted, READY names no planned or resumable session (#178). */}
-        {halted && <Text style={styles.caption}>{HALT_NEXT_TEXT}</Text>}
+        {halted && <HaltNextText style={styles.caption} />}
         {!halted && hasLiveSession && <Text style={styles.caption}>Your active workout is ready to resume.</Text>}
         {!halted && !hasLiveSession && todayPlan !== null && (
           <Text style={styles.caption}>
@@ -576,17 +731,8 @@ function AvailableReadinessScreen({
           {halted && lastTriage !== null && lastTriage.kind === 'matched' && (
             <Text style={styles.haltCue}>{HALT_TODAY_TEXT}</Text>
           )}
-          <View style={{ marginTop: theme.space[3] }}>
-            {uiPreferences.readinessDetail === 'full' ? (
-              <Disclosure label="Full readiness metrics" hint="Numbers and recent history">
-                {renderRawMetricsList()}
-              </Disclosure>
-            ) : (
-              <Text style={styles.caption}>
-                Full metrics are hidden for this profile. You can change that in Profile.
-              </Text>
-            )}
-          </View>
+          {renderSignalStatus()}
+          {renderDetailSection()}
           <View style={{ marginTop: theme.space[3] }}>
             <SecondaryButton label="Refresh readiness" onPress={refreshVector} />
           </View>
@@ -632,6 +778,11 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.control,
     padding: theme.space[5],
     gap: theme.space[4],
+    marginBottom: theme.space[3],
+  },
+  signalStatusBlock: {
+    marginTop: theme.space[2],
+    gap: theme.space[1],
   },
   cardActiveSpine: {
     borderLeftWidth: 3,

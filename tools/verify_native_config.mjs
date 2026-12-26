@@ -1166,7 +1166,45 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     'falsifier: silently exiting the 60 s post-restore loop with restoreOfferHandled == false fails the restore race contract',
     !hasPostRestoreOfferLoop(silentDeadlineExitPostRestore),
   );
+  // An app-wide tab tap after an accessibility audit twice left the previous
+  // screen open (runs 50281024379 and 51846863206). test1 taps the shell's own
+  // controls and checks each switch.
+  const auditBody = suite.match(/func test1_onboardingNavigationAndAccessibility\([\s\S]*?\n  \}/)?.[0] ?? '';
+  const openShellBody = suite.match(/private func openFromShell\([\s\S]*?\n  \}/)?.[0] ?? '';
+  const opensShellControlsDirectly = (testSrc, helperSrc) => {
+    const test = stripSwiftComments(testSrc);
+    const helper = stripSwiftComments(helperSrc);
+    const order = ['element("shell-root").children(matching: .any)', 'XCTAssertTrue(control.isHittable',
+      'control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()', 'wait(element(marker)',
+      'NSPredicate(format: "isSelected == true"), object: control)', 'XCTAssertEqual(selected, .completed'].map((s) => helper.indexOf(s));
+    return order.every((at, i) => at !== -1 && (i === 0 || at > order[i - 1]))
+      && (helper.match(/\.tap\(\)/g) ?? []).length === 1
+      && !/\btap\("(?:tab|header)-/.test(test)
+      && (test.match(/\bopenFromShell\(/g) ?? []).length === 3;
+  };
+  check('test1 opens every tab with one direct tap on the shell control and checks that it is selected',
+    opensShellControlsDirectly(auditBody, openShellBody));
+  check('falsifier: an app-wide tab tap in test1, or dropping the selected-state check, fails closed',
+    !opensShellControlsDirectly(auditBody.replace('openFromShell("tab-coach", "Plan", "shell-primary-tabs")', 'tap("tab-coach", "Plan")'), openShellBody)
+      && !opensShellControlsDirectly(auditBody, openShellBody.replace('XCTAssertEqual(selected, .completed', 'log(String(describing: selected')));
   const unlockBody = suite.match(/private func unlockAdvancedTools\([\s\S]*?\n  \}/)?.[0] ?? '';
+  // The app forgets the count after 5 s without a tap. A gesture the runner held
+  // up is repeated; seven taps in good time that unlock nothing are a failure.
+  const repeatsOnlyInterruptedTaps = (src) => {
+    const code = stripSwiftComments(src);
+    const guard = code.search(/for _ in 1\.\.\.2 where \(gaps\.max\(\) \?\? 0\) >= 4 \{/);
+    const waited = code.indexOf('manager.waitForExistence(timeout: 10)');
+    const again = code.indexOf('gaps = sevenTaps()', guard);
+    const final = code.lastIndexOf('wait(element("advanced-athlete-manager")');
+    return guard !== -1 && guard < waited && waited < again && again < final
+      && (code.match(/sevenTaps\(\)/g) ?? []).length === 3
+      && /func sevenTaps\(\) -> \[TimeInterval\] \{[\s\S]*?for _ in 1\.\.\.7 \{ centre\.tap\(\)/.test(code);
+  };
+  check('unlockAdvancedTools repeats the seven taps only when a gap shows they were interrupted, at most twice',
+    repeatsOnlyInterruptedTaps(unlockBody));
+  check('falsifier: repeating the taps whatever the gaps, or without waiting out the 5 s reset, fails closed',
+    !repeatsOnlyInterruptedTaps(unlockBody.replace(' where (gaps.max() ?? 0) >= 4', ''))
+      && !repeatsOnlyInterruptedTaps(unlockBody.replace('manager.waitForExistence(timeout: 10)', 'manager.waitForExistence(timeout: 1)')));
   const hasDecoupledBuildUnlock = (src) => {
     const code = stripSwiftComments(src);
     return /\blet\s+build\s*=\s*element\(\s*labelBeginsWith:\s*"Build "\s*\)/.test(code)
@@ -1616,6 +1654,23 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
       && !isHardenedCancelFilesSheet(fallbackGatedWholeAppCancel)
       && !isHardenedCancelFilesSheet(earlyNonHittableAcceptCancel),
   );
+
+  // Profile's index repeats the section's name as plain text above the section,
+  // so the section is opened by its heading button, never by any element of that name.
+  const openHistoryBody = suite.match(/private func openHistoryAndDataSection\([\s\S]*?\n  \}/)?.[0] ?? '';
+  const opensHistoryByItsButton = (src) => {
+    const code = stripSwiftComments(src);
+    const heading = code.indexOf('app.buttons.matching(NSPredicate(format: "label == \'History and data\'")).firstMatch');
+    const tap = code.indexOf('heading.tap()');
+    const opened = code.indexOf('wait(section, "the backup section after opening History and data")');
+    return heading !== -1 && heading < tap && tap < opened
+      && !/(tap|element)\("History and data"/.test(code);
+  };
+  check('openHistoryAndDataSection taps the section heading button, not the Profile index text of the same name',
+    opensHistoryByItsButton(openHistoryBody));
+  check('falsifier: opening History and data by any element of that name fails closed',
+    !opensHistoryByItsButton(openHistoryBody.replace(/app\.buttons\.matching\([^\n]*/, 'element("History and data")'))
+      && !opensHistoryByItsButton('tap("History and data", "the History and data heading")'));
 
   // The Files sheet can take longer to open than the waits for what is inside
   // it, so those waits may only start once the sheet's own bar is up.

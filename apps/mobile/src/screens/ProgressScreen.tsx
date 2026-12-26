@@ -32,9 +32,10 @@ import { useStore, type BlockSessionSummary, type RecentSessionOutcome } from '.
 import { athleteDataBootAllowed } from '../state/dataMaintenanceLock';
 import { theme } from '../theme/theme';
 import { formatAthleteDate } from '../state/athleteDate';
-import { CompactDescription, Disclosure, ListRow } from '../components/ui';
+import { CompactDescription, Disclosure, ListRow, PrimaryButton } from '../components/ui';
 import { measuredDayDetail } from './measuredDayDetail';
 import { buildSessionSummary, markPerDumbbell, sessionFocusName } from '../state/sessionSummary';
+import { formatComparableChangeDelta, type LatestComparableChange } from '../state/progressComparison';
 
 const OUTCOME_LABELS: Record<string, string> = {
   followed_plan: 'Plan followed',
@@ -237,10 +238,17 @@ function PastSessionSummary({ sessionId, load }: {
   );
 }
 
-export default function ProgressScreen(): React.JSX.Element {
+export interface ProgressScreenProps {
+  onOpenPlan?: () => void;
+}
+
+export default function ProgressScreen({ onOpenPlan }: ProgressScreenProps = {}): React.JSX.Element {
   const loadRecentOutcomes = useStore((s) => s.loadRecentOutcomes);
   const loadMeasuredHistory = useStore((s) => s.loadMeasuredHistory);
   const loadSessionSummaryFacts = useStore((s) => s.loadSessionSummaryFacts);
+  const loadLatestComparableChange = useStore((s) => s.loadLatestComparableChange);
+  const oneRepMaxes = useStore((s) => s.oneRepMaxes) ?? {};
+  const trend = useStore((s) => s.trend) ?? [];
   const session = useStore((s) => s.session);
   const rawEarlierOpenSessions = useStore((s) => s.earlierOpenSessions);
   const focus = useStore((s) => s.focus) ?? null;
@@ -263,10 +271,21 @@ export default function ProgressScreen(): React.JSX.Element {
   // Walk 2 (W2-9): a recent session opens in place to its own summary.
   const [openSessionId, setOpenSessionId] = useState<number | null>(null);
   const [recentMeasures, setRecentMeasures] = useState<ReturnType<typeof loadMeasuredHistory>>([]);
+  const [comparableChange, setComparableChange] = useState<LatestComparableChange | null>(null);
+  const hasDemoHistory = useStore((s) => s.hasDemoHistory) === true;
 
   useEffect(() => {
     setRecentOutcomes(loadRecentOutcomes(20)?.slice(0, 20) ?? []);
     setRecentMeasures(loadMeasuredHistory(14));
+    if (typeof loadLatestComparableChange === 'function') {
+      try {
+        setComparableChange(loadLatestComparableChange());
+      } catch {
+        setComparableChange(null);
+      }
+    } else {
+      setComparableChange(null);
+    }
     // Re-read when a session ends, an earlier open workout resolves, or athlete/block state reloads.
   }, [
     session,
@@ -279,6 +298,7 @@ export default function ProgressScreen(): React.JSX.Element {
     rawMovements,
     loadRecentOutcomes,
     loadMeasuredHistory,
+    loadLatestComparableChange,
   ]);
 
   // Plan's calendar marks today in the seven-day row anchored to the block start,
@@ -452,6 +472,14 @@ export default function ProgressScreen(): React.JSX.Element {
     </View>
   );
   const measuredRows = recentMeasures.slice(0, 14);
+  const recordedMaxEntries = Object.entries(oneRepMaxes)
+    .map(([id, kg]) => ({
+      movementId: Number(id),
+      kg,
+      name: movements.find((m) => m.movement_id === Number(id))?.name ?? `Movement ${id}`,
+    }))
+    .filter((entry) => Number.isFinite(entry.kg) && entry.kg > 0)
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} testID="progress-screen">
@@ -461,14 +489,53 @@ export default function ProgressScreen(): React.JSX.Element {
         </Text>
       </CompactDescription>
 
+      {hasDemoHistory && (
+        <View style={styles.card} testID="progress-demo-provenance">
+          <Text style={styles.sectionTitle}>DEMO DATA</Text>
+          <Text style={styles.caption}>
+            180-day demo athlete history is loaded in this profile.
+          </Text>
+        </View>
+      )}
+
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>RECENT SESSIONS</Text>
         {recentOutcomes === null || recentOutcomes.length === 0 ? (
-          <Text style={styles.caption} testID="progress-outcomes-none">
-            No finalized session outcomes recorded yet.
-          </Text>
+          <View style={styles.emptyBlock}>
+            <Text style={styles.caption} testID="progress-outcomes-none">
+              No finalized session outcomes recorded yet.
+            </Text>
+            <Text style={styles.caption}>
+              Completed workouts, measured days, personal records, goals, and trend windows stay separate. Drafts and skipped exercises are excluded.
+            </Text>
+            {onOpenPlan !== undefined && (
+              <PrimaryButton
+                label="Open plan"
+                onPress={onOpenPlan}
+                accessibilityLabel="Open your training plan"
+                testID="progress-empty-open-plan"
+              />
+            )}
+          </View>
         ) : (
           <>
+            {comparableChange !== null ? (
+              <View style={styles.card} testID="progress-comparable-change">
+                <Text style={styles.sectionTitle}>COMPARABLE CHANGE</Text>
+                <Text style={styles.cardTitle}>{comparableChange.movementName}</Text>
+                <Text style={styles.cardBody}>{formatComparableChangeDelta(comparableChange)}</Text>
+                <Text style={styles.caption}>
+                  {`${formatAthleteDate(comparableChange.sessionDate)} vs ${formatAthleteDate(comparableChange.priorSessionDate)} · ${comparableChange.source}`}
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.caption} testID="progress-comparison-sparse">
+                No comparable change yet. Comparisons require two matching logged sessions of the same exercise and loading type.
+              </Text>
+            )}
+            <Text style={styles.caption}>
+              Completed workouts only. Drafts, skipped exercises, and unlogged sessions are excluded.
+            </Text>
             {visibleOutcomes.map((row, i) => renderOutcomeRow(row, i))}
             {earlierOutcomes.length > 0 && (
               <Disclosure
@@ -502,7 +569,35 @@ export default function ProgressScreen(): React.JSX.Element {
 
       <View style={styles.section}>
         <Disclosure
+          label={recordedMaxEntries.length > 0 ? `Personal records (${recordedMaxEntries.length})` : 'Personal records'}
+          hint="Recorded one-rep maxes — separate from workout totals"
+          testID="progress-records-disclosure"
+        >
+          {recordedMaxEntries.length === 0 ? (
+            <Text style={styles.caption} testID="progress-records-none">
+              No personal records recorded yet. Single working sets are not converted into estimated records.
+            </Text>
+          ) : (
+            <>
+              <Text style={styles.caption}>
+                Recorded one-rep maxes only. Single working sets are not converted into estimated records.
+              </Text>
+              {recordedMaxEntries.map((entry) => (
+                <ListRow
+                  key={entry.movementId}
+                  label={entry.name}
+                  detail={`${entry.kg} kg`}
+                />
+              ))}
+            </>
+          )}
+        </Disclosure>
+      </View>
+
+      <View style={styles.section}>
+        <Disclosure
           label={measuredRows.length > 0 ? `Measured days (${measuredRows.length})` : 'Measured days'}
+          hint="Daily bodyweight, sleep, and heart rate — separate from completed workouts"
           testID="progress-measured-days-disclosure"
         >
           {measuredRows.length === 0 ? (
@@ -520,6 +615,33 @@ export default function ProgressScreen(): React.JSX.Element {
           )}
         </Disclosure>
       </View>
+
+      <View style={styles.section}>
+        <Disclosure
+          label={trend.length > 0 ? `Trend windows (${trend.length} days)` : 'Trend windows'}
+          hint="Readiness window — separate from workout count and measured days"
+          testID="progress-trend-window-disclosure"
+        >
+          {trend.length < 2 ? (
+            <Text style={styles.caption} testID="progress-trend-none">
+              Not enough recorded days for a trend window yet. Days without scored inputs use a neutral default or are excluded.
+            </Text>
+          ) : (
+            <>
+              <Text style={styles.caption}>
+                Readiness trend window. Days without scored inputs use a neutral default or are excluded.
+              </Text>
+              {trend.slice(-7).reverse().map((point) => (
+                <ListRow
+                  key={point.date}
+                  label={formatAthleteDate(point.date)}
+                  detail={`${Math.round(point.readiness_score)} / 100`}
+                />
+              ))}
+            </>
+          )}
+        </Disclosure>
+      </View>
     </ScrollView>
   );
 }
@@ -532,4 +654,16 @@ const styles = StyleSheet.create({
   section: { marginTop: theme.space[5], gap: theme.space[2] },
   sectionTitle: { ...theme.font.eyebrow, color: theme.color.textLow },
   pastSummary: { paddingLeft: theme.space[4], paddingBottom: theme.space[2], gap: theme.space[1] },
+  emptyBlock: { gap: theme.space[3] },
+  card: {
+    backgroundColor: theme.color.ink1,
+    borderWidth: 1,
+    borderColor: theme.color.line,
+    borderRadius: theme.radius.control,
+    padding: theme.space[4],
+    gap: theme.space[1],
+    marginTop: theme.space[2],
+  },
+  cardTitle: { ...theme.font.cue, color: theme.color.textHi },
+  cardBody: { ...theme.font.body, color: theme.color.textHi },
 });

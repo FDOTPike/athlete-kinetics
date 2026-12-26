@@ -36,7 +36,7 @@ import { WarmupPresetsPanel } from '../components/WarmupPresetsPanel';
 import appJson from '../../app.json';
 import { theme } from '../theme/theme';
 import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
-import { useStore } from '../state/useStore';
+import { useStore } from '../state/useStore'; import { DEFAULT_MANUAL_PINS, countActiveManualPins } from '../state/manualPins';
 import { coachModeAthleteName } from '../state/coachModeAthlete';
 import { useBackupStore } from '../state/backupStore';
 import {
@@ -153,8 +153,8 @@ function ChipRow<T extends string>({ label, options, optionLabels, value, onSele
  * `programFinished` is a program in review_due: it has finished, so there is no
  * current block or rest of the program to keep the old objective (owner ruling).
  */
-const objectiveDisplayLabel = (objective: string): string =>
-  OBJECTIVE_LABEL[objective as keyof typeof OBJECTIVE_LABEL] ?? objective.replace(/_/g, ' ');
+const objectiveDisplayLabel = (objective: string | undefined): string =>
+  objective ? (OBJECTIVE_LABEL[objective as keyof typeof OBJECTIVE_LABEL] ?? objective.replace(/_/g, ' ')) : 'Not set';
 
 export const objectiveChangeText = (
   from: string,
@@ -224,8 +224,8 @@ export default function ProfileScreen(): React.JSX.Element {
   const { fontScale } = useWindowDimensions();
   const profile = useStore((s) => s.profile);
   const saveProfile = useStore((s) => (s.status === 'ready' ? s.saveProfile : inertWhileClosed));
-  const uiPreferences = useStore((s) => s.uiPreferences);
-  const saveUiPreferences = useStore((s) => (s.status === 'ready' ? s.saveUiPreferences : inertWhileClosed));
+  const uiPreferences = useStore((s) => s.uiPreferences); const manualPins = useStore((s) => s.manualPins) ?? DEFAULT_MANUAL_PINS;
+  const saveUiPreferences = useStore((s) => (s.status === 'ready' ? s.saveUiPreferences : inertWhileClosed)); const setManualPin = useStore((s) => (s.status === 'ready' ? s.setManualPin : inertWhileClosed));
   const loadPreference = useStore((s) => s.loadPreference);
   const saveLoadPreference = useStore((s) => (s.status === 'ready' ? s.saveLoadPreference : refusedWhileClosed));
   const loadIntents = useStore((s) => s.loadIntents);
@@ -362,10 +362,10 @@ export default function ProfileScreen(): React.JSX.Element {
   const profileScrollOffsetY = useRef<number>(0);
   const [confirmingSwitchProfileId, setConfirmingSwitchProfileId] = useState<number | null>(null);
   const [confirmingDeleteBandLevel, setConfirmingDeleteBandLevel] = useState<number | null>(null);
-  const [equipmentItemsOpen, setEquipmentItemsOpen] = useState(false);
-  const [trainingOpen, setTrainingOpen] = useState(false);
-  const [displayOpen, setDisplayOpen] = useState(false);
-  const [historyDataOpen, setHistoryDataOpen] = useState(backupActive);
+  const [equipmentItemsOpen, setEquipmentItemsOpen] = useState(false); const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [trainingOpen, setTrainingOpen] = useState(false); const [healthOpen, setHealthOpen] = useState(false);
+  const [displayOpen, setDisplayOpen] = useState(false); const sectionOffsetsY = useRef<Record<string, number>>({});
+  const [historyDataOpen, setHistoryDataOpen] = useState(backupActive); const scrollToArea = (key: string): void => { const y = sectionOffsetsY.current[key]; if (y !== undefined) profileScrollRef.current?.scrollTo({ y: Math.max(0, y - theme.space[3]), animated: true }); };
   const [focusGoalsDirty, setFocusGoalsDirty] = useState(false);
   const [sportDirty, setSportDirty] = useState(false);
   const [warmupDirty, setWarmupDirty] = useState(false);
@@ -497,7 +497,7 @@ export default function ProfileScreen(): React.JSX.Element {
     setPendingObjectiveChoice(objective === null ? null : { objective, scope: objectiveScope });
   };
   const resetDisclosureState = useCallback(() => {
-    setEquipmentItemsOpen(false);
+    setEquipmentItemsOpen(false); setShortcutsOpen(false); setHealthOpen(false);
     setTrainingOpen(false);
     setDisplayOpen(false);
     setHistoryDataOpen(backupActiveRef.current);
@@ -796,6 +796,78 @@ export default function ProfileScreen(): React.JSX.Element {
       </View>
 
       <HealthTrainingSupportForm />
+      <View style={styles.indexCard} testID="profile-compact-index">
+        <Text style={styles.mgmtHeading}>PROFILE INDEX</Text>
+        {[
+          {
+            key: 'training',
+            title: 'Training',
+            summary: `${objectiveDisplayLabel(profile.objective)} · ${profile.training_age} · ${profile.weekly_frequency}d/wk · ${profile.session_duration_cap_min} min`,
+            onEdit: () => { setTrainingOpen(true); scrollToArea('training'); },
+          },
+          {
+            key: 'equipment',
+            title: 'Equipment',
+            summary: matchedEquipmentPreset !== null
+              ? `${matchedEquipmentPreset.replace(/_/g, ' ')}${specialistOwnedItems.length > 0 ? ` + ${specialistOwnedItems.length} specialist` : ''}`
+              : `${standardOwnedCount} of ${STANDARD_EQUIPMENT_ITEMS.length} standard${specialistOwnedItems.length > 0 ? ` + ${specialistOwnedItems.length} specialist` : ''}`,
+            onEdit: () => { setEquipmentItemsOpen(true); scrollToArea('equipment'); },
+          },
+          {
+            key: 'display',
+            title: 'Display',
+            summary: `${uiPreferences.sessionModeOverride === null ? 'Tier default' : uiPreferences.sessionModeOverride === 'guided' ? 'Guided' : 'Self-directed'} · Readiness ${uiPreferences.readinessDetail} · Rest timer ${uiPreferences.restTimerEnabled ? 'on' : 'off'}`,
+            onEdit: () => { setDisplayOpen(true); scrollToArea('display'); },
+          },
+          {
+            key: 'shortcuts',
+            title: 'Shortcuts',
+            summary: (() => {
+              const pinnedCount = countActiveManualPins(manualPins);
+              return pinnedCount === 0 ? 'Manual pins · none active' : `${pinnedCount} of 4 pinned`;
+            })(),
+            onEdit: () => { setShortcutsOpen(true); scrollToArea('shortcuts'); },
+          },
+          {
+            key: 'health',
+            title: 'Health data',
+            summary: biometricsStatus === 'ready'
+              ? (providerForPlatform(Platform.OS) === 'apple_health' ? 'Access requested' : 'Connected')
+              : biometricsStatus === 'denied'
+                ? 'Not granted'
+                : biometricsStatus === 'unavailable'
+                  ? 'Not available'
+                  : 'Optional',
+            onEdit: () => { setHealthOpen(true); scrollToArea('health'); },
+          },
+          {
+            key: 'history',
+            title: 'History and data',
+            summary: 'Backup, restore, imports, and reset',
+            onEdit: () => { setHistoryDataOpen(true); scrollToArea('history'); },
+          },
+        ].map((area) => (
+          <View key={area.key} style={styles.indexRow}>
+            <View style={styles.indexInfo}>
+              <Text style={styles.indexTitle}>{area.title}</Text>
+              <Text style={styles.indexSummary}>{area.summary}</Text>
+            </View>
+            <Pressable
+              onPress={area.onEdit}
+              accessibilityRole="button"
+              accessibilityLabel={`Edit ${area.title}`}
+              testID={`profile-index-edit-${area.key}`}
+              style={({ pressed }) => [styles.indexEditBtn, pressed && styles.numBtnPressed]}
+            >
+              <Text style={styles.indexEditText}>Edit</Text>
+            </Pressable>
+          </View>
+        ))}
+      </View>
+      <View
+        testID="profile-training-controls-anchor"
+        onLayout={(e) => { sectionOffsetsY.current.training = e.nativeEvent.layout.y; }}
+      >
       <ChipRow
         label="1 · OBJECTIVE"
         tip={OBJECTIVE_TIP[profile.objective]}
@@ -848,7 +920,8 @@ export default function ProfileScreen(): React.JSX.Element {
         onDec={() => saveProfile({ session_duration_cap_min: profile.session_duration_cap_min - 15 })}
         onInc={() => saveProfile({ session_duration_cap_min: profile.session_duration_cap_min + 15 })}
       />
-      <View style={styles.field}>
+      </View>
+      <View style={styles.field} onLayout={(e) => { sectionOffsetsY.current.equipment = e.nativeEvent.layout.y; }}>
         <CompactDescription label="EQUIPMENT INVENTORY" heading={<Text style={styles.fieldLabel}>EQUIPMENT INVENTORY</Text>}>
           <Text style={styles.fieldHint}>
             Workouts only ever prescribe movements your equipment can support.
@@ -926,6 +999,7 @@ export default function ProfileScreen(): React.JSX.Element {
         </Disclosure>
       </View>
 
+      <View>
       <Disclosure
         label="Training"
         hint={effectiveEffortSummary}
@@ -1186,7 +1260,9 @@ export default function ProfileScreen(): React.JSX.Element {
           )}
         </View>
       </Disclosure>
+      </View>
 
+      <View onLayout={(e) => { sectionOffsetsY.current.display = e.nativeEvent.layout.y; }}>
       <Disclosure
         label="Display"
         open={displayOpen}
@@ -1248,24 +1324,71 @@ export default function ProfileScreen(): React.JSX.Element {
               onPress={() => saveUiPreferences({ descriptionMode: 'expanded' })}
             />
           </View>
-          <Text style={[styles.fieldLabel, styles.preferenceLabel]}>APP TEXT SIZE</Text>
-          <View style={styles.chipWrap}>
-            {(['system', 'large', 'extra_large'] as const).map((value) => (
-              <Chip
-                key={value}
-                label={value.replace(/_/g, ' ').toUpperCase()}
-                selected={uiPreferences.textScale === value}
-                onPress={() => saveUiPreferences({ textScale: value })}
-                accessibilityLabel={`${value.replace(/_/g, ' ')} text size`}
-              />
-            ))}
-          </View>
-          <Text style={styles.fieldHint}>
-            Your device accessibility text size is always respected; this adds an optional app preference on top.
-          </Text>
         </View>
       </Disclosure>
+      </View>
 
+      <View onLayout={(e) => { sectionOffsetsY.current.shortcuts = e.nativeEvent.layout.y; }}>
+      <Disclosure
+        label="Shortcuts"
+        hint="Manual pins for active workouts"
+        open={shortcutsOpen}
+        onOpenChange={setShortcutsOpen}
+        style={styles.expertSection}
+        testID="profile-group-shortcuts"
+      >
+        <View style={styles.field}>
+          <Text style={styles.fieldHint}>
+            Manual choices only. Explicit settings always win.
+          </Text>
+          {([
+            {
+              key: 'restControls' as const,
+              title: 'Rest controls',
+              description: 'Show the timer controls when rest starts. Your rest duration stays the same.',
+              testID: 'manual-pin-rest-controls',
+            },
+            {
+              key: 'formCues' as const,
+              title: 'Form cues',
+              description: 'Show approved form cues before a lift. Unreviewed movement visuals stay locked.',
+              testID: 'manual-pin-form-cues',
+            },
+            {
+              key: 'loadHistory' as const,
+              title: 'Load history',
+              description: 'Show your last set beside the target.',
+              testID: 'manual-pin-load-history',
+            },
+            {
+              key: 'directEffort' as const,
+              title: 'Direct effort',
+              description: 'Keep direct effort visible alongside clean reps left and Not sure.',
+              testID: 'manual-pin-direct-effort',
+            },
+          ]).map((item) => {
+            const pinned = manualPins[item.key];
+            return (
+              <View key={item.key} style={styles.shortcutRow}>
+                <View style={styles.indexInfo}>
+                  <Text style={styles.indexTitle}>{item.title}</Text>
+                  <Text style={styles.indexSummary}>{item.description}</Text>
+                </View>
+                <Chip
+                  testID={item.testID}
+                  label={pinned ? 'Unpin' : 'Pin'}
+                  selected={pinned}
+                  onPress={() => setManualPin?.(item.key, !pinned)}
+                  accessibilityLabel={`${pinned ? 'Unpin' : 'Pin'} ${item.title.toLowerCase()}`}
+                />
+              </View>
+            );
+          })}
+        </View>
+      </Disclosure>
+      </View>
+
+      <View onLayout={(e) => { sectionOffsetsY.current.history = e.nativeEvent.layout.y; }}>
       <Disclosure
         label="History and data"
         open={historyDataOpen}
@@ -1315,7 +1438,7 @@ export default function ProfileScreen(): React.JSX.Element {
         <View style={styles.mgmtSection}>
           <Text style={styles.mgmtHeading}>HISTORY &amp; MEASUREMENTS</Text>
           <Text style={styles.fieldHint}>
-            Training history stays on this device. Imported sessions always appear in the timeline; only an explicitly verified import can support capability guidance. Recent imports stay outside readiness until you explicitly mark their load history complete.
+            Training history stays on this device. Measured days shows your 14 most recent days with a record. Only an explicitly verified import can support capability guidance. Recent imports stay outside readiness until you explicitly mark their load history complete.
           </Text>
           <Text style={styles.fieldLabel}>BODYWEIGHT TODAY (KG)</Text>
           <View style={styles.numberRow}>
@@ -1408,7 +1531,7 @@ export default function ProfileScreen(): React.JSX.Element {
                     const result = importHistory(historyText, importVerified, includeImportReadiness);
                     setHistoryPreview(result.preview);
                     setHistoryNotice(result.committed
-                      ? 'History imported. It is visible in the local timeline.'
+                      ? 'History imported. Measured days shows your 14 most recent days with a record.'
                       : result.duplicate ? 'This exact import was already recorded.' : 'Import was not saved. Correct the preview issues first.');
                     if (result.committed) setRecentMeasures(loadMeasuredHistory(14));
                   }}
@@ -1632,8 +1755,16 @@ export default function ProfileScreen(): React.JSX.Element {
           )}
         </View>
       </Disclosure>
+      </View>
 
-      <Disclosure label="Heart rate and sleep data (optional)" style={styles.expertSection} testID="profile-health-data">
+      <View onLayout={(e) => { sectionOffsetsY.current.health = e.nativeEvent.layout.y; }}>
+      <Disclosure
+        label="Heart rate and sleep data (optional)"
+        open={healthOpen}
+        onOpenChange={setHealthOpen}
+        style={styles.expertSection}
+        testID="profile-health-data"
+      >
         <View style={styles.field}>
           <View style={styles.fieldLabelRow}>
             <Text style={styles.fieldLabel}>{healthCopy.title}</Text>
@@ -1658,6 +1789,7 @@ export default function ProfileScreen(): React.JSX.Element {
           )}
         </View>
       </Disclosure>
+      </View>
 
       {/* ---- Learning & Terminology Glossary ---- */}
       <View style={styles.mgmtSection} testID="learning-terminology-section">
@@ -2023,6 +2155,53 @@ const styles = StyleSheet.create({
   },
   safetyTitle: { ...theme.font.eyebrow, color: theme.color.textHi, marginBottom: theme.space[1] },
   safetyText: { ...theme.font.label, color: theme.color.textMid },
+  indexCard: {
+    backgroundColor: theme.color.ink1,
+    borderColor: theme.color.line,
+    borderRadius: theme.radius.control,
+    borderWidth: 1,
+    padding: theme.space[3],
+    marginBottom: theme.space[4],
+    gap: theme.space[2],
+  },
+  indexRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.space[2],
+    paddingTop: theme.space[2],
+    borderTopWidth: 1,
+    borderTopColor: theme.color.line,
+  },
+  shortcutRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.space[2],
+    paddingVertical: theme.space[2],
+    borderTopWidth: 1,
+    borderTopColor: theme.color.line,
+  },
+  indexInfo: {
+    flex: 1,
+    minWidth: 160,
+    gap: theme.space[1],
+  },
+  indexTitle: { ...theme.font.body, fontWeight: '700', color: theme.color.textHi },
+  indexSummary: { ...theme.font.label, color: theme.color.textMid },
+  indexEditBtn: {
+    minWidth: theme.touch.min,
+    minHeight: theme.touch.min,
+    paddingHorizontal: theme.space[3],
+    borderRadius: theme.radius.control,
+    borderWidth: 1,
+    borderColor: theme.color.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  indexEditText: { ...theme.font.label, fontWeight: '700', color: theme.color.chalk },
   mgmtSection: {
     marginTop: theme.space[3],
     paddingTop: theme.space[4],

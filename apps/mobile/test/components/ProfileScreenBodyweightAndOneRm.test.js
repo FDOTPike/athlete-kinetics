@@ -263,6 +263,66 @@ describe('ProfileScreen one-rep-max clamp notice', () => {
     expect(screen.getByText(/^Saved as 500\.0 kg/)).toBeOnTheScreen();
   };
 
+  // Owner decision D-5, 2026-12-25 (audit finding F-16): under 20 kg used to
+  // clear the max without a word, an existing one included.
+  const TOO_LOW = 'Not saved. The lowest one-rep max this field accepts is 20 kg. Check the number you typed.';
+  test.each(['15', '19.9', '1'])('a max of %s kg keeps the earlier value and says why', (typed) => {
+    renderProfile();
+    fireEvent.changeText(squat(), '100');
+    fireEvent(squat(), 'endEditing');
+    fireEvent.changeText(squat(), typed);
+    fireEvent(squat(), 'endEditing');
+    expect(squat().props.value).toBe('100.0');
+    expect(Object.values(useStore.getState().oneRepMaxes)).toEqual([100]);
+    expect(screen.getByText(TOO_LOW)).toBeOnTheScreen();
+    fireEvent.changeText(squat(), '110');
+    expect(screen.queryByText(TOO_LOW)).toBeNull();
+  });
+
+  test('a first max under 20 kg is not saved and says why; 20 kg and an empty field still work', () => {
+    renderProfile();
+    fireEvent.changeText(squat(), '15');
+    fireEvent(squat(), 'endEditing');
+    expect(squat().props.value).toBe('');
+    expect(useStore.getState().oneRepMaxes).toEqual({});
+    expect(screen.getByText(TOO_LOW)).toBeOnTheScreen();
+    fireEvent.changeText(squat(), '20');
+    fireEvent(squat(), 'endEditing');
+    expect(Object.values(useStore.getState().oneRepMaxes)).toEqual([20]);
+    expect(screen.queryByText(TOO_LOW)).toBeNull();
+    fireEvent.changeText(squat(), '');
+    fireEvent(squat(), 'endEditing');
+    expect(useStore.getState().oneRepMaxes).toEqual({});
+    expect(screen.queryByText(TOO_LOW)).toBeNull();
+  });
+
+  test.each(['0', '0.0'])('typing %s still clears the max, as the note above the fields says', (zero) => {
+    renderProfile();
+    expect(screen.getByText(/Clear it by typing 0\./)).toBeOnTheScreen();
+    fireEvent.changeText(squat(), '100');
+    fireEvent(squat(), 'endEditing');
+    fireEvent.changeText(squat(), zero);
+    fireEvent(squat(), 'endEditing');
+    expect(squat().props.value).toBe('');
+    expect(useStore.getState().oneRepMaxes).toEqual({});
+    expect(screen.queryByText(TOO_LOW)).toBeNull();
+  });
+
+  test('D-6: Profile does not promise that every imported session is shown', () => {
+    renderProfile();
+    fireEvent.press(screen.getByLabelText('History and data'));
+    expect(screen.queryByText(/always appear in the timeline/)).toBeNull();
+    expect(screen.getByText(/^Training history stays on this device\. Measured days shows your 14 most recent days with a record\. Only an explicitly verified import can support capability guidance\./)).toBeOnTheScreen();
+  });
+
+  test('D-2: Profile no longer offers an app text size that changed nothing', () => {
+    renderProfile();
+    fireEvent.press(screen.getByLabelText('Display'));
+    expect(screen.getByText('REST TIMER')).toBeOnTheScreen();
+    expect(screen.queryByText('APP TEXT SIZE')).toBeNull();
+    expect(screen.queryByLabelText(/ text size$/)).toBeNull();
+  });
+
   test('typing a new value removes it', () => {
     renderProfile();
     clampTo500();

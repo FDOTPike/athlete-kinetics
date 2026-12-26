@@ -5,7 +5,7 @@
  * Plan and READY now read the same `deriveTodayState` result as Today.
  */
 import React from 'react';
-import { render, screen } from '@testing-library/react-native';
+import { render, screen, within } from '@testing-library/react-native';
 import ReadinessScreen from '../../src/screens/ReadinessScreen';
 import BlockScreen from '../../src/screens/BlockScreen';
 
@@ -208,6 +208,17 @@ describe('F-04: today\'s planned session was stopped safely', () => {
     expect(screen.queryByText(/is recorded/)).toBeNull();
     expect(screen.queryByText("Review today's plan")).toBeNull();
     expect(screen.getByText('Review your plan')).toBeOnTheScreen();
+  });
+
+  test.each([['with', vector], ['without', null]])('READY\'s schedule card says it was stopped, not planned, %s readiness data', (_name, today) => {
+    mockState = baseState('halted', { vector: today });
+    render(<ReadinessScreen onOpenCoach={jest.fn()} />);
+    const card = within(screen.getByTestId('readiness-schedule-card'));
+    expect(card.getByText('Scheduled today: Lower — stopped')).toBeOnTheScreen();
+    expect(card.queryByText(/planned for today/)).toBeNull();
+    expect(card.queryByText(/complete/)).toBeNull();
+    // With no readiness data this card is the only place that says so.
+    if (today === null) expect(screen.getByText(CLOSED)).toBeOnTheScreen();
   });
 
   test('a safety halt and a live session still come first on a stopped day', () => {

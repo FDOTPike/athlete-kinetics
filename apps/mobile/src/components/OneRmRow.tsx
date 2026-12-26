@@ -25,6 +25,15 @@ export const oneRmKeptKg = (kg: number): number =>
 export const oneRmClampNote = (typedKg: number): string | null =>
   typedKg > 500 ? `Saved as 500.0 kg, the highest one-rep max this field accepts. Check the number you typed.` : null;
 
+/** Owner decision D-5: a typed number under 20 kg is not saved, and says so.
+ *  0 is not one of them: Profile tells the athlete to clear a max by typing it. */
+export const ONE_RM_TOO_LOW_NOTE =
+  'Not saved. The lowest one-rep max this field accepts is 20 kg. Check the number you typed.';
+export const isOneRmTooLow = (text: string): boolean => {
+  const typed = Number.parseFloat(text.replace(',', '.'));
+  return Number.isFinite(typed) && typed !== 0 && typed < 20;
+};
+
 /** A typed max as the field commits it: null for empty, garbage or under
  *  20 kg (which clears the max), otherwise the number as typed. */
 export const parseOneRmText = (text: string): number | null => {
@@ -40,13 +49,16 @@ export interface OneRmRowProps {
    *  field while it still has focus (the onboarding step's NEXT) uses it to
    *  commit the typed text itself, since no end-of-editing event comes then. */
   onTextChange?: (text: string) => void;
+  /** Goes up when the screen itself refused the typed text (under 20 kg), so
+   *  the row shows the kept max and says why, as on end of editing. */
+  refusals?: number;
   /** The athlete the row was drawn for: typed text is never saved to another. */
   athleteId?: string;
   /** Lets the screen save typed text before a Coach Mode switch. */
   registerCommit?: (commit: () => void) => () => void;
 }
 
-export function OneRmRow({ label, valueKg, onChange, onTextChange, athleteId, registerCommit }: OneRmRowProps): React.JSX.Element {
+export function OneRmRow({ label, valueKg, onChange, onTextChange, refusals = 0, athleteId, registerCommit }: OneRmRowProps): React.JSX.Element {
   const [text, setText] = useState(valueKg !== undefined ? formatMaxKg(valueKg) : '');
   const [clampNote, setClampNote] = useState<string | null>(null);
   const clampedSaveRef = useRef<{ valueKg: number; athleteId: string | undefined } | null>(null);
@@ -60,7 +72,26 @@ export function OneRmRow({ label, valueKg, onChange, onTextChange, athleteId, re
       setClampNote(null);
     }
   }, [valueKg, athleteId]);
+  const refuse = (): void => {
+    const kept = valueKg !== undefined ? formatMaxKg(valueKg) : '';
+    setText(kept);
+    onTextChange?.(kept);
+    setClampNote(ONE_RM_TOO_LOW_NOTE);
+  };
+  const refuseLatest = useRef(refuse);
+  refuseLatest.current = refuse;
+  // Only a refusal made while this row is on screen: a row drawn again later has nothing to say.
+  const refusalsShown = useRef(refusals);
+  useEffect(() => {
+    if (refusals === refusalsShown.current) return;
+    refusalsShown.current = refusals;
+    refuseLatest.current();
+  }, [refusals]);
   const saveText = (): void => {
+    if (isOneRmTooLow(text)) {
+      refuse();
+      return;
+    }
     const parsed = parseOneRmText(text);
     if (parsed === null) {
       if (onChange(null) === false) {

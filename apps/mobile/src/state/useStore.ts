@@ -15,8 +15,7 @@ import { theme } from '../theme/theme';
 import { create } from 'zustand';
 import type { DB } from '@op-engineering/op-sqlite';
 import {
-  DEMO_DAYS,
-  MATERIALIZE_STATE_VECTOR_SQL,
+  DEMO_DAYS, MATERIALIZE_STATE_VECTOR_SQL,
   SPO2_FOLD_SQL,
   SPO2_TRIM_SQL,
   archiveActiveTrainingBlock,
@@ -32,6 +31,7 @@ import {
   writeProgramAdvancedControl,
   type DemoSql,
 } from '@ak/core-db';
+import { DEFAULT_MANUAL_PINS, clearAllManualPins, deleteAthleteManualPins, getAthleteManualPins, resetAthleteManualPins, setAthleteManualPin, type LastLoggedSetDetail, type ManualPinKey, type ManualPins } from './manualPins'; import { computeLatestComparableChange, type LatestComparableChange } from './progressComparison';
 import {
   activeEntry,
   addAthlete,
@@ -424,8 +424,9 @@ export const formatTeachingOnlyReason = (verdict: MovementAvailability | undefin
 // Codebase + pre-embedded vectors ride in the JS bundle (~1 MB total);
 // relative imports resolve via metro watchFolders / tsc include.
 import type { BiometricsBridge } from '@ak/biometrics';
-import { groupSummaryExercises, type SessionReportFact, type SkippedExercise } from './sessionSummary';
+import { groupSummaryExercises, type LoadBasis, type SessionReportFact, type SkippedExercise } from './sessionSummary';
 import { SESSION_REPORT_STOP_ENTRY, sessionReportStopText } from './sessionReportStop';
+import { CHEST_STOP_ENTRY_ID } from './haltCopy';
 import {
   priorExperienceWouldClear,
   type PriorExperienceDeclarationOptions,
@@ -600,7 +601,20 @@ export type TriageOutcome =
     /** The matched entry, so the reply can name it in plain words (#207). */
     entryId?: string;
   }
-  | { kind: 'matched'; directive: SessionDirective };
+  | {
+    kind: 'matched';
+    directive: SessionDirective;
+    /** The day a chest-symptom report stopped training, whichever stop is the
+     *  operative one; null when none did. Its advice stays for as long as the
+     *  stop lasts (D-1), and never moves to another day's stop. */
+    chestStopDay: string | null;
+  };
+
+/** Today's reports as the derivation reads them, and the chest-stop day (D-1). */
+interface TodaysReports {
+  readonly reports: { entry: PhraseEntry; severity: number | null; wasHalt: boolean }[];
+  readonly chestStopDay: string | null;
+}
 
 /** Per-profile utility-first presentation preferences (023). A null mode is
  * intentionally resolved at session start from the athlete tier. */
@@ -664,6 +678,9 @@ export interface ActiveBlock {
   startDate: string;
   objective: string;
   createdAtMs: number;
+  /** Its place in its program (1 = first). Null for a block outside any program,
+   *  such as one made while the program is paused. */
+  programSequenceIndex: number | null;
 }
 
 /** One cell of the block grid (a planned training day). */
@@ -1450,6 +1467,9 @@ interface KineticsStore {
    *  read-only report view (#185). Reads only: nothing here can withdraw,
    *  correct or re-derive a report. Empty when no database is open. */
   loadTodaySafetyReports: () => TodaySafetyReport[];
+  /** Shows the stop recorded for `today`, or clears an earlier day's. Reads
+   *  recorded halts only; it never derives a coach suggestion. */
+  showRecordedStop: (today: string, read?: TodaysReports) => void;
   /** First-run affordance: 180-day deterministic demo athlete. Refuses to run
    *  unless the database is empty — it must never touch real training data.
    *  Returns 'loaded' when the demo was seeded, or 'blocked_existing_data'
@@ -1492,7 +1512,7 @@ interface KineticsStore {
     context: MovementAccessContext,
   ) => readonly MovementAvailability[];
   getRoutineRoleEligibleMovementIds: () => Record<RoutineRole, readonly number[]>;
-  getRoutinePlanningContract: () => RoutinePlanningContract;
+  getRoutinePlanningContract: () => RoutinePlanningContract; lastLoggedSetDetails: Record<number, LastLoggedSetDetail>; manualPins: ManualPins; hasDemoHistory: boolean; setManualPin: (key: ManualPinKey, pinned: boolean) => void; resetManualPins: () => void; loadLatestComparableChange: () => LatestComparableChange | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1535,8 +1555,8 @@ export function closeStoreDatabaseForRestore(): void {
 }
 
 /** Re-open and rehydrate after either replacement or deterministic rollback. */
-export function restartStoreAfterRestore(): void {
-  bootInFlight = false;
+export function restartStoreAfterRestore(options?: { clearSessionPins?: boolean }): void {
+  if (options?.clearSessionPins === true) clearAllManualPins(); bootInFlight = false;
   useStore.setState({ status: 'booting' });
   useStore.getState().boot();
 }
@@ -1672,6 +1692,39 @@ const JOINT_SET = new Set<string>(JOINTS);
 /** Per-process monotonic counter feeding the niggle TEXT id (combined with a
  *  random suffix so a restart that resets it to 0 can never collide). */
 let niggleSeq = 0;
+
+/**
+ * Today's reports as derivePrescription reads them, and whether a chest-symptom
+ * report stopped training today.
+ *
+ * Deriving from the database means a halt survives an app kill and a profile
+ * edit can never resurrect a damped prescription.
+ */
+const readTodaysReports = (d: DB, today: string): TodaysReports => {
+  // #179: a Stop-level in-session report leaves a halt row with no matched
+  // entry (sessionReportStop.ts). It is read as a recorded halt.
+  const sessionStopHalts = rowsOf<{ report_id: number }>(d.executeSync(
+    'SELECT report_id FROM subjective_report WHERE date = ? AND matched_entry_id IS NULL AND halt = 1 ORDER BY report_id',
+    [today],
+  ));
+  // Each matched report carries its persisted 1-10 severity (012 side-car;
+  // null for pre-severity rows) — derivePrescription severity-gates the
+  // matched guardrail by it + training age (DOMS-vs-structural).
+  // `halt` is the RECORDED halt for the row — a fact re-derivation must honor
+  // even if the athlete's training age later changes (a halt is never relaxed).
+  const reports = rowsOf<{ matched_entry_id: string; severity: number | null; halt: number }>(d.executeSync(
+    'SELECT sr.matched_entry_id, sr.halt, rs.severity FROM subjective_report sr LEFT JOIN report_severity rs ON rs.report_id = sr.report_id WHERE sr.date = ? AND sr.matched_entry_id IS NOT NULL ORDER BY sr.report_id',
+    [today],
+  ))
+    .map((r) => {
+      const entry = entryById(r.matched_entry_id);
+      return entry === undefined ? null : { entry, severity: r.severity, wasHalt: r.halt === 1 };
+    })
+    .filter((r): r is { entry: PhraseEntry; severity: number | null; wasHalt: boolean } => r !== null);
+  // One is enough: every such row carries the same recorded halt.
+  if (sessionStopHalts.length > 0) reports.push({ entry: SESSION_REPORT_STOP_ENTRY, severity: null, wasHalt: true });
+  return { reports, chestStopDay: reports.some((r) => r.wasHalt && r.entry.id === CHEST_STOP_ENTRY_ID) ? today : null };
+};
 
 /** Layer-2 inputs from real training history, always for the CURRENT date —
  *  the active session never counts against itself. */
@@ -3888,7 +3941,7 @@ const PER_ATHLETE_RESET: Partial<KineticsStore> = {
   // athlete resident. Clearing here makes the failure mode "no suspension"
   // rather than "athlete B wearing athlete A's episode".
   suspension: null,
-  oneRepMaxes: {}, lastLoggedLoads: {}, lastEndedSessionId: null, profileSlots: [], uiPreferences: defaultUiPreferences(DEFAULT_PROFILE), loadPreference: 'auto', loadPreferenceExplicit: false, loadIntents: {}, bandLadder: [], onboarded: true,
+  oneRepMaxes: {}, lastLoggedLoads: {}, lastLoggedSetDetails: {}, manualPins: { ...DEFAULT_MANUAL_PINS }, hasDemoHistory: false, lastEndedSessionId: null, profileSlots: [], uiPreferences: defaultUiPreferences(DEFAULT_PROFILE), loadPreference: 'auto', loadPreferenceExplicit: false, loadIntents: {}, bandLadder: [], onboarded: true,
 };
 
 // ---------------------------------------------------------------------------
@@ -4389,7 +4442,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
   routineTemplates: [],
   pendingAutopilotAdjustments: [],
   oneRepMaxes: {},
-  lastLoggedLoads: {},
+  lastLoggedLoads: {}, lastLoggedSetDetails: {}, manualPins: { ...DEFAULT_MANUAL_PINS }, hasDemoHistory: false,
   lastEndedSessionId: null,
   earlierOpenSessions: [],
   biometricsStatus: 'off',
@@ -4498,7 +4551,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       const rms = rowsOf<{ movement_id: number; load_kg: number }>(
         getDb().executeSync('SELECT movement_id, load_kg FROM one_rep_max'),
       );
-      const lastLoggedLoads = latestLoadMap(getDb());
+      const lastLoggedLoads = latestLoadMap(getDb()); const lastLoggedSetDetails = latestSetDetailMap(getDb(), movements); const hasDemoHistory = dbHasDemoHistory(getDb());
       const capabilityFacts = loadCapabilityFacts(getDb());
       const prefixRows = rowsOf<{
         prefix_name: string; cns_load_modifier: number;
@@ -4514,7 +4567,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       )[0];
       set({
         oneRepMaxes: Object.fromEntries(rms.map((r) => [r.movement_id, r.load_kg])),
-        lastLoggedLoads,
+        lastLoggedLoads, lastLoggedSetDetails, manualPins: getAthleteManualPins(get().activeAthleteId), hasDemoHistory,
         status: 'ready',
         athleteContextRevision,
         error: null,
@@ -5539,7 +5592,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
         athletes: reg.athletes,
         error: fileGone ? null : 'Athlete removed from the list, but their database file could not be deleted. It holds no visible data and can be cleared by reinstalling.',
       });
-      return fileGone;
+      deleteAthleteManualPins(id); return fileGone;
     } catch (e) {
       set({ error: e instanceof Error ? e.message : String(e) });
       return false;
@@ -6566,6 +6619,9 @@ export const useStore = create<KineticsStore>()((set, get) => {
         startDate: blockRow.start_date,
         objective: blockRow.objective,
         createdAtMs: blockRow.created_at_ms,
+        programSequenceIndex: rowsOf<{ sequence_index: number }>(d.executeSync(
+          'SELECT sequence_index FROM training_block_program WHERE block_id = ?', [blockRow.block_id],
+        ))[0]?.sequence_index ?? null,
       },
       blockMeta: metaRow !== undefined
         ? {
@@ -10225,22 +10281,56 @@ export const useStore = create<KineticsStore>()((set, get) => {
       ? state.prescription.vector
       : null;
     const hasLoadReduction = todaysVector !== null && todaysVector.load_modifier < 1;
+    const loggedPerDumbbell = historicalPerDumbbellForSet(
+      movement,
+      applied.length > 0 ? JSON.stringify(applied) : null,
+    );
     set({
       session: { ...s, sets: [logged, ...s.sets] },
       lastLoggedLoads: hasLoadReduction
         ? state.lastLoggedLoads
         : { ...state.lastLoggedLoads, [movementId]: safeLoad },
+      // Display history always reflects the latest logged set, independent of
+      // the pre-reduction prescription baseline safeguard on lastLoggedLoads.
+      lastLoggedSetDetails: {
+        ...state.lastLoggedSetDetails,
+        [movementId]: {
+          loadKg: safeLoad,
+          reps: safeReps,
+          date: s.date,
+          timeS: logged.timeS,
+          perDumbbell: loggedPerDumbbell,
+        },
+      },
       ...(nextRunner !== null ? runnerSelection(nextRunner) : {}),
     });
   },
   deleteSet: (setId) => {
-    const s = get().session;
+    const state = get();
+    const s = state.session;
     if (s === null) return;
+    const deletedSet = s.sets.find((x) => x.set_id === setId);
     // Hard delete: trg_set_record_ad (001) drains mech_daily by this row's
     // exact contribution, so no re-aggregation is needed. Mirrors logSet —
     // state_vector re-materializes at endSession, not per row mutation.
     getDb().executeSync('DELETE FROM set_record WHERE set_id = ?', [setId]);
-    set({ session: { ...s, sets: s.sets.filter((x) => x.set_id !== setId) } });
+    let nextDetails = state.lastLoggedSetDetails;
+    if (deletedSet !== undefined) {
+      nextDetails = { ...state.lastLoggedSetDetails };
+      try {
+        const refreshed = latestSetDetailForMovement(getDb(), deletedSet.movement_id, state.movements);
+        if (refreshed === null) delete nextDetails[deletedSet.movement_id];
+        else nextDetails[deletedSet.movement_id] = refreshed;
+      } catch {
+        // Optional display-history read failure must never block committing the
+        // deletion to session state; invalidate the stale entry instead.
+        delete nextDetails[deletedSet.movement_id];
+      }
+    }
+    set({
+      session: { ...s, sets: s.sets.filter((x) => x.set_id !== setId) },
+      lastLoggedSetDetails: nextDetails,
+    });
   },
 
   editSet: (setId, reps, loadKg, rpe, metrics) => {
@@ -10314,6 +10404,14 @@ export const useStore = create<KineticsStore>()((set, get) => {
         [cnsMod, eff.stabilityDemand, diffMod, eff.effectiveLoad, setId],
       );
     }
+    const nextEditedDetails = { ...get().lastLoggedSetDetails };
+    try {
+      const refreshed = latestSetDetailForMovement(dEdit, existing.movement_id, get().movements);
+      if (refreshed === null) delete nextEditedDetails[existing.movement_id];
+      else nextEditedDetails[existing.movement_id] = refreshed;
+    } catch {
+      delete nextEditedDetails[existing.movement_id];
+    }
     set({
       session: {
         ...s,
@@ -10331,6 +10429,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
             : x),
       },
       lastLoggedLoads: latestLoadMap(dEdit),
+      lastLoggedSetDetails: nextEditedDetails,
     });
   },
 
@@ -10430,58 +10529,23 @@ export const useStore = create<KineticsStore>()((set, get) => {
     return true;
   },
   computePrescription: (_patterns, today = localToday()) => {
-    if (!get().requireTrainingSupport('daily-prescription', undefined, `session-date:${today}`)) return;
+    const supported = get().requireTrainingSupport('daily-prescription', undefined, `session-date:${today}`);
     const { vector, profile, session } = get();
+    if (!supported) {
+      // A hold withholds the coach's suggestions, never today's stop: a restart
+      // must not lose it, and it must not outlive its day.
+      try { get().showRecordedStop(today); } catch { /* the stop already shown stays */ }
+      return;
+    }
     const d = getDb();
-    // #179: a Stop-level in-session report leaves a halt row with no matched
-    // entry (sessionReportStop.ts). It is read as a recorded halt.
-    const sessionStopHalts = rowsOf<{ report_id: number }>(d.executeSync(
-      'SELECT report_id FROM subjective_report WHERE date = ? AND matched_entry_id IS NULL AND halt = 1 ORDER BY report_id',
-      [today],
-    ));
     // The whole three-layer derivation is the pure, machine-verified
     // derivePrescription (verify:policy [6]); this is only its SQL adapter.
-    // Deriving from the database means a halt survives an app kill and a
-    // profile edit can never resurrect a damped prescription.
-    // Each matched report carries its persisted 1-10 severity (012 side-car;
-    // null for pre-severity rows) — derivePrescription severity-gates the
-    // matched guardrail by it + training age (DOMS-vs-structural).
-    // `halt` is the RECORDED halt for the row — a fact re-derivation must honor
-    // even if the athlete's training age later changes (a halt is never relaxed).
-    const reports = rowsOf<{ matched_entry_id: string; severity: number | null; halt: number }>(d.executeSync(
-      'SELECT sr.matched_entry_id, sr.halt, rs.severity FROM subjective_report sr LEFT JOIN report_severity rs ON rs.report_id = sr.report_id WHERE sr.date = ? AND sr.matched_entry_id IS NOT NULL ORDER BY sr.report_id',
-      [today],
-    ))
-      .map((r) => {
-        const entry = entryById(r.matched_entry_id);
-        return entry === undefined ? null : { entry, severity: r.severity, wasHalt: r.halt === 1 };
-      })
-      .filter((r): r is { entry: PhraseEntry; severity: number | null; wasHalt: boolean } => r !== null);
-    // One is enough: every such row carries the same recorded halt.
-    if (sessionStopHalts.length > 0) reports.push({ entry: SESSION_REPORT_STOP_ENTRY, severity: null, wasHalt: true });
+    const read = readTodaysReports(d, today);
+    const { reports, chestStopDay } = read;
     // A recorded halt still governs on a day with no readiness inputs.
     if (vector === null) { set({ prescription: null });
-      const haltReports = reports.filter((report) => report.wasHalt);
-      if (haltReports.length > 0) {
-        const derivedHalt = derivePrescription({
-          vector: blankVector(today),
-          profile,
-          ctx: profileCtx(d, today, session !== null ? session.sessionId : -1),
-          reports: haltReports,
-        });
-        if (derivedHalt.directive?.halt === true) {
-          set({ lastTriage: { kind: 'matched', directive: derivedHalt.directive }, today });
-        }
-        return;
-      }
-      // No halt is recorded for today, so one still in memory is an earlier
-      // day's and ends with it, as on a day with readiness (below). Every halt
-      // is saved before it is shown, so today's own can never be cleared here.
-      // Today's report that does not stop training keeps its banner.
-      const shown = get().lastTriage;
-      if (shown !== null && (reports.length === 0 || (shown.kind === 'matched' && shown.directive.halt))) {
-        set({ lastTriage: null, today });
-      }
+      // Reads recorded halts only: nothing is prescribed here.
+      get().showRecordedStop(today, read);
       return;
     }
     const ctx = profileCtx(d, today, session !== null ? session.sessionId : -1);
@@ -10512,10 +10576,37 @@ export const useStore = create<KineticsStore>()((set, get) => {
       // Mirror persistence exactly: no operative report today means no
       // banner — a stale in-memory halt must never outlive its day.
       lastTriage: derived.directive !== null
-        ? { kind: 'matched', directive: derived.directive }
+        ? { kind: 'matched', directive: derived.directive, chestStopDay }
         : null,
       today,
     });
+  },
+
+  showRecordedStop: (today, read) => {
+    const { profile, session } = get();
+    const d = getDb();
+    const { reports, chestStopDay } = read ?? readTodaysReports(d, today);
+    const haltReports = reports.filter((report) => report.wasHalt);
+    if (haltReports.length > 0) {
+      const derivedHalt = derivePrescription({
+        vector: blankVector(today),
+        profile,
+        ctx: profileCtx(d, today, session !== null ? session.sessionId : -1),
+        reports: haltReports,
+      });
+      if (derivedHalt.directive?.halt === true) {
+        set({ lastTriage: { kind: 'matched', directive: derivedHalt.directive, chestStopDay }, today });
+      }
+      return;
+    }
+    // No halt is recorded for today, so one still in memory is an earlier
+    // day's and ends with it, as on a day with readiness (above). Every halt
+    // is saved before it is shown, so today's own can never be cleared here.
+    // Today's report that does not stop training keeps its banner.
+    const shown = get().lastTriage;
+    if (shown !== null && (reports.length === 0 || (shown.kind === 'matched' && shown.directive.halt))) {
+      set({ lastTriage: null, today });
+    }
   },
 
   loadTodaySafetyReports: () => {
@@ -10648,7 +10739,9 @@ export const useStore = create<KineticsStore>()((set, get) => {
       const earlierHalt = previous !== null && previous.kind === 'matched' && previous.directive.halt ? previous : null;
       set({
         error: error instanceof Error ? error.message : String(error),
-        lastTriage: ownHalt !== null ? { kind: 'matched', directive: ownHalt } : earlierHalt,
+        lastTriage: ownHalt !== null
+          ? { kind: 'matched', directive: ownHalt, chestStopDay: earlierHalt?.chestStopDay ?? null }
+          : earlierHalt,
       });
     };
     activeTriagingCount += 1;
@@ -10786,9 +10879,13 @@ export const useStore = create<KineticsStore>()((set, get) => {
         return false;
       }
       if (haltDirective !== null) {
+        // An earlier chest stop the same day keeps its advice beside this one.
+        const earlier = get().lastTriage;
+        const chestToday = resolved.entry.id === CHEST_STOP_ENTRY_ID
+          || (earlier?.kind === 'matched' && earlier.chestStopDay === commitDay);
         set({
           ...(haltedRunner !== null && haltedRunner !== activeRunner ? runnerSelection(haltedRunner) : {}),
-          lastTriage: { kind: 'matched', directive: haltDirective },
+          lastTriage: { kind: 'matched', directive: haltDirective, chestStopDay: chestToday ? commitDay : null },
         });
       }
       try {
@@ -11010,7 +11107,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     set({
       athleteContextRevision,
       oneRepMaxes: {},
-      lastLoggedLoads: {},
+      lastLoggedLoads: {}, lastLoggedSetDetails: {}, hasDemoHistory: false,
       session: null, sessionPlan: [], activeSessionPlanSlotId: null, activeMovementId: null, runner: null, sessionMode: null,
       preparation: null,
       freeFormWarmupOverride: null,
@@ -11075,7 +11172,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     const movements = rowsOf<MovementRow>(
       d.executeSync(MOVEMENT_LIBRARY_SQL),
     ).map(movementFromRow);
-    set({ movements, lastLoggedLoads: latestLoadMap(d) });
+    set({ movements, lastLoggedLoads: latestLoadMap(d), lastLoggedSetDetails: latestSetDetailMap(d, movements), hasDemoHistory: dbHasDemoHistory(d) });
     get().refreshVector();
     get().computePrescription([]);
     return 'loaded';
@@ -11228,8 +11325,224 @@ export const useStore = create<KineticsStore>()((set, get) => {
     if (current === null) return;
     set({ returnCheckin: { ...current, isDismissed: true } });
   },
+
+  setManualPin: (key, pinned) => {
+    const next = setAthleteManualPin(get().activeAthleteId, key, pinned);
+    set({ manualPins: next });
+  },
+
+  resetManualPins: () => {
+    const next = resetAthleteManualPins(get().activeAthleteId);
+    set({ manualPins: next });
+  },
+
+  loadLatestComparableChange: () => {
+    try {
+      const d = getDb();
+      const latest = rowsOf<{ session_id: number; session_date: string }>(d.executeSync(
+        `SELECT so.session_id, s.session_date
+           FROM session_outcome so
+           JOIN session s ON s.session_id = so.session_id
+          ORDER BY so.finalized_at_ms DESC, so.session_id DESC
+          LIMIT 1`,
+      ))[0];
+      if (latest === undefined) return null;
+      const movementById = new Map(get().movements.map((m) => [m.movement_id, m]));
+      const currentRows = rowsOf<{
+        movement_id: number; movement_name: string; reps: number; load_kg: number;
+        time_s: number | null; applied_prefixes: string | null;
+      }>(d.executeSync(
+        `SELECT sr.movement_id, m.name AS movement_name, sr.reps, sr.load_kg,
+                tm.value AS time_s, sp.applied_prefixes
+           FROM set_record sr
+           JOIN movement m ON m.movement_id = sr.movement_id
+           LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
+           LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
+          WHERE sr.session_id = ?
+          ORDER BY sr.set_id`,
+        [latest.session_id],
+      ));
+      if (currentRows.length === 0) return null;
+      const previousRows = rowsOf<{
+        movement_id: number; reps: number; load_kg: number; session_id: number; session_date: string;
+        time_s: number | null; applied_prefixes: string | null;
+      }>(d.executeSync(
+        `SELECT sr.movement_id, sr.reps, sr.load_kg, sr.session_id, s.session_date,
+                tm.value AS time_s, sp.applied_prefixes
+           FROM set_record sr
+           JOIN session s ON s.session_id = sr.session_id
+           JOIN session_outcome prev_so ON prev_so.session_id = sr.session_id
+           LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
+           LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
+          WHERE sr.session_id < ?
+            AND sr.movement_id IN (SELECT movement_id FROM set_record WHERE session_id = ?)
+          ORDER BY sr.session_id, sr.set_index`,
+        [latest.session_id, latest.session_id],
+      ));
+      if (previousRows.length === 0) return null;
+      const grouped = groupSummaryExercises(currentRows.map((row) => ({
+        movementId: row.movement_id,
+        movementName: row.movement_name,
+        reps: row.reps,
+        loadKg: row.load_kg,
+        timeS: row.time_s,
+        sessionPlanSlotId: null,
+        plannedSets: null,
+      })));
+      const currentBasesByMovement = new Map<number, Set<LoadBasis>>();
+      for (const row of currentRows) {
+        const basis = loadBasisFromHistoricalSet(movementById.get(row.movement_id), row.applied_prefixes);
+        let bases = currentBasesByMovement.get(row.movement_id);
+        if (bases === undefined) {
+          bases = new Set<LoadBasis>();
+          currentBasesByMovement.set(row.movement_id, bases);
+        }
+        bases.add(basis);
+      }
+      const exercises = grouped.map((exercise) => {
+        const bases = currentBasesByMovement.get(exercise.movementId);
+        const loadBasis: LoadBasis = bases !== undefined && bases.size === 1
+          ? [...bases][0]!
+          : 'unknown';
+        return {
+          ...exercise,
+          perDumbbell: loadBasis === 'kg_per_dumbbell',
+          loadBasis,
+        };
+      });
+      const priorSessionDates: Record<number, string> = {};
+      const previousSets = previousRows.map((row) => {
+        priorSessionDates[row.session_id] = row.session_date;
+        return {
+          movementId: row.movement_id,
+          reps: row.reps,
+          loadKg: row.load_kg,
+          sessionId: row.session_id,
+          timeS: row.time_s,
+          loadBasis: loadBasisFromHistoricalSet(movementById.get(row.movement_id), row.applied_prefixes),
+        };
+      });
+      return computeLatestComparableChange({
+        sessionId: latest.session_id,
+        sessionDate: latest.session_date,
+        exercises,
+        previousSets,
+        priorSessionDates,
+      });
+    } catch {
+      return null;
+    }
+  },
 };
 });
+
+/** Verified historical per-dumbbell determination for a single logged set.
+ *  Relies solely on immutable catalog support or the set's own recorded
+ *  set_prefix.applied_prefixes — never on mutable movement_load_intent or
+ *  planned_slot_load_intent, which can disagree with the logged entry. */
+const historicalPerDumbbellForSet = (
+  movement: { readonly supportedPrefixes: readonly string[] } | undefined,
+  appliedPrefixesJson: string | null,
+): boolean | null => {
+  if (movement !== undefined) {
+    const prefixes = movement.supportedPrefixes ?? [];
+    if (!prefixes.includes('DB')) return false;
+    if (prefixes.length === 1 && prefixes[0] === 'DB') return true;
+  }
+  if (appliedPrefixesJson !== null) {
+    try {
+      const parsed = JSON.parse(appliedPrefixesJson);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        if (parsed.includes('DB')) return true;
+        return null;
+      }
+    } catch { /* fall through */ }
+  }
+  return null;
+};
+
+const loadBasisFromHistoricalSet = (
+  movement: { readonly supportedPrefixes: readonly string[] } | undefined,
+  appliedPrefixesJson: string | null,
+): LoadBasis => {
+  const perDb = historicalPerDumbbellForSet(movement, appliedPrefixesJson);
+  if (perDb === true) return 'kg_per_dumbbell';
+  if (perDb === false) return 'kg';
+  return 'unknown';
+};
+
+/** Verified DB provenance for demo athlete history (only generateDemoHistory writes these macro_cycle rows). */
+const dbHasDemoHistory = (d: DB): boolean => {
+  try {
+    const row = rowsOf<{ has_demo: number }>(d.executeSync(
+      "SELECT EXISTS(SELECT 1 FROM macro_cycle WHERE name IN ('Block A: Base + Comp Camp', 'Block B: Rebuild + Second Camp')) AS has_demo",
+    ))[0];
+    return row !== undefined && row.has_demo === 1;
+  } catch {
+    return false;
+  }
+};
+
+/** Latest dated set for one movement (used on single-set deletion without touching unrelated movements). */
+const latestSetDetailForMovement = (
+  d: DB,
+  movementId: number,
+  movements: readonly Movement[],
+): LastLoggedSetDetail | null => {
+  const row = rowsOf<{
+    load_kg: number; reps: number; session_date: string;
+    time_s: number | null; applied_prefixes: string | null;
+  }>(d.executeSync(
+    `SELECT sr.load_kg, sr.reps, s.session_date,
+            tm.value AS time_s, sp.applied_prefixes
+       FROM set_record sr
+       JOIN session s ON s.session_id = sr.session_id
+       LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
+       LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
+      WHERE sr.movement_id = ?
+      ORDER BY sr.set_id DESC
+      LIMIT 1`,
+    [movementId],
+  ))[0];
+  if (row === undefined) return null;
+  const movement = movements.find((m) => m.movement_id === movementId);
+  return {
+    loadKg: row.load_kg,
+    reps: row.reps,
+    date: row.session_date,
+    timeS: row.time_s,
+    perDumbbell: historicalPerDumbbellForSet(movement, row.applied_prefixes),
+  };
+};
+
+/** Latest dated set per movement for optional manual Load History pin (Blueprint Phase 3). */
+const latestSetDetailMap = (d: DB, movements: readonly Movement[] = []): Record<number, LastLoggedSetDetail> => {
+  const movementById = new Map(movements.map((m) => [m.movement_id, m]));
+  const rows = rowsOf<{
+    movement_id: number; load_kg: number; reps: number; session_date: string;
+    time_s: number | null; applied_prefixes: string | null;
+  }>(d.executeSync(
+    `SELECT sr.movement_id, sr.load_kg, sr.reps, s.session_date,
+            tm.value AS time_s, sp.applied_prefixes
+       FROM set_record sr
+       JOIN session s ON s.session_id = sr.session_id
+       LEFT JOIN set_metric tm ON tm.set_id = sr.set_id AND tm.metric = 'time_s'
+       LEFT JOIN set_prefix sp ON sp.set_id = sr.set_id
+      WHERE sr.set_id IN (SELECT MAX(set_id) FROM set_record GROUP BY movement_id)`,
+  ));
+  return Object.fromEntries(
+    rows.map((row) => [
+      row.movement_id,
+      {
+        loadKg: row.load_kg,
+        reps: row.reps,
+        date: row.session_date,
+        timeS: row.time_s,
+        perDumbbell: historicalPerDumbbellForSet(movementById.get(row.movement_id), row.applied_prefixes),
+      },
+    ]),
+  );
+};
 
 /** The block generator's input, built from stored state. Generate and the single-day
  *  rebuild both call this, so a rebuilt day obeys the same equipment, capability,

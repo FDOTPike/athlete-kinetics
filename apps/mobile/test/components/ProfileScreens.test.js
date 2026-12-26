@@ -247,7 +247,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
       fireEvent.changeText(screen.getByLabelText('Paste AK history import text'), HISTORY_IMPORT_EXAMPLE);
       fireEvent.press(screen.getByLabelText('Preview history import without saving'));
       fireEvent.press(screen.getByLabelText('Commit reviewed history import'));
-      expect(screen.getByText('History imported. It is visible in the local timeline.')).toBeOnTheScreen();
+      expect(screen.getByText('History imported. Measured days shows your 14 most recent days with a record.')).toBeOnTheScreen();
     };
 
     beforeEach(() => {
@@ -335,7 +335,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
       fireEvent.press(screen.getByTestId('reset-continue-button'));
       fireEvent.press(screen.getByTestId('reset-confirm-button'));
 
-      expect(screen.queryByText('History imported. It is visible in the local timeline.')).toBeNull();
+      expect(screen.queryByText('History imported. Measured days shows your 14 most recent days with a record.')).toBeNull();
       expect(screen.getByLabelText('Paste AK history import text')).toHaveDisplayValue(HISTORY_IMPORT_EXAMPLE);
       expect(screen.getByLabelText('Commit reviewed history import')).toBeOnTheScreen();
     });
@@ -349,7 +349,7 @@ describe('ProfileScreens & Onboarding (WO-UI-5b Remediation)', () => {
       fireEvent.press(screen.getByTestId('reset-confirm-button'));
 
       expect(screen.getByLabelText('Bodyweight today in kilograms')).toHaveDisplayValue('75');
-      expect(screen.getByText('History imported. It is visible in the local timeline.')).toBeOnTheScreen();
+      expect(screen.getByText('History imported. Measured days shows your 14 most recent days with a record.')).toBeOnTheScreen();
       expect(screen.getByLabelText('Paste AK history import text')).toHaveDisplayValue(HISTORY_IMPORT_EXAMPLE);
       expect(screen.getByLabelText('Commit reviewed history import')).toBeOnTheScreen();
     });
