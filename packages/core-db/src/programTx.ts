@@ -110,6 +110,13 @@ export function archiveActiveTrainingBlock(d: ExecDb): void {
   d.executeSync("UPDATE training_block SET status = 'archived' WHERE status = 'active'");
 }
 
+/** Archive a finished program (review_due) so that a new one can be saved. Call
+ *  it in the transaction that inserts the new one: only one program may be
+ *  current. A running program is never touched. No-op when none has finished. */
+export function archiveFinishedTrainingProgram(d: ExecDb, now: number): void {
+  d.executeSync("UPDATE training_program SET status = 'archived', updated_at_ms = ? WHERE status = 'review_due'", [now]);
+}
+
 export type BaseProgramFocus = 'lower' | 'upper' | 'full' | 'conditioning' | 'bjj';
 
 /** Map an extended Phase 2 focus ('push'|'pull'|'legs'|'accessories') to the

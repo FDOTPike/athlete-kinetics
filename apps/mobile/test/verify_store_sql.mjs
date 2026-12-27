@@ -463,9 +463,10 @@ check('date horizon rejects under 4 and over 32 weeks and rounds up to a complet
 const createStart = src.indexOf('createTrainingProgram: (input) => {');
 const createEnd = src.indexOf('rolloverDay: () => {', createStart);
 const createBody = src.slice(createStart, createEnd);
-check('program creation refuses active sessions and existing blocks/programs',
+check('program creation refuses active sessions, an existing block and any program that has not finished',
   createBody.includes('get().session !== null')
-    && createBody.includes('get().block !== null || get().program !== null'),
+    && createBody.includes("get().block !== null || (previous !== null && previous.status !== 'review_due')")
+    && createBody.includes('const previous = get().program;'),
 );
 const generatorStart = src.indexOf('generateNewBlock: (schemaType =');
 const generatorEnd = src.indexOf('refreshBlock:', generatorStart);
@@ -477,6 +478,17 @@ check('program creation is transactional and calls the SHARED programTx helpers'
     && generatorBody.includes('archiveActiveTrainingBlock(d)')
     && generatorBody.includes("d.executeSync('COMMIT')"),
 );
+{
+  // Owner ruling 2026-12-27: the finished program is archived with the new one
+  // or not at all, and only where a new program is being created.
+  const begin = generatorBody.indexOf("d.executeSync('BEGIN')");
+  const creating = generatorBody.indexOf('if (programDraft !== null) {', begin);
+  const archive = generatorBody.indexOf('archiveFinishedTrainingProgram(d, ', begin);
+  const insert = generatorBody.indexOf('insertTrainingProgram(d, {', begin);
+  check('a finished program is archived inside the transaction that inserts the new one, just before it',
+    begin !== -1 && begin < creating && creating < archive && archive < insert
+      && (src.match(/archiveFinishedTrainingProgram\(d, /g) ?? []).length === 1);
+}
 const updateStart = src.indexOf('updateProgramPreferences: (input) => {');
 const updateEnd = src.indexOf('previewNextProgramBlock:', updateStart);
 const updateBody = src.slice(updateStart, updateEnd);

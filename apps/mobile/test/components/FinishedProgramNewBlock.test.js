@@ -1,0 +1,127 @@
+/**
+ * Owner ruling, 2026-12-27: with a finished program (review_due), Plan opened
+ * the form for a new block, but saving it was refused until "Reassess goal" had
+ * archived the program. Saving the new block now archives the finished program
+ * in the same transaction. Its history stays.
+ *
+ * The REAL store over the production migration chain.
+ */
+import React from 'react';
+import { fireEvent, render } from '@testing-library/react-native';
+import { addDaysIso } from '@ak/inference';
+import ProgramSetupScreen from '../../src/screens/ProgramSetupScreen';
+import { useStore } from '../../src/state/useStore';
+import { authorizeAthleteDataBoot } from '../../src/state/dataMaintenanceLock';
+import { makeNodeSqliteDriver } from '../helpers/nodeSqliteOpDriver';
+
+let mockDriver;
+jest.mock('../../src/navigation/navigation', () => ({ useSubViewBack: () => undefined }));
+jest.mock('@op-engineering/op-sqlite', () => ({ open: () => mockDriver }));
+jest.mock('../../src/state/athleteRegistry', () => {
+  const core = jest.requireActual('../../src/state/athleteRegistryCore');
+  return {
+    loadRegistry: async () => ({ version: 1, activeId: core.DEFAULT_ATHLETE_ID, advancedToolsUnlocked: false,
+      athletes: [{ id: core.DEFAULT_ATHLETE_ID, name: 'Athlete 1', dbName: core.LEGACY_DB_NAME, createdAtMs: 0 }] }),
+    saveRegistry: async () => undefined,
+  };
+});
+jest.setTimeout(60_000);
+
+const state = () => useStore.getState();
+const rows = (sql, ...params) => mockDriver.raw.prepare(sql).all(...params);
+const programs = () => rows('SELECT program_id AS id, status, objective FROM training_program ORDER BY program_id');
+const INPUT = { horizon: { kind: 'weeks', blockCount: 1 }, schemaType: 'LINEAR', dayIndices: [1, 3, 5] };
+let finished;
+
+/** One four-week block, trained to its end and reviewed: the program is review_due, with no block. */
+beforeEach(async () => {
+  authorizeAthleteDataBoot();
+  mockDriver = makeNodeSqliteDriver();
+  useStore.setState({ status: 'booting', error: null, session: null, lastTriage: null, block: null, program: null, todayPlan: null });
+  state().boot();
+  for (let i = 0; i < 500 && state().status !== 'ready'; i += 1) await new Promise((resolve) => { setImmediate(resolve); });
+  expect(state().status).toBe('ready');
+  state().saveProfile({ objective: 'strength', training_age: 'intermediate', equipment_inventory: ['barbell', 'squat_rack', 'dumbbells', 'bench', 'cable_machine'] });
+  expect(state().createTrainingProgram(INPUT)).toBe(true);
+  finished = { programId: state().program.programId, blockId: state().block.blockId };
+  mockDriver.raw.prepare('UPDATE training_block SET start_date = ? WHERE block_id = ?').run(addDaysIso(state().today, -28), finished.blockId);
+  state().refreshBlock();
+  state().continueTrainingProgram();
+  expect(state().error).toBeNull();
+  expect(state().program).toMatchObject({ programId: finished.programId, status: 'review_due' });
+  expect(state().block).toBeNull();
+});
+
+test('saving a new block archives the finished program and keeps its history', () => {
+  const sessions = rows('SELECT COUNT(*) AS c FROM planned_session WHERE block_id = ?', finished.blockId)[0].c;
+  expect(sessions).toBeGreaterThan(0);
+  expect(state().createTrainingProgram(INPUT)).toBe(true);
+  expect(state().error).toBeNull();
+  expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
+  expect(state().program).toMatchObject({ programId: programs()[1].id, status: 'active', currentSequenceIndex: 1 });
+  expect(state().block.blockId).not.toBe(finished.blockId);
+  expect(rows('SELECT status FROM training_block WHERE block_id = ?', finished.blockId)).toEqual([{ status: 'archived' }]);
+  expect(rows('SELECT COUNT(*) AS c FROM planned_session WHERE block_id = ?', finished.blockId)[0].c).toBe(sessions);
+  expect(rows('SELECT program_id AS id FROM training_block_program WHERE block_id = ?', finished.blockId)).toEqual([{ id: finished.programId }]);
+});
+
+test("the new block is planned for today's goal and from today, not for the finished program's", () => {
+  mockDriver.raw.prepare('UPDATE training_program SET planned_end_date = ?, start_date = ? WHERE program_id = ?')
+    .run(addDaysIso(state().today, -60), addDaysIso(state().today, -88), finished.programId);
+  state().refreshProgram();
+  state().saveProfile({ objective: 'hypertrophy' });
+  const preview = state().previewTrainingProgram(INPUT);
+  expect(preview.objective).toBe('hypertrophy');
+  expect(preview.plannedEndDate).toBe(addDaysIso(state().today, 28)); // the review boundary, as after any new program
+  expect(state().createTrainingProgram(INPUT)).toBe(true);
+  expect(state().program).toMatchObject({ objective: 'hypertrophy', startDate: state().today, plannedEndDate: preview.plannedEndDate });
+  // What was previewed is what was saved.
+  expect(preview.plan.macroBlockIndex).toBe(state().blockMeta.macroBlockIndex);
+});
+
+test.each([
+  ['the save fails halfway', () => {
+    const real = mockDriver.executeSync.bind(mockDriver);
+    const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+      if (/INSERT INTO training_program_day /.test(sql)) throw new Error('disk is full');
+      return real(sql, params);
+    });
+    return () => spy.mockRestore();
+  }],
+  ['coach suggestions are on hold', () => {
+    mockDriver.raw.prepare(`INSERT INTO health_support_hold (hold_id,revision,origin,state,reason_code,created_at_ms,updated_at_ms)
+      VALUES ('test-hold',1,'user_requested','held','review_requested',1,1)`).run();
+    return () => undefined;
+  }],
+])('when %s, the finished program is left as it was and nothing is half made', (_name, breakIt) => {
+  const before = { programs: programs(), blocks: rows('SELECT block_id, status FROM training_block ORDER BY block_id') };
+  const restore = breakIt();
+  try { expect(state().createTrainingProgram(INPUT)).toBe(false); } finally { restore(); }
+  expect(state().error).not.toBeNull();
+  expect(programs()).toEqual(before.programs);
+  expect(rows('SELECT block_id, status FROM training_block ORDER BY block_id')).toEqual(before.blocks);
+  state().refreshProgram();
+  expect(state().program).toMatchObject({ programId: finished.programId, status: 'review_due' });
+});
+
+test('a program that is still running is never replaced this way', () => {
+  expect(state().createTrainingProgram(INPUT)).toBe(true);
+  const running = programs();
+  expect(state().createTrainingProgram(INPUT)).toBe(false);
+  expect(state().error).toBe('Archive the current block or program before creating another.');
+  // Also with its block gone, which is not the same as finished.
+  mockDriver.raw.prepare("UPDATE training_block SET status = 'archived'").run();
+  state().refreshBlock();
+  expect(state().block).toBeNull();
+  expect(state().createTrainingProgram(INPUT)).toBe(false);
+  expect(programs()).toEqual(running);
+});
+
+test('the form Plan opens for a finished program can be saved', () => {
+  const onComplete = jest.fn();
+  const view = render(<ProgramSetupScreen onComplete={onComplete} onCancel={jest.fn()} />);
+  fireEvent.press(view.getByRole('button', { name: 'Create program' }));
+  expect(state().error).toBeNull();
+  expect(onComplete).toHaveBeenCalledTimes(1);
+  expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
+});

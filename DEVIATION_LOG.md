@@ -853,3 +853,10 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
 - **OD-03:** a warm-up item's dose carries its number of sets. The prescribed amount, the amount stored for "done" and the extra-work limit cover all of them, up to the 3600 a row can hold. Warm-ups frozen before this carry no sets and are read as one set, as before.
 - **OD-04 (no change needed):** a saved warm-up already leaves out an exercise the athlete cannot use, with the reason shown.
 - **D-1, completed (reviews of PR 420 and PR 421):** the chest advice also shows on the summary after a workout, on the finished-work card (in place of "Take the win") and on the Coach-review view. It stays with the day of the chest report.
+
+## 2026-12-27 — Saving a new block puts a finished program away
+
+- **Question:** since the ruling of 2026-10-31, Plan opens the setup form for a program due for reassessment (`review_due`). Saving that form was still refused until "Reassess goal" had archived the program.
+- **Ruling (owner, 2026-12-27):** "Yes, put it away".
+- **What changed:** saving a new program archives the finished one in the same transaction, so a failed save leaves it as it was. Its blocks, sessions and logs stay. The form's preview now plans for the athlete's current goal, from today; it still used the finished program's goal and dates.
+- **Unchanged:** a program that is still running, or an existing block, is refused as before. "Reassess goal" works as before. No wording changed. No migration.

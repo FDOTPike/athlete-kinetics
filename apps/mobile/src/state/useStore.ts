@@ -19,6 +19,7 @@ import {
   SPO2_FOLD_SQL,
   SPO2_TRIM_SQL,
   archiveActiveTrainingBlock,
+  archiveFinishedTrainingProgram,
   closeKineticsDb,
   demoDates,
   generateDemoHistory,
@@ -6053,7 +6054,9 @@ export const useStore = create<KineticsStore>()((set, get) => {
     if (!(['LINEAR', 'WAVE', 'STEP', 'APRE'] as readonly string[]).includes(input.schemaType)) {
       throw new Error('Choose a training method.');
     }
-    const activeProgram = get().program;
+    // A finished program is no longer the plan: a new one takes today's goal and
+    // starts today, which is also what saving it does.
+    const activeProgram = get().program?.status === 'review_due' ? null : get().program;
     const planningProfile = activeProgram === null ? profile
       : { ...profile, objective: activeProgram.objective };
     const startDate = localToday();
@@ -6223,7 +6226,10 @@ export const useStore = create<KineticsStore>()((set, get) => {
       set({ error: 'End the active session before creating a program.' });
       return false;
     }
-    if (get().block !== null || get().program !== null) {
+    // Owner ruling, 2026-12-27: a finished program does not stand in the way.
+    // It is archived in the transaction that saves the new one.
+    const previous = get().program;
+    if (get().block !== null || (previous !== null && previous.status !== 'review_due')) {
       set({ error: 'Archive the current block or program before creating another.' });
       return false;
     }
@@ -6257,7 +6263,8 @@ export const useStore = create<KineticsStore>()((set, get) => {
       set({ error: null });
       get().generateNewBlock(input.schemaType);
       get().refreshProgram();
-      const created = get().program !== null && get().error === null;
+      const created = get().program !== null && get().error === null
+        && get().program?.programId !== previous?.programId;
       pendingProgramCreation = null;
       return created;
     } catch (e) {
@@ -6393,6 +6400,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       let programId: number | null = pendingProgramContinuation?.programId ?? null;
       const programDraft = pendingProgramCreation;
       if (programDraft !== null) {
+        archiveFinishedTrainingProgram(d, Date.now());
         // Shared production helper (AUD P2): the Node verifier exercises the
         // SAME function via the compiled core-db build.
         programId = insertTrainingProgram(d, {
