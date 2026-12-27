@@ -31,6 +31,7 @@
  *
  * Run: npm run verify:native-config
  */
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -1166,6 +1167,30 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     'falsifier: silently exiting the 60 s post-restore loop with restoreOfferHandled == false fails the restore race contract',
     !hasPostRestoreOfferLoop(silentDeadlineExitPostRestore),
   );
+  // SpringBoard refuses to open an app the simulator is still installing (run
+  // 52046520201). No code of the app has run then. Only that refusal, at a
+  // test's first launch, may be followed by one more run of the test.
+  const refusedFn = runner.match(/^refused_while_installing\(\) \{\n[\s\S]*?\n\}/m)?.[0] ?? '';
+  const refused = (fn, log) => spawnSync('bash', ['-c', `${fn}\nrefused_while_installing <(cat)`], { input: log }).status === 0;
+  const BUSY = 'Busy ("Application "com.pikemethods.training" is installing or uninstalling, and cannot be launched").';
+  const repeatsOnlyThatRefusal = (fn, script) => fn !== ''
+    && refused(fn, `AKUI launch 1: x\n${BUSY}\n`)
+    && !refused(fn, `AKUI launch 1: x\nAKUI launch 2: y\n${BUSY}\n`)
+    && !refused(fn, "AKUI launch 1: x\nApplication 'com.pikemethods.training' does not have a process ID\n")
+    && !refused(fn, 'AKUI launch 1: x\nerror: the app shell did not appear within 90 s\n')
+    && !refused(fn, '')
+    && (script.match(/^\s*run_ui_test \|\| code=\$\?$/gm) ?? []).length === 2
+    && /if \[ "\$code" -ne 0 \] && refused_while_installing "\$OUT\/\$test\.log"; then\n\s*echo "::warning [^\n]*\n(?:(?!\n  fi\n)[\s\S])*?run_ui_test \|\| code=\$\?\n  fi\n/.test(script);
+  check('the UI test script repeats a test once, only when the simulator refused its first launch while installing the app',
+    repeatsOnlyThatRefusal(refusedFn, runner));
+  check('falsifier: repeating after any failed launch, after a later launch, or more than once fails closed',
+    !repeatsOnlyThatRefusal("refused_while_installing() {\n  grep -q 'launch' \"$1\"\n}", runner)
+      && !repeatsOnlyThatRefusal("refused_while_installing() {\n  grep -q 'is installing or uninstalling' \"$1\"\n}", runner)
+      && !repeatsOnlyThatRefusal(refusedFn, runner.replace('    run_ui_test || code=$?\n  fi\n', '    run_ui_test || code=$?\n    run_ui_test || code=$?\n  fi\n')));
+  // A machine that never had a crash has no DiagnosticReports folder. Under
+  // set -e the search for one must not end the script and lose the report.
+  check('a missing crash-report folder does not stop the UI test script',
+    /CRASHES=\$\(\{ find "\$HOME\/Library\/Logs\/DiagnosticReports" [^\n]*2>\/dev\/null \|\| true; \} \| wc -l/.test(runner));
   // An app-wide tab tap after an accessibility audit twice left the previous
   // screen open (runs 50281024379 and 51846863206). test1 taps the shell's own
   // controls and checks each switch.
