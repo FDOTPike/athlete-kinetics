@@ -207,6 +207,11 @@ console.log('[5] truthful outcomes');
       && prep.isExtraPreparationWork(time, 46) && !prep.isExtraPreparationWork(time, 45) && !prep.isExtraPreparationWork(reps, null));
   check('25 raises per side against a 30-second drill would be flagged, never hidden',
     prep.isExtraPreparationWork({ kind: 'reps', reps: 10, perSide: true }, 25));
+  const threeSets = { kind: 'reps', reps: 10, perSide: false, sets: 3 };
+  check('several sets count in full: 3 x 10 asks for 30, and 28 or 45 is not extra work but 46 is',
+    prep.prescribedAmount(threeSets) === 30 && !prep.isExtraPreparationWork(threeSets, 28)
+      && !prep.isExtraPreparationWork(threeSets, 45) && prep.isExtraPreparationWork(threeSets, 46)
+      && prep.prescribedAmount(reps) === 6 && prep.prescribedAmount({ kind: 'time', seconds: 1800, perSide: false, sets: 5 }) === 3600);
   check('doses read in plain language',
     prep.describePreparationDose({ kind: 'time', seconds: 240, perSide: false }) === '4 minutes'
       && prep.describePreparationDose(time) === '30 seconds each side'

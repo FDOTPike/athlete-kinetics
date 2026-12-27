@@ -111,8 +111,9 @@ export type PreparationStage = 'raise' | 'mobilise' | 'activate' | 'rehearse' | 
 export const PREPARATION_STAGES: readonly PreparationStage[] = ['raise', 'mobilise', 'activate', 'rehearse', 'ramp'];
 
 export type PreparationDose =
-  | { readonly kind: 'time'; readonly seconds: number; readonly perSide: boolean }
-  | { readonly kind: 'reps'; readonly reps: number; readonly perSide: boolean }
+  /** `sets` is how many times the amount is done; absent means once (OD-03). */
+  | { readonly kind: 'time'; readonly seconds: number; readonly perSide: boolean; readonly sets?: number }
+  | { readonly kind: 'reps'; readonly reps: number; readonly perSide: boolean; readonly sets?: number }
   /** One progressive preparation set toward today's working load. */
   | { readonly kind: 'ramp'; readonly reps: number; readonly percentOfWorkingLoad: number };
 
@@ -715,11 +716,16 @@ const OMISSION_REASONS: ReadonlySet<string> = new Set([
 
 const parseDose = (value: unknown): PreparationDose => {
   if (!isRecord(value)) throw new PreparationProtocolError('preparation dose is not an object');
+  // Protocols frozen before OD-03 carry no sets; anything else must be a count.
+  if (value.sets !== undefined && !isPositiveInt(value.sets, 20)) {
+    throw new PreparationProtocolError('preparation dose has an invalid number of sets');
+  }
+  const sets = value.sets === undefined ? {} : { sets: value.sets as number };
   if (value.kind === 'time' && isPositiveInt(value.seconds, 3600) && typeof value.perSide === 'boolean') {
-    return { kind: 'time', seconds: value.seconds, perSide: value.perSide };
+    return { kind: 'time', seconds: value.seconds, perSide: value.perSide, ...sets };
   }
   if (value.kind === 'reps' && isPositiveInt(value.reps, 100) && typeof value.perSide === 'boolean') {
-    return { kind: 'reps', reps: value.reps, perSide: value.perSide };
+    return { kind: 'reps', reps: value.reps, perSide: value.perSide, ...sets };
   }
   if (value.kind === 'ramp' && isPositiveInt(value.reps, 100) && isPositiveInt(value.percentOfWorkingLoad, 99)) {
     return { kind: 'ramp', reps: value.reps, percentOfWorkingLoad: value.percentOfWorkingLoad };
@@ -845,9 +851,13 @@ export function resolvePreparationOutcome(
   return itemStatuses.some(performed) ? 'modified' : null;
 }
 
-/** The single number a dose asks for (seconds or repetitions, per side where relevant). */
+/** The most a recorded amount can be (065 session_preparation_item). */
+const MAX_PREPARATION_AMOUNT = 3600;
+/** The single number a dose asks for, over all its sets (seconds or repetitions,
+ *  per side where relevant). */
 export const prescribedAmount = (dose: PreparationDose): number =>
-  dose.kind === 'time' ? dose.seconds : dose.reps;
+  dose.kind === 'ramp' ? dose.reps
+    : Math.min(MAX_PREPARATION_AMOUNT, (dose.kind === 'time' ? dose.seconds : dose.reps) * (dose.sets ?? 1));
 
 export const preparationDoseUnit = (dose: PreparationDose): 'seconds' | 'reps' =>
   dose.kind === 'time' ? 'seconds' : 'reps';

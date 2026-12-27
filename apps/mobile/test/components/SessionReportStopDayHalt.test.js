@@ -18,6 +18,8 @@ import React from 'react';
 import { render } from '@testing-library/react-native';
 import { flattenTexts } from '@ak/inference';
 import { HaltNextText } from '../../src/components/HaltNextText';
+import SessionScreen from '../../src/screens/SessionScreen';
+import { ScrollView } from 'react-native';
 import { HALT_NEXT_TEXT } from '../../src/state/haltCopy';
 import { useStore } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot } from '../../src/state/dataMaintenanceLock';
@@ -328,6 +330,110 @@ describe('F-01: a stop never outlives the day it was recorded for', () => {
     } finally {
       useStore.setState({ computePrescription, loadTodaySafetyReports });
     }
+  });
+
+  test("yesterday's chest advice is not carried into a new day's stop, even when the refresh after it fails", async () => {
+    await finishASession();
+    await reportAs('pain-chest', 'I have chest pain');
+    expect(shown()).toBe(CHEST);
+    const { computePrescription } = state();
+    // Sent before midnight, saved after it, with yesterday's stop still in memory.
+    state().setEmbedder({ embed: async () => { advanceDays(1); return Float32Array.from(vectorOf('pain-sharp'), (x) => x * 0.95); } });
+    try {
+      useStore.setState({ computePrescription: () => { throw new Error('database is locked'); } });
+      expect(await state().reportSubjective('sharp pain in my knee', 6)).toBe(true);
+    } finally {
+      useStore.setState({ computePrescription });
+      state().setEmbedder(null);
+    }
+    const rows = raw().prepare('SELECT date, matched_entry_id AS id FROM subjective_report WHERE halt = 1 ORDER BY report_id').all();
+    expect(rows.map((r) => r.id)).toEqual(['pain-chest', 'pain-sharp']);
+    expect(rows[1].date).not.toBe(rows[0].date);
+    expect(dayHalted()).toBe(true);
+    expect(shown()).toBe(HALT_NEXT_TEXT);
+  });
+
+  test("with no readiness data, one read of today's reports is enough to restore the stop", async () => {
+    await finishASession();
+    await reportAs('pain-chest', 'I have chest pain');
+    useStore.setState({ vector: null, lastTriage: null });
+    const reads = jest.spyOn(mockDriver, 'executeSync');
+    try {
+      state().computePrescription([]);
+      expect(reads.mock.calls.filter(([sql]) => /FROM subjective_report sr LEFT JOIN report_severity/.test(sql))).toHaveLength(1);
+    } finally {
+      reads.mockRestore();
+    }
+    expect(dayHalted()).toBe(true);
+    expect(shown()).toBe(CHEST);
+  });
+
+  // Review (PR 421): the summary after "End session" is the last thing the
+  // athlete reads about a stop inside a workout, and it names the next workout.
+  test.each([['pain-chest', true, 'I have chest pain'], ['pain-sharp', false, 'sharp pain in my knee']])(
+    'the summary of a workout stopped by %s shows the chest advice: %s', async (id, expected, text) => {
+      startWorking();
+      await boot(); // resumes the workout, with today's readiness row the report form needs
+      expect(state().session).not.toBeNull();
+      expect(state().vector).not.toBeNull();
+      await reportAs(id, text);
+      expect(dayHalted()).toBe(true);
+      state().endSession();
+      expect(state().session).toBeNull();
+      const view = render(<SessionScreen />);
+      expect(view.getByTestId('session-outcome-footer')).toBeTruthy();
+      expect(view.queryAllByText(CHEST)).toHaveLength(expected ? 1 : 0);
+      view.unmount();
+    });
+
+  test('chest symptoms reported after the last set: the finished-work card shows the advice', async () => {
+    await finishASession();
+    state().startSession();
+    state().finishPreparation('already_warm', state().preparation.revision);
+    const slot = state().sessionPlan[0];
+    state().logSet(slot.movementId, 5, 0, 7, undefined, undefined, undefined, undefined, slot.sessionPlanSlotId);
+    expect(state().runner.phase).toBe('complete');
+    await reportAs('pain-chest', 'I have chest pain');
+    const view = render(<SessionScreen />);
+    expect(view.getByText('All planned work is logged.')).toBeTruthy();
+    expect(view.queryAllByText(CHEST)).toHaveLength(1);
+    view.unmount();
+  });
+
+  test('a workout held for Coach review still shows the chest advice', async () => {
+    startWorking();
+    await boot();
+    await reportAs('pain-chest', 'I have chest pain');
+    // The same view a movement above the athlete's tier opens: here one the library does not hold.
+    useStore.setState({ sessionPlan: state().sessionPlan.map((slot) => ({ ...slot, movementId: 999999 })) });
+    const view = render(<SessionScreen />);
+    expect(view.getByText('This plan needs Coach review.')).toBeTruthy();
+    expect(view.queryAllByText(CHEST)).toHaveLength(1);
+    view.unmount();
+  });
+
+  // At the largest text sizes these views outgrow the screen, so what they hold,
+  // the advice and the way out included, has to be inside a scrolling container.
+  test.each([
+    ['held for Coach review', async () => {
+      startWorking();
+      useStore.setState({ sessionPlan: state().sessionPlan.map((slot) => ({ ...slot, movementId: 999999 })) });
+    }, 'This plan needs Coach review.'],
+    ['opened after the planned session was stopped', async () => {
+      const today = state().today;
+      useStore.setState({
+        todayPlan: { plannedSessionId: 7, focus: 'lower', slots: [] },
+        blockSessions: [{ plannedSessionId: 7, weekIndex: 1, dayIndex: 1, focus: 'lower', phase: 'accumulation', sessionDate: today, slotCount: 1, completionStatus: 'halted' }],
+        lastTriage: null,
+      });
+    }, 'Lower — stopped'],
+  ])('the workout screen %s scrolls', async (_name, arrange, title) => {
+    await arrange();
+    const view = render(<SessionScreen />);
+    const inScroller = (node) => { for (let at = node; at !== null; at = at.parent) if (at.type === ScrollView) return true; return false; };
+    expect(inScroller(view.getByText(title))).toBe(true);
+    expect(inScroller(view.getByTestId('session-close-button'))).toBe(true);
+    view.unmount();
   });
 
   describe('while a health note has coach suggestions on hold', () => {

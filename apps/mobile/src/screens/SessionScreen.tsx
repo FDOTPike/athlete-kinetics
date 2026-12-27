@@ -1082,6 +1082,11 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     completeRest();
   }, [resting, restRemaining, rest?.slotId, rest?.startedAtMs, runnerResting]);
 
+  // D-1: a chest stop keeps its advice on every view of this screen, also those
+  // that show no halt card.
+  const chestAdvice = lastTriage?.kind === 'matched' && lastTriage.chestStopDay != null
+    ? <HaltNextText style={styles.haltBody} /> : null;
+
   if (session === null && lastEndedSessionId != null && outcome !== null) {
     // Phase-18 post-session quiet line (Outcome View)
     const isBeginner = profile.training_age === 'beginner';
@@ -1173,6 +1178,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
           <View style={styles.outcomeDash} />
           <Text style={styles.outcomeText}>{displayMsg}</Text>
           <Text style={styles.outcomeDate}>{outcome.dateStr}</Text>
+          {chestAdvice}
           {/* W3/R1: persisted facts only, below the status. Typed lines carry
               stable movement-based keys (D6); the no-next case renders the
               ratified fallback text (D4). */}
@@ -1348,12 +1354,12 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
       hasArchivedBlock: state.hasArchivedBlock ?? false,
     }).kind === 'stopped_today') {
       return (
-        <View style={styles.idle}>
+        <ScrollView style={styles.idleScroll} contentContainerStyle={styles.idleContent}>
           {renderFocusedBar('pikeMethods')}
           <Text style={styles.kicker}>SESSION</Text>
           <Text style={styles.idleTitle}>{`${todayPlan.focus === 'full' ? 'Full body' : sessionFocusName(todayPlan.focus)} — stopped`}</Text>
           <Text style={styles.idleBody}>{STOPPED_TODAY_TEXT}</Text>
-        </View>
+        </ScrollView>
       );
     }
     return (
@@ -1437,10 +1443,11 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
 
   if (tierPlanViolation) {
     return (
-      <View style={styles.idle} accessibilityRole="alert">
+      <ScrollView style={styles.idleScroll} contentContainerStyle={styles.idleContent} accessibilityRole="alert">
         {renderFocusedBar('pikeMethods')}
         <Text style={styles.kicker}>SESSION CHECK</Text>
         <Text style={styles.idleTitle}>This plan needs Coach review.</Text>
+        {chestAdvice}
         {/* P2-1: the copy states exactly what the predicate above tests — a
             movement above the athlete's difficulty tier, or a tier that cannot
             be confirmed at all. It claims nothing about equipment, safety,
@@ -1454,7 +1461,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
           accessibilityLabel="Finish the blocked session"
           style={{ marginTop: theme.space[5] }}
         />
-      </View>
+      </ScrollView>
     );
   }
 
@@ -1829,6 +1836,10 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
         </View>
       )}
       <View style={{ marginTop: theme.space[3], gap: theme.space[2] }}>
+        {/* D-10: both buttons wait for both choices; say so while they do. */}
+        {(neutralReason === null || neutralCandidateId === null) && (
+          <Text style={styles.subBody}>Choose a reason and an exercise first.</Text>
+        )}
         <SecondaryButton
           label="For today only"
           accessibilityLabel="For today only"
@@ -1906,7 +1917,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
         {complete && (
           <View style={styles.completeCard} accessibilityRole="summary">
             <Text style={styles.completeTitle}>{runner?.skippedSessionPlanSlotIds.length ? 'No exercises remain.' : 'All planned work is logged.'}</Text>
-            <Text style={styles.completeBody}>{runner?.skippedSessionPlanSlotIds.length ? 'Finish this session when you are ready.' : 'Take the win. There is nothing else you need to decide here.'}</Text>
+            {chestAdvice ?? <Text style={styles.completeBody}>{runner?.skippedSessionPlanSlotIds.length ? 'Finish this session when you are ready.' : 'Take the win. There is nothing else you need to decide here.'}</Text>}
             {Boolean(runner?.skippedSessionPlanSlotIds.length) && (
               <View testID="session-complete-skipped">
                 {sessionPlan
@@ -2960,13 +2971,7 @@ const styles = StyleSheet.create({
     color: theme.color.textMid,
     marginTop: theme.space[2],
   },
-  idle: {
-    flex: 1,
-    padding: theme.space[5],
-    backgroundColor: theme.color.ink0,
-    justifyContent: 'center',
-  },
-  // The same layout for text that may outgrow the screen at large text sizes.
+  // Centred, and scrolling when large text outgrows the screen.
   idleScroll: {
     flex: 1,
     backgroundColor: theme.color.ink0,

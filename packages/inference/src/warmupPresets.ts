@@ -356,7 +356,7 @@ export function weaknessTargetLabel(target: WarmupWeaknessTarget): string {
 
 function toSingleSetDose(
   item: Pick<WarmupPresetItemDraft, 'doseKind' | 'doseAmount' | 'perSide'>,
-): PreparationDose {
+): Exclude<PreparationDose, { kind: 'ramp' }> {
   return item.doseKind === 'time'
     ? { kind: 'time', seconds: item.doseAmount, perSide: item.perSide }
     : { kind: 'reps', reps: item.doseAmount, perSide: item.perSide };
@@ -626,8 +626,10 @@ export function buildPersonalisedPreparationProtocol(
 
   const orderedItems = [...preset.items].sort((a, b) => a.itemOrder - b.itemOrder);
   for (const presetItem of orderedItems) {
-    const dose = toSingleSetDose(presetItem);
-    const rawSeconds = preparationDoseSeconds(dose) * presetItem.sets + ITEM_CHANGEOVER_SECONDS * presetItem.sets;
+    const singleSetDose = toSingleSetDose(presetItem);
+    // The item's own dose carries its sets, so what is recorded is judged against all of them.
+    const dose: PreparationDose = presetItem.sets > 1 ? { ...singleSetDose, sets: presetItem.sets } : singleSetDose;
+    const rawSeconds = preparationDoseSeconds(singleSetDose) * presetItem.sets + ITEM_CHANGEOVER_SECONDS * presetItem.sets;
     const clampedSeconds = Math.min(3600, Math.max(1, rawSeconds));
     const trimmedCue = presetItem.cueNote !== null && presetItem.cueNote.trim().length > 0
       ? presetItem.cueNote.trim()

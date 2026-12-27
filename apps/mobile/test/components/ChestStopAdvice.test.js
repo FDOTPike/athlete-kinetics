@@ -58,7 +58,7 @@ const stateWith = (lastTriage, reports, overrides = {}) => ({
   // The store settles this with the stop, from the same read of today's reports
   // (SessionReportStopDayHalt.test.js runs the real one).
   lastTriage: lastTriage === null ? null
-    : { ...lastTriage, chestStop: reports.some((report) => report.halt && report.entryId === 'pain-chest') },
+    : { ...lastTriage, chestStopDay: reports.some((report) => report.halt && report.entryId === 'pain-chest') ? TODAY : null },
   loadTodaySafetyReports: jest.fn(() => reports),
   uiPreferences: { sessionModeOverride: null, readinessDetail: 'summary', restTimerEnabled: true, textScale: 'system' },
   boot: jest.fn(), refreshVector: jest.fn(), loadDemoAthlete: jest.fn(), resetTrainingData: jest.fn(),

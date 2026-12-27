@@ -435,6 +435,18 @@ describe('F-08: the swap can be confirmed where the exercise is chosen', () => {
     expect(drawnOrder()).toEqual([...options.slice(0, 3), ...buttons, ...options.slice(3)]);
   });
 
+  test('D-10: while the buttons are disabled the sheet says what is missing', () => {
+    openSheet();
+    const HINT = 'Choose a reason and an exercise first.';
+    const inConfirm = () => within(screen.getByTestId('neutral-swap-confirm'));
+    expect(inConfirm().getByText(HINT)).toBeOnTheScreen();
+    fireEvent.press(screen.getAllByTestId(/^neutral-swap-option-/)[0]);
+    expect(inConfirm().getByText(HINT)).toBeOnTheScreen(); // still no reason
+    fireEvent.press(screen.getByRole('button', { name: 'Equipment busy' }));
+    expect(screen.queryByText(HINT)).toBeNull();
+    expect(screen.getByRole('button', { name: 'For today only' })).toBeEnabled();
+  });
+
   test('the buttons are brought into view on a choice, and the new exercise after the swap', () => {
     const rafSpy = jest.spyOn(global, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 1; });
     const intoView = jest.spyOn(keyboardScroll, 'scrollNodeIntoViewport').mockReturnValue(true);

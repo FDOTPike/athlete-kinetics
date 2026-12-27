@@ -767,7 +767,7 @@ export const CORE_FINISHER_COPY = {
   'CF-03':
     'End-of-session trunk finisher: Supine GHD Hold — 2 × 20–30 seconds. Brace ribs down with glutes engaged; stop before lower-back arch.',
   'CF-04':
-    'End-of-session trunk finisher (intensity lowered after combined Squat + Deadlift): Tucked Supine GHD Hold or Dead Bug — 1–2 × 10–15 seconds easy-moderate tension so fatigued spinal erectors are not overloaded.',
+    'End-of-session trunk finisher (intensity lowered after combined Squat + Deadlift): Tucked Supine GHD Hold or Dead Bug — 1 × 10–15 seconds easy-moderate tension so fatigued spinal erectors are not overloaded.',
 } as const;
 
 export interface PostSessionCoreFinisher {

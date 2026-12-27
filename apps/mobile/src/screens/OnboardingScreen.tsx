@@ -48,7 +48,7 @@ import { programChoiceDisclosure, recommendedProgramDefaults } from '../state/pr
 import { sessionFocusName } from '../state/sessionSummary';
 import { useSubViewBack } from '../navigation/navigation';
 import { CompactDescription, Chip, Disclosure, Stepper, QuietAction, PrimaryButton } from '../components/ui';
-import { OneRmRow, oneRmKeptKg, parseOneRmText } from '../components/OneRmRow';
+import { isOneRmTooLow, OneRmRow, oneRmKeptKg, parseOneRmText } from '../components/OneRmRow';
 import {
   BALANCED_FOCUS_DRAFT,
   EMPTY_GOAL_FIELDS,
@@ -358,6 +358,7 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
   // step commits this text by the field's own rule. Any commit from the field
   // itself (end of editing, + or −) replaces it.
   const pendingMaxText = useRef<Record<number, string>>({});
+  const [maxRefusals, setMaxRefusals] = useState<Record<number, number>>({});
   const setMax = (movementId: number, kg: number | null): void => {
     delete pendingMaxText.current[movementId];
     setMaxDraft((current) => {
@@ -374,6 +375,7 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
     setMaxDraft((current) => {
       const nextDraft = { ...current };
       for (const [movementId, text] of pending) {
+        if (isOneRmTooLow(text)) continue; // D-5: refused, so the earlier max stays
         const kg = parseOneRmText(text);
         if (kg === null) delete nextDraft[Number(movementId)];
         else nextDraft[Number(movementId)] = oneRmKeptKg(kg);
@@ -465,6 +467,13 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
   const limitsGateOpen = step === 'week_equipment' && limitsAnswered === null;
 
   const goNext = (): void => {
+    // D-5: a refused max is never dropped without a word. The step stays once
+    // and the field says why; the next press goes on.
+    const refused = Object.entries(pendingMaxText.current).filter(([, text]) => isOneRmTooLow(text)).map(([id]) => Number(id));
+    if (step === 'goal_experience' && asksMaxes && refused.length > 0) {
+      setMaxRefusals((current) => ({ ...current, ...Object.fromEntries(refused.map((id) => [id, (current[id] ?? 0) + 1])) }));
+      return;
+    }
     commitPendingMaxes();
     if (editingFromReview) {
       if (step === 'goal_experience' && limitsAnswered === null) {
@@ -565,6 +574,7 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
   const finish = (createProgram: boolean): void => {
     const mergedMaxDraft = { ...maxDraft };
     for (const [movementId, text] of Object.entries(pendingMaxText.current)) {
+      if (isOneRmTooLow(text)) continue;
       const kg = parseOneRmText(text);
       if (kg === null) delete mergedMaxDraft[Number(movementId)];
       else mergedMaxDraft[Number(movementId)] = oneRmKeptKg(kg);
@@ -820,6 +830,7 @@ export default function OnboardingScreen({ onSkipProgram }: OnboardingScreenProp
                         valueKg={maxDraft[movement.movement_id]}
                         onChange={(kg) => setMax(movement.movement_id, kg)}
                         onTextChange={(text) => { pendingMaxText.current[movement.movement_id] = text; }}
+                        refusals={maxRefusals[movement.movement_id]}
                       />
                     );
                   })}

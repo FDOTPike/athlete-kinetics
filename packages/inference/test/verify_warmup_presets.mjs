@@ -628,6 +628,8 @@ console.log('[6] lift-class priority warm-ups, conditioning & core finishers');
     fSquat?.kind === 'standard_axial' && fSquat.sets === 2 && fSquat.minSeconds === 20 && fSquat.maxSeconds === 30 && fSquat.copy === mag.CORE_FINISHER_COPY['CF-03']
       && fDead?.kind === 'standard_axial'
       && fCombined?.kind === 'downscaled_combined_axial' && fCombined.sets === 1 && fCombined.minSeconds === 10 && fCombined.maxSeconds === 15 && fCombined.copy === mag.CORE_FINISHER_COPY['CF-04']
+      // OD-02: the words give the same dose as the figures.
+      && fCombined.copy.includes('— 1 × 10–15 seconds ') && !fCombined.copy.includes('1–2')
       && fBench === null
       && fBeginnerDefault === null
       && fBeginnerOptIn?.kind === 'standard_axial');

@@ -841,3 +841,15 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
 - **Also fixed (review of PR 420):** while coach suggestions were on hold, a restart lost today's stop on every screen, and without a restart an earlier day's stop did not clear. Both now follow the recorded reports. The hold still withholds every suggestion.
 - **Unchanged:** which reports stop training and for how long, matching, thresholds and all other wording. No migration.
 - **Left to the clinical review:** whether to ask anything before training resumes, and chest reports made while the matching model is not available (docket item 8).
+
+## 2026-12-25 — Seven small owner rulings (WO-ASTRA-001 D-2, D-5, D-6, D-8, D-10; WO-SOL-002 OD-02, OD-03)
+
+- **D-2:** Profile no longer offers "App text size". Nothing on screen read it. The stored preference is left in place (no migration). The phone's own text size works as before.
+- **D-5:** a one-rep max under 20 kg is not saved, the earlier value stays, and the field says: "Not saved. The lowest one-rep max this field accepts is 20 kg. Check the number you typed." An empty field, or 0 as Profile says, still clears the max.
+- **D-6:** after an import the app says: "History imported. Measured days shows your 14 most recent days with a record." Profile's own note says the same instead of "Imported sessions always appear in the timeline". Listing imported sessions in Progress is left for later.
+- **D-8:** Plan shows `INTRODUCTORY_WEEK1_NOTE` during the first seven days of a program's first block, the week the generator eases in.
+- **D-10:** while the swap buttons wait for a reason and an exercise, the sheet says: "Choose a reason and an exercise first."
+- **OD-02:** `CF-04` says "1 × 10–15 seconds", the dose already ruled and returned by `resolvePostSessionCoreFinisher`.
+- **OD-03:** a warm-up item's dose carries its number of sets. The prescribed amount, the amount stored for "done" and the extra-work limit cover all of them, up to the 3600 a row can hold. Warm-ups frozen before this carry no sets and are read as one set, as before.
+- **OD-04 (no change needed):** a saved warm-up already leaves out an exercise the athlete cannot use, with the reason shown.
+- **D-1, completed (reviews of PR 420 and PR 421):** the chest advice also shows on the summary after a workout, on the finished-work card (in place of "Take the win") and on the Coach-review view. It stays with the day of the chest report.

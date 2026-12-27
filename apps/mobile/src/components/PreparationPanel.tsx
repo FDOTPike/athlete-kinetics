@@ -152,7 +152,9 @@ export function PreparationPanel({
           const title = item.dose.kind === 'ramp' && workingLoadKg !== null && rampWorkingLoad !== null
             ? rampItemTitle(rampWorkingLoad.movementName, item.dose.percentOfWorkingLoad, workingLoadKg)
             : item.title;
-          const step = unit === 'seconds' ? (prescribedAmount(item.dose) >= 120 ? 30 : 5) : 1;
+          // The step suits one set; the amount covers all of them (OD-03).
+          const oneSet = item.dose.kind === 'time' ? item.dose.seconds : item.dose.reps;
+          const step = unit === 'seconds' ? (oneSet >= 120 ? 30 : 5) : 1;
           return (
             <View key={`${item.itemId}:${index}`} style={[styles.item, current && styles.itemCurrent]}
               testID={`preparation-item-${index}`}>

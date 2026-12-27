@@ -68,8 +68,10 @@ const selfScores = vecFile.vectors.map((row, i) => cosine.topK(
 check('every phrase matched against itself scores 1 and never above it', selfScores.every((s) => s.own && s.inRange),
   `${selfScores.filter((s) => !s.inRange).length} of ${selfScores.length} above 1`);
 check('a score keeps its order and its sign when it is capped', (() => {
-  const near = cosine.topK(Float32Array.from([1, 0, -1, 0]), 2, 2, Float32Array.from([1 + 1e-6, 0]), 2);
-  return near[0].index === 0 && near[0].score === 1 && near[1].index === 1 && near[1].score === -1;
+  // Rows 0 and 1 both score above 1, the closer one second: capping before
+  // ordering would make them equal and leave row 0 first.
+  const near = cosine.topK(Float32Array.from([1 + 1e-6, 0, 1 + 4e-6, 0, -1 - 1e-6, 0]), 3, 2, Float32Array.from([1, 0]), 3);
+  return near.map((hit) => `${hit.index}:${hit.score}`).join(' ') === '1:1 0:1 2:-1';
 })());
 check('loadCodebase rejects misaligned vectors', (() => {
   try { cbMod.loadCodebase(codebase, vecFile.vectors.slice(1)); return false; } catch { return true; }
