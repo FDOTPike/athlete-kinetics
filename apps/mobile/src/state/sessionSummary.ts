@@ -48,6 +48,7 @@ import { formatAthleteDate } from './athleteDate';
 import { regionLabel, reportSeverityLabel } from './sessionReportStop';
 
 export type ImplementClass = 'bodyweight' | 'loaded';
+export type LoadBasis = 'kg' | 'kg_per_dumbbell' | 'unknown';
 
 /** A set's implement/load class comes from the set's own logged evidence. */
 export const implementClassOf = (loadKg: number): ImplementClass =>
@@ -77,6 +78,8 @@ export interface SummaryExercise {
   sets: SummarySetFact[];
   /** Issue #218: a dumbbell exercise; its loads are per dumbbell, as logged. */
   perDumbbell?: boolean;
+  /** Verified historical load basis when comparing across sessions (PR #416). */
+  loadBasis?: LoadBasis;
 }
 
 /** Issue #218: whether a movement's load is entered per dumbbell. The
@@ -187,6 +190,10 @@ export interface PreviousSetFact {
   reps: number;
   loadKg: number;
   sessionId: number;
+  /** Non-null when the prior set was timed (placeholder reps = 1 must not supply rep counts). */
+  timeS?: number | null;
+  /** Verified historical load basis for the prior set when available. */
+  loadBasis?: LoadBasis;
 }
 
 /**
@@ -230,12 +237,15 @@ export const matchPreviousFacts = (
 ): PreviousFacts | null => {
   const todayClass = exerciseClassOf(exercise);
   if (todayClass === null) return null;
+  const todayHasTimed = exercise.sets.some((set) => set.timeS != null);
+  if (todayClass === 'bodyweight' && todayHasTimed) return null;
   const forMovement = previousSets.filter((p) => p.movementId === exercise.movementId);
   // A prior session is eligible only if EVERY one of its sets for this movement
-  // is today's class. Reporting just the matching half of a mixed session would
-  // present a partial session as "last time".
+  // is today's class (and for bodyweight rep comparisons, contains no timed sets).
   const mixedSessions = new Set(
-    forMovement.filter((p) => implementClassOf(p.loadKg) !== todayClass).map((p) => p.sessionId),
+    forMovement
+      .filter((p) => implementClassOf(p.loadKg) !== todayClass || (todayClass === 'bodyweight' && p.timeS != null))
+      .map((p) => p.sessionId),
   );
   const matched = forMovement.filter((p) => !mixedSessions.has(p.sessionId));
   if (matched.length === 0) return null;
@@ -245,7 +255,9 @@ export const matchPreviousFacts = (
   let mostRepsInOneSet: number | null = null;
   let heaviestLoadKg: number | null = null;
   for (const set of fromSource) {
-    if (mostRepsInOneSet === null || set.reps > mostRepsInOneSet) mostRepsInOneSet = set.reps;
+    if (set.timeS == null && (mostRepsInOneSet === null || set.reps > mostRepsInOneSet)) {
+      mostRepsInOneSet = set.reps;
+    }
     if (todayClass === 'loaded' && (heaviestLoadKg === null || set.loadKg > heaviestLoadKg)) {
       heaviestLoadKg = set.loadKg;
     }

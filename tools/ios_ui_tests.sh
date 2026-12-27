@@ -130,6 +130,13 @@ for test in "${TESTS[@]}"; do
     grep -E 'ak-health|HealthKit:auth|ViewServices.*HealthPrivacy' "$OUT/$test.system.log" | tail -30 | cut -c1-240 > "$OUT/$test.health-excerpt.txt" || true
     echo "::warning title=ui $test system log (HealthKit)::$(tr '\n' '~' < "$OUT/$test.health-excerpt.txt" | cut -c1-5500)"
   fi
+  # "does not have a process ID" is either the simulator not launching the app or
+  # the app ending at launch. The app's own log and any crash report tell which.
+  if [ "$code" -ne 0 ] && grep -q 'does not have a process ID' "$OUT/$test.log"; then
+    CRASHES=$(find "$HOME/Library/Logs/DiagnosticReports" -name 'AthleteKinetics*' -newer "$OUT/simulator.json" 2>/dev/null | wc -l | tr -d ' ')
+    { grep 'AthleteKinetics' "$OUT/$test.system.log" || true; } | tail -25 | cut -c1-200 > "$OUT/$test.launch-excerpt.txt"
+    echo "::warning title=ui $test launch::crash reports since the simulator started: $CRASHES; the app's last system log lines: $(tr '\n' '~' < "$OUT/$test.launch-excerpt.txt" | cut -c1-5000)"
+  fi
   [ "$code" -eq 0 ] || FAILED=1
   node tools/ios_ui_annotate.mjs "$test" "$code" "$OUT/$test.log"
   if [ -d "$OUT/$test.xcresult" ]; then

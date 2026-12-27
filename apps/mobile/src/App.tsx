@@ -327,7 +327,9 @@ export function AppShell(): React.JSX.Element {
             {/* PR #13 review: ProgressScreen's loaders read the database on
                 mount, and the primary tabs are live while status is 'booting'
                 — so, like Coach, it mounts only once the database is ready. */}
-            {tab === 'progress' && status === 'ready' && <ProgressScreen />}
+            {tab === 'progress' && status === 'ready' && (
+              <ProgressScreen onOpenPlan={() => setTab('coach')} />
+            )}
             {tab === 'coach' && status === 'ready' && (
               <BlockScreen
                 onSessionStarted={() => setTab('session')}
@@ -395,7 +397,8 @@ const styles = StyleSheet.create({
     gap: theme.space[2],
   },
   headerBrandSlot: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: 112,
     minHeight: 48,
     justifyContent: 'center',
   },
@@ -414,6 +417,7 @@ const styles = StyleSheet.create({
   },
   headerBtn: {
     flexDirection: 'row',
+    flexShrink: 0,
     minHeight: theme.touch.min,
     minWidth: theme.touch.min,
     alignItems: 'center',
@@ -427,7 +431,6 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.control,
   },
   headerText: {
-    flexShrink: 1,
     color: palette.dim,
     fontSize: 14,
     fontWeight: '600',
@@ -442,14 +445,14 @@ const styles = StyleSheet.create({
     minHeight: 60,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
     paddingVertical: 6,
     gap: 6,
   },
   tabBtnPressed: {
     opacity: 0.7,
   },
-  tabText: { flexShrink: 1, color: palette.dim, fontSize: 14, fontWeight: '600', letterSpacing: 0, textAlign: 'center' },
+  tabText: { flexShrink: 1, color: palette.dim, fontSize: 13, fontWeight: '600', letterSpacing: 0, textAlign: 'center' },
   tabTextActive: { color: theme.color.chalk, fontWeight: '700' },
   tabIndicator: { height: 3, width: 32, backgroundColor: 'transparent' },
   tabIndicatorActive: { backgroundColor: theme.color.chalk },

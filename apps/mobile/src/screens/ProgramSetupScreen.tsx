@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import {
   accessContextForBlockFocus,
+  addDaysIso,
   movementFitsFocusDay,
   ANCHOR_MOVEMENT_NAMES,
   NO_EMPHASIS_EXPLANATION,
@@ -23,6 +24,7 @@ import {
   type SessionTimeAlternative,
 } from '@ak/inference';
 import { CompactDescription, Chip, Disclosure, PrimaryButton, SecondaryButton } from '../components/ui';
+import { formatAthleteDate } from '../state/athleteDate';
 import { theme } from '../theme/theme';
 import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
 import { EmphasisReportCard } from '../components/EmphasisReportCard';
@@ -1108,6 +1110,28 @@ export default function ProgramSetupScreen({
           {rankingNotes.map((note) => (
             <Text key={note} style={styles.caption}>{note}</Text>
           ))}
+        </View>
+      )}
+      {previewResult.preview !== null && (
+        <View style={styles.card} testID="program-presave-scope">
+          <Text style={styles.sectionTitle}>Before you save</Text>
+          <Text style={styles.caption}>
+            {`Scope: ${editing ? 'Future blocks' : `New program (${previewResult.preview.plannedBlockCount} ${previewResult.preview.plannedBlockCount === 1 ? 'block' : 'blocks'})`}`}
+          </Text>
+          <Text style={styles.caption}>
+            {`Affected dates: ${
+              editing && block != null
+                ? `After ${formatAthleteDate(addDaysIso(block.startDate, 27))} · review boundary ${formatAthleteDate(previewResult.preview.plannedEndDate)}`
+                : `${formatAthleteDate(previewResult.preview.startDate)} · review boundary ${formatAthleteDate(previewResult.preview.plannedEndDate)}`
+            }`}
+          </Text>
+          <Text style={styles.caption}>
+            {`Unchanged work: ${
+              editing && block != null
+                ? `Current fixed block (${formatAthleteDate(block.startDate)} – ${formatAthleteDate(addDaysIso(block.startDate, 27))}) and logged workouts stay unchanged.`
+                : 'Logged workouts stay unchanged. Future blocks require confirmation.'
+            }`}
+          </Text>
         </View>
       )}
       <Text style={styles.caption}>

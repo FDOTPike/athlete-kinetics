@@ -33,7 +33,7 @@ import { HALT_TODAY_TEXT } from '../state/haltCopy';
 import { HaltNextText } from '../components/HaltNextText';
 import { operativeReportLine } from '../state/operativeReportLine';
 import { SubjectiveReportPanel } from '../components/SubjectiveReportPanel';
-
+import { DEFAULT_MANUAL_PINS } from '../state/manualPins';
 
 type SessionMode = 'guided' | 'self_directed';
 interface LocalRest { startedAtMs: number; seconds: number; slotId: number; }
@@ -554,7 +554,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
     advanceRunnerRest, skipRunnerRest, setRunnerRestOverride, runnerHalt, lastEndedSessionId,
     loadSessionOutcome, dismissOutcome,
   } = state;
-  const openNeutralSwap = state.openNeutralSwap;
+  const openNeutralSwap = state.openNeutralSwap; const manualPins = state.manualPins ?? DEFAULT_MANUAL_PINS; const lastLoggedSetDetails = state.lastLoggedSetDetails ?? {};
   const applyNeutralSwap = state.applyNeutralSwap;
   // OW-001: the athlete's declared implement per movement. Component tests
   // drive this screen with partial store states, so absent reads as none.
@@ -605,7 +605,7 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
   const [loadInvalid, setLoadInvalid] = useState(false);
   const [selectedChoice, setSelectedChoice] = useState<EffortAnswer | null>(null);
   const [directRpe, setDirectRpe] = useState<number | null>(null);
-  const [directEntryOpen, setDirectEntryOpen] = useState(false);
+  const [directEntryOpen, setDirectEntryOpen] = useState(Boolean(manualPins.directEffort));
   const lastSetKeyRef = useRef<string | null>(null);
   // 071: what the current load draft was seeded with. Written by the one-time
   // draft initializer and by nothing else, so a rerender or a new advisory
@@ -968,9 +968,9 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
       lastSetKeyRef.current = activeSetKey;
       setSelectedChoice(null);
       setDirectRpe(null);
-      setDirectEntryOpen(false);
+      setDirectEntryOpen(Boolean(manualPins.directEffort));
     }
-  }, [activeSetKey]);
+  }, [activeSetKey, manualPins.directEffort]); useEffect(() => { setDirectEntryOpen(Boolean(manualPins.directEffort)); }, [manualPins.directEffort]);
 
   const seedLoadDraft = (carriedLoad: number | null): number | null => {
     if (currentSlot === null) return null;
@@ -2150,7 +2150,41 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                           style={{ alignSelf: 'stretch' }}
                         />
                         {upcomingText !== null && <Text style={styles.nextUp}>Next up: {upcomingText}</Text>}
-                        {runnerResting && (
+                        {runnerResting && manualPins.restControls ? (
+                          <View style={styles.pinnedRestCard} testID="session-pinned-rest-controls">
+                            <Text style={styles.pinnedCaption}>Rest controls pinned. Your rest duration stays the same.</Text>
+                            <View style={styles.restQuickRow} testID="session-rest-quick-row">
+                              <SecondaryButton
+                                label="−30s"
+                                onPress={() => setRunnerRestOverride(clamp(rest.seconds - 30, 45, 300))}
+                                accessibilityLabel="Subtract 30 seconds from rest"
+                                testID="session-rest-sub-30"
+                                style={styles.restQuickBtn}
+                              />
+                              <SecondaryButton
+                                label="−15s"
+                                onPress={() => setRunnerRestOverride(clamp(rest.seconds - 15, 45, 300))}
+                                accessibilityLabel="Subtract 15 seconds from rest"
+                                testID="session-rest-sub-15"
+                                style={styles.restQuickBtn}
+                              />
+                              <SecondaryButton
+                                label="+15s"
+                                onPress={() => setRunnerRestOverride(clamp(rest.seconds + 15, 45, 300))}
+                                accessibilityLabel="Add 15 seconds to rest"
+                                testID="session-rest-add-15"
+                                style={styles.restQuickBtn}
+                              />
+                              <SecondaryButton
+                                label="+30s"
+                                onPress={() => setRunnerRestOverride(clamp(rest.seconds + 30, 45, 300))}
+                                accessibilityLabel="Add 30 seconds to rest"
+                                testID="session-rest-add-30"
+                                style={styles.restQuickBtn}
+                              />
+                            </View>
+                          </View>
+                        ) : runnerResting && (
                           <View style={styles.restQuickRow} testID="session-rest-quick-row">
                             <SecondaryButton
                               label="−15 seconds"
@@ -2255,9 +2289,55 @@ export default function SessionScreen({ onReturnToToday, onOpenPlan }: SessionSc
                         <Text style={styles.targetLine} testID="session-target-line">
                           Target {targetText(slot)}{targetEffortText(slot, inBackOffPhase ? activeTargetRpe : slot.targetRpe)}
                         </Text>
+                        {manualPins.formCues && (
+                          <View style={styles.pinnedCueCard} testID="session-pinned-form-cues">
+                            <Text style={styles.pinnedEyebrow}>FORM CUES</Text>
+                            {cues.length > 0 ? (
+                              cues.map((line, index) => (
+                                <Text key={`pinned-cue-${index}`} style={styles.cueLine}>{line}</Text>
+                              ))
+                            ) : (
+                              <Text style={styles.missing}>Curated coaching for this movement is still being reviewed.</Text>
+                            )}
+                          </View>
+                        )}
                         {/* #182: no "pick a weight" on a slot a report holds back. */}
                         {!heldByReport(slot.sessionPlanSlotId) && (
                           <View style={styles.loadSourceGroup}>
+                            {manualPins.loadHistory && !bandOnly && target?.kind !== 'time' && (() => {
+                              const dated = lastLoggedSetDetails[slot.movementId];
+                              const fallbackLoad = state.lastLoggedLoads?.[slot.movementId];
+                              const prefixes = currentMovement?.supportedPrefixes ?? [];
+                              const hasAmbiguousDumbbellBasis = prefixes.includes('DB') && prefixes.length > 1;
+                              const unambiguousPerDumbbell = prefixes.length === 1 && prefixes[0] === 'DB';
+                              if (dated !== undefined) {
+                                if (dated.timeS != null) return null;
+                                const historicalPerDumbbell = dated.perDumbbell !== undefined
+                                  ? dated.perDumbbell
+                                  : (hasAmbiguousDumbbellBasis ? null : unambiguousPerDumbbell);
+                                if (historicalPerDumbbell === null) return null;
+                                const unitSuffix = historicalPerDumbbell ? ' per dumbbell' : '';
+                                return (
+                                  <Text style={styles.pinnedHistoryText} testID="session-pinned-load-history">
+                                    {`Last set: ${dated.reps} ${dated.reps === 1 ? 'rep' : 'reps'} at ${formatLoadKg(dated.loadKg)} kg${unitSuffix} · ${formatAthleteDate(dated.date)}`}
+                                  </Text>
+                                );
+                              }
+                              if (fallbackLoad !== undefined && Number.isFinite(fallbackLoad)) {
+                                if (hasAmbiguousDumbbellBasis) return null;
+                                const unitSuffix = unambiguousPerDumbbell ? ' per dumbbell' : '';
+                                return (
+                                  <Text style={styles.pinnedHistoryText} testID="session-pinned-load-history">
+                                    {`Last logged load: ${formatLoadKg(fallbackLoad)} kg${unitSuffix}`}
+                                  </Text>
+                                );
+                              }
+                              return (
+                                <Text style={styles.pinnedHistoryText} testID="session-pinned-load-history">
+                                  No earlier logged set for this movement yet.
+                                </Text>
+                              );
+                            })()}
                             {suggestedLoadKg !== null && Number.isFinite(suggestedLoadKg) && suggestedLoadKg > 0 && (
                               <Pressable
                                 onPress={() => setWhyLoadOpen((prev) => !prev)}
@@ -3200,11 +3280,42 @@ const styles = StyleSheet.create({
   },
   restQuickRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignSelf: 'stretch',
     gap: theme.space[2],
   },
   restQuickBtn: {
     flex: 1,
+    minWidth: 110,
+  },
+  pinnedRestCard: {
+    alignSelf: 'stretch',
+    gap: theme.space[2],
+    padding: theme.space[3],
+    borderRadius: theme.radius.control,
+    borderWidth: 1,
+    borderColor: theme.color.line,
+    backgroundColor: theme.color.ink0,
+  },
+  pinnedCaption: {
+    ...theme.font.label,
+    color: theme.color.textMid,
+  },
+  pinnedCueCard: {
+    borderLeftWidth: 3,
+    borderLeftColor: theme.color.chalk,
+    paddingLeft: theme.space[3],
+    paddingVertical: theme.space[1],
+    gap: theme.space[1],
+  },
+  pinnedEyebrow: {
+    ...theme.font.eyebrow,
+    color: theme.color.chalk,
+  },
+  pinnedHistoryText: {
+    ...theme.font.label,
+    color: theme.color.textHi,
+    fontVariant: ['tabular-nums'],
   },
   currentLabel: {
     ...theme.font.label,

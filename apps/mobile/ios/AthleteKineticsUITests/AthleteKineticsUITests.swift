@@ -223,6 +223,7 @@ final class AthleteKineticsUITests: XCTestCase {
     return finalLabel
   }
 
+  private var launches = 0
   private func launch(_ arguments: [String] = []) {
     var effectiveArguments = arguments
     if isInitialLaunchOfTest {
@@ -233,6 +234,9 @@ final class AthleteKineticsUITests: XCTestCase {
     }
     app.launchEnvironment["ORT_DISABLE_TELEMETRY"] = "1"
     app.launchArguments = effectiveArguments
+    // Printed first: a launch that never gets a process ends the test on the next line.
+    launches += 1
+    log("launch \(launches): \(arguments.joined(separator: " "))")
     app.launch()
     wait(element("shell-root"), "the app shell", timeout: 90)
   }
@@ -397,11 +401,16 @@ final class AthleteKineticsUITests: XCTestCase {
 
   /// UI-07 A*: Profile's backup and restore controls live inside the
   /// "History and data" section, which starts collapsed. Opens it unless the
-  /// backup transfer section is already shown.
+  /// backup transfer section is already shown. Profile's index names the same
+  /// section in plain text above it, so only the heading button is tapped. CI
+  /// evidence (run 50725865413, both Xcode rows): the first element with this
+  /// name was the index text, and tapping it opened nothing.
   private func openHistoryAndDataSection() {
     let section = element("backup-transfer-section")
     if (try? section.snapshot()) != nil { return }
-    tap("History and data", "the History and data heading")
+    let heading = app.buttons.matching(NSPredicate(format: "label == 'History and data'")).firstMatch
+    reveal(heading, "the History and data heading")
+    heading.tap()
     wait(section, "the backup section after opening History and data")
   }
 
@@ -437,10 +446,26 @@ final class AthleteKineticsUITests: XCTestCase {
     if frame.isEmpty { frame = build.frame }
     let centre = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
       .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
-    var times: [Date] = []
-    for _ in 1...7 { centre.tap(); times.append(Date()) }
-    let gaps = zip(times.dropFirst(), times).map { $0.timeIntervalSince($1) }
-    log("BUILD-TAPS at (\(Int(frame.midX)), \(Int(frame.midY))): gaps \(gaps.map { String(format: "%.2f", $0) }.joined(separator: "/")) s, seven taps in \(String(format: "%.2f", times[6].timeIntervalSince(times[0]))) s")
+    func sevenTaps() -> [TimeInterval] {
+      var times: [Date] = []
+      for _ in 1...7 { centre.tap(); times.append(Date()) }
+      let gaps = zip(times.dropFirst(), times).map { $0.timeIntervalSince($1) }
+      log("BUILD-TAPS at (\(Int(frame.midX)), \(Int(frame.midY))): gaps \(gaps.map { String(format: "%.2f", $0) }.joined(separator: "/")) s, seven taps in \(String(format: "%.2f", times[6].timeIntervalSince(times[0]))) s")
+      return gaps
+    }
+    // A runner can hold one tap up until the app has forgotten the count: gaps
+    // of 5.45 s (watch list #122) and 4.98 s (run 51764498076, Xcode 27, where
+    // fourteen other gestures had gaps of 0.6 to 1.3 s). That was not the gesture,
+    // so it is made again, at most twice. The wait before it is longer than the
+    // app's 5 s, so the count starts from nothing. Seven taps in good time that
+    // unlock nothing are never repeated.
+    let manager = element("advanced-athlete-manager")
+    var gaps = sevenTaps()
+    for _ in 1...2 where (gaps.max() ?? 0) >= 4 {
+      if manager.waitForExistence(timeout: 10) { break }
+      log("BUILD-TAPS interrupted; making the gesture again")
+      gaps = sevenTaps()
+    }
     // The gaps are when each tap() call returned, not when the app took the
     // event, so they explain a failure rather than decide one.
     let slowest = String(format: "%.1f", gaps.max() ?? 0)
@@ -696,6 +721,25 @@ final class AthleteKineticsUITests: XCTestCase {
     return false
   }
 
+  /// Opens a primary tab or header destination with one tap on the shell's own
+  /// control. XCTest exposes these as direct children of shell-root, so the
+  /// lookup does not walk the page. In runs 50281024379 (where the app-wide
+  /// lookup took over 30 s) and 51846863206 the previous screen stayed open
+  /// after an app-wide tap that followed an audit. Today and Plan share a screen
+  /// marker, so the marker alone does not prove the switch has rendered; the
+  /// selected state must follow.
+  private func openFromShell(_ key: String, _ screen: String, _ marker: String) {
+    let control = element("shell-root").children(matching: .any)
+      .matching(NSPredicate(format: "identifier == %@", key)).firstMatch
+    wait(control, "\(screen) navigation control")
+    XCTAssertTrue(control.isHittable, "\(screen) navigation control is not hittable")
+    control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    wait(element(marker), "the \(screen) screen marker (\(marker))")
+    let selected = XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "isSelected == true"), object: control)], timeout: 30)
+    XCTAssertEqual(selected, .completed, "\(screen) control is not marked selected within 30 s of tapping it")
+  }
+
   // MARK: - tests
 
   /// Onboarding, every primary and contextual destination, and Apple's
@@ -716,13 +760,13 @@ final class AthleteKineticsUITests: XCTestCase {
     log("visited Ready")
     issues += audit("Ready")
 
-    tap("tab-coach", "Plan before opening Library")
+    openFromShell("tab-coach", "Plan", "shell-primary-tabs")
     tap("plan-open-library", "Library from Plan")
     wait(element("library-list"), "the Library screen marker (library-list)")
     log("visited Library")
     issues += audit("Library")
 
-    tap("tab-today", "Today before opening focused Workout")
+    openFromShell("tab-today", "Today", "shell-primary-tabs")
     let startToday = element("today-primary-start")
     let startAdhoc = element("today-adhoc-session")
     if startToday.waitForExistence(timeout: 10) {
@@ -742,21 +786,8 @@ final class AthleteKineticsUITests: XCTestCase {
       ("tab-progress", "Progress", "progress-screen"),
       ("header-athlete", "Profile", "athlete-screen-shown"),
     ]
-    // XCTest exposes the fixed controls as direct children of shell-root.
-    // Use the same scoped control for the gesture and the selection check.
-    let controls = element("shell-root").children(matching: .any)
     for (key, screen, marker) in destinations {
-      let control = controls
-        .matching(NSPredicate(format: "identifier == %@", key)).firstMatch
-      wait(control, "\(screen) navigation control")
-      XCTAssertTrue(control.isHittable, "\(screen) navigation control is not hittable")
-      control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-      wait(element(marker), "the \(screen) screen marker (\(marker))")
-      // Today and Plan share a screen marker, so the marker alone does not
-      // prove the switch has rendered; the selected state must follow.
-      let selected = XCTWaiter.wait(for: [XCTNSPredicateExpectation(
-        predicate: NSPredicate(format: "isSelected == true"), object: control)], timeout: 30)
-      XCTAssertEqual(selected, .completed, "\(screen) control is not marked selected within 30 s of tapping it")
+      openFromShell(key, screen, marker)
       log("visited \(screen)")
       issues += audit(screen)
     }
