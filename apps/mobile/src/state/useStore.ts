@@ -3410,6 +3410,8 @@ interface PendingProgramCreation {
   /** An effort cap chosen on the Build screen, saved to the profile in the
    *  same transaction as the program (null: the profile's cap is kept). */
   baseRpeCap: number | null;
+  /** Set once the transaction has committed: from then on the program exists. */
+  committed: boolean;
 }
 
 let pendingProgramCreation: PendingProgramCreation | null = null;
@@ -6259,18 +6261,19 @@ export const useStore = create<KineticsStore>()((set, get) => {
         routineAssignments: shape.routineAssignments,
         sessionDurationCapMin: capChanges ? chosenCapMin : null,
         baseRpeCap: rpeCapChanges ? chosenRpeCap : null,
+        committed: false,
       };
       set({ error: null });
       get().generateNewBlock(input.schemaType);
       get().refreshProgram();
-      const created = get().program !== null && get().error === null
-        && get().program?.programId !== previous?.programId;
-      pendingProgramCreation = null;
-      return created;
+      return pendingProgramCreation?.committed ?? false;
     } catch (e) {
-      pendingProgramCreation = null;
+      // Once committed it is saved: a refresh that fails afterwards is shown
+      // as an error, never as a program that was not created.
       set({ error: e instanceof Error ? e.message : String(e) });
-      return false;
+      return pendingProgramCreation?.committed ?? false;
+    } finally {
+      pendingProgramCreation = null;
     }
   },
 
@@ -6525,6 +6528,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       set({ error: e instanceof Error ? e.message : String(e) });
       return;
     }
+    if (pendingProgramCreation !== null) pendingProgramCreation.committed = true;
     // State follows the commit: the chosen length / effort cap (if any) is the profile's now.
     if (pendingFrequency !== undefined || pendingCapMin !== undefined || pendingBaseRpeCap !== undefined) set({ profile });
     if ((pendingCapMin !== undefined || pendingBaseRpeCap !== undefined) && get().prescription !== null) get().computePrescription([]);

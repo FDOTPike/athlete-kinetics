@@ -125,3 +125,38 @@ test('the form Plan opens for a finished program can be saved', () => {
   expect(onComplete).toHaveBeenCalledTimes(1);
   expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
 });
+
+// Review (PR 422): a pause can be open when the new block is saved. Its first
+// block is then training during the pause, as for any program made in one, and
+// the program itself still starts at its own block 1.
+test.each([['saved directly', false], ['saved after "Reassess goal"', true]])('during a pause, a new program %s keeps all its blocks', (_name, reassessFirst) => {
+  state().beginSuspension('injury', Date.now());
+  if (reassessFirst) { state().archiveTrainingProgram(); expect(state().program).toBeNull(); }
+  expect(state().createTrainingProgram(INPUT)).toBe(true);
+  expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
+  expect(state().program.currentSequenceIndex).toBe(0);
+  expect(rows('SELECT COUNT(*) AS c FROM block_suspension_origin WHERE block_id = ?', state().block.blockId)[0].c).toBe(1);
+
+  state().endSuspension(Date.now());
+  mockDriver.raw.prepare('UPDATE training_block SET start_date = ? WHERE block_id = ?').run(addDaysIso(state().today, -28), state().block.blockId);
+  state().refreshBlock();
+  state().continueTrainingProgram();
+  expect(state().error).toBeNull();
+  expect(state().program).toMatchObject({ status: 'active', currentSequenceIndex: 1 });
+  expect(state().block).not.toBeNull();
+});
+
+// Review (PR 422): everything is saved once the transaction commits. A refresh
+// that fails after that is an error to show, not a save that did not happen.
+test('a refresh that fails after the save does not report the saved program as not saved', () => {
+  const { refreshBlock } = state();
+  useStore.setState({ refreshBlock: () => { throw new Error('database is locked'); } });
+  try { expect(state().createTrainingProgram(INPUT)).toBe(true); } finally { useStore.setState({ refreshBlock }); }
+  expect(state().error).toBe('database is locked');
+  expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
+  // The next refresh shows it.
+  state().refreshBlock();
+  state().refreshProgram();
+  expect(state().program).toMatchObject({ programId: programs()[1].id, status: 'active' });
+  expect(state().block).not.toBeNull();
+});
