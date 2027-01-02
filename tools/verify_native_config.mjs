@@ -33,7 +33,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KNOWN_SHA256 } from '../scripts/embedder-integrity.mjs';
 import {
@@ -1187,10 +1188,37 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     !repeatsOnlyThatRefusal("refused_while_installing() {\n  grep -q 'launch' \"$1\"\n}", runner)
       && !repeatsOnlyThatRefusal("refused_while_installing() {\n  grep -q 'is installing or uninstalling' \"$1\"\n}", runner)
       && !repeatsOnlyThatRefusal(refusedFn, runner.replace('    run_ui_test || code=$?\n  fi\n', '    run_ui_test || code=$?\n    run_ui_test || code=$?\n  fi\n')));
-  // A machine that never had a crash has no DiagnosticReports folder. Under
-  // set -e the search for one must not end the script and lose the report.
-  check('a missing crash-report folder does not stop the UI test script',
-    /CRASHES=\$\(\{ find "\$HOME\/Library\/Logs\/DiagnosticReports" [^\n]*2>\/dev\/null \|\| true; \} \| wc -l/.test(runner));
+  const countFn = runner.match(/^count_crash_reports\(\) \{\n[\s\S]*?\n\}/m)?.[0] ?? '';
+  check('the UI launch warning uses the checked diagnostic count',
+    runner.includes('CRASHES=$(count_crash_reports "$HOME/Library/Logs/DiagnosticReports" "$OUT/simulator.json")')
+      && runner.includes('crash reports since the simulator started: $CRASHES'));
+  const reportsDir = mkdtempSync(join(tmpdir(), 'ak-ios-reports-'));
+  try {
+    const counts = (expected, stub = '') => {
+      const script = ['set -euo pipefail', countFn, stub,
+        'result=$(count_crash_reports reports simulator.json)', 'echo "$result"', 'echo continued'].join('\n');
+      const run = spawnSync('bash', ['-c', script], { cwd: reportsDir, encoding: 'utf8' });
+      return run.status === 0 && run.stdout.replaceAll('\r', '') === expected + '\ncontinued\n';
+    };
+    const stamp = join(reportsDir, 'simulator.json');
+    writeFileSync(stamp, '');
+    utimesSync(stamp, 100, 100);
+    check('no diagnostics folder counts zero and testing continues', counts('0'));
+    mkdirSync(join(reportsDir, 'reports'));
+    check('an empty diagnostics folder counts zero and testing continues', counts('0'));
+    const old = join(reportsDir, 'reports', 'AthleteKinetics-old.ips');
+    writeFileSync(old, '');
+    utimesSync(old, 10, 10);
+    writeFileSync(join(reportsDir, 'reports', 'other.ips'), '');
+    writeFileSync(join(reportsDir, 'reports', 'AthleteKinetics-new.ips'), '');
+    check('only a matching report newer than simulator start counts', counts('1'));
+    const unknown = 'NOT VERIFIED — the search failed';
+    check('failed and partial searches report uncertainty and testing continues',
+      counts(unknown, 'find() { return 1; }')
+        && counts(unknown, "find() { printf 'partial.ips\\000'; return 1; }"));
+  } finally {
+    rmSync(reportsDir, { recursive: true, force: true });
+  }
   // An app-wide tab tap after an accessibility audit twice left the previous
   // screen open (runs 50281024379 and 51846863206). test1 taps the shell's own
   // controls and checks each switch.

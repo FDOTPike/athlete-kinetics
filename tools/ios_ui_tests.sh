@@ -77,6 +77,19 @@ refused_while_installing() {
   grep -q 'is installing or uninstalling, and cannot be launched' <<< "$log" && ! grep -q 'AKUI launch 2:' <<< "$log"
 }
 
+# Under pipefail a failed find may have already printed some paths. Never
+# present that partial count as complete or stop the remaining UI tests.
+count_crash_reports() {
+  local count
+  if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+    echo 0
+  elif [ -d "$1" ] && count=$(find "$1" -type f -name 'AthleteKinetics*' -newer "$2" -print0 2>/dev/null | LC_ALL=C tr -cd '\000' | wc -c | tr -d '[:space:]'); then
+    echo "$count"
+  else
+    echo 'NOT VERIFIED — the search failed'
+  fi
+}
+
 FAILED=0
 for test in "${TESTS[@]}"; do
   # A fresh install per test: no state carries between tests.
@@ -152,7 +165,7 @@ for test in "${TESTS[@]}"; do
   # "does not have a process ID" is either the simulator not launching the app or
   # the app ending at launch. The app's own log and any crash report tell which.
   if [ "$code" -ne 0 ] && grep -q 'does not have a process ID' "$OUT/$test.log"; then
-    CRASHES=$({ find "$HOME/Library/Logs/DiagnosticReports" -name 'AthleteKinetics*' -newer "$OUT/simulator.json" 2>/dev/null || true; } | wc -l | tr -d ' ')
+    CRASHES=$(count_crash_reports "$HOME/Library/Logs/DiagnosticReports" "$OUT/simulator.json")
     { grep 'AthleteKinetics' "$OUT/$test.system.log" || true; } | tail -25 | cut -c1-200 > "$OUT/$test.launch-excerpt.txt"
     echo "::warning title=ui $test launch::crash reports since the simulator started: $CRASHES; the app's last system log lines: $(tr '\n' '~' < "$OUT/$test.launch-excerpt.txt" | cut -c1-5000)"
   fi
