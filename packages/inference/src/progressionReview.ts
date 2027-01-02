@@ -2,9 +2,9 @@
  * Replay one generated block against completed exposures, in date order.
  * This is a comparison, never a writer or a substitute for a stop decision.
  */
-import { addDaysIso, BLOCK_WEEKS, targetPct, type BlockInput, type GeneratorMovement } from './blockGenerator';
+import { addDaysIso, BLOCK_WEEKS, isoWeekdayOfIso, targetPct, type BlockInput, type GeneratorMovement } from './blockGenerator';
 import type { Objective } from './types';
-import type { ProgrammingReview, ReviewDay, ReviewSlot } from './programmingReview';
+import { reviewProgramming, type ProgrammingReview, type ReviewDay, type ReviewSlot } from './programmingReview';
 import { reviewWeeklyWork, type WeeklyOptions } from './weeklyWorkReview';
 
 export interface ExposureLog {
@@ -49,6 +49,8 @@ function outcome(
 }
 
 const key = (s: ReviewSlot) => [s.movementId, s.purpose, s.unit, s.fixed].join('/');
+const role = (s: ReviewSlot) => key(s) + '/' + s.slotIndex;
+const exposure = (d: ReviewDay, s: ReviewSlot) => role(s) + '/' + isoWeekdayOfIso(d.date);
 const count = (days: readonly ReviewDay[], week: number, s: ReviewSlot) =>
   days.filter(d => d.week === week).flatMap(d => d.slots).filter(row => key(row) === key(s)).length;
 
@@ -109,21 +111,38 @@ function replay(
   // has explicitly advanced the program's macro position without logging work.
   const initial = new Map<string, ReviewSlot>();
   for (const d of (opener ?? plan).days.filter(day => day.week === 1)) {
-    for (const s of d.slots) if (!initial.has(key(s))) initial.set(key(s), s);
+    for (const s of d.slots) {
+      initial.set(exposure(d, s), s);
+      if (!initial.has(role(s))) initial.set(role(s), s);
+    }
   }
+  // A day omitted during introduction can be the first opportunity to
+  // practise a movement. Find its opening target without reintroducing that
+  // date into the schedule or supplying any evidence of successful work.
+  let fullOpening: readonly ReviewDay[] | undefined;
+  const openingFor = (day: ReviewDay, s: ReviewSlot) => {
+    const seen = initial.get(exposure(day, s)) ?? initial.get(role(s));
+    if (seen) return seen;
+    fullOpening ??= reviewProgramming({
+      ...input, macroBlockIndex: 1,
+      longitudinalControl: { ...input.longitudinalControl, introductoryWeek1: false },
+    }, options).days.filter(d => d.week === 1);
+    return fullOpening.find(d => isoWeekdayOfIso(d.date) === isoWeekdayOfIso(day.date))
+      ?.slots.find(row => role(row) === role(s));
+  };
   const days: ReviewDay[] = [];
   // Release at most the next distinct offered value. A late success must not
   // collect every step that the athlete previously missed.
   const nextStep = (slot: ReviewSlot, field: 'amount' | 'targetRpe', from: number, week: number) =>
     Math.min(slot[field], ...plan.days.filter(d => d.week <= week && !d.deload)
-      .flatMap(d => d.slots).filter(row => key(row) === key(slot) && row[field] > from)
+      .flatMap(d => d.slots).filter(row => role(row) === role(slot) && row[field] > from)
       .map(row => row[field]));
   for (const day of plan.days) {
     const slots: ReviewSlot[] = [];
     for (const s of day.slots) {
-      const k = key(s);
+      const k = exposure(day, s);
       const last = previous.get(k);
-      const ref = last?.slot ?? initial.get(k);
+      const ref = last?.slot ?? openingFor(day, s);
       const evidence = last && !last.slot.fixed
         ? outcome(logs, last, input.profile.objective, movements.get(s.movementId)?.plannedImplement)
         : 'unknown';
@@ -154,11 +173,7 @@ function replay(
       }
       let amount = Math.min(s.amount, ref.amount);
       let targetRpe = Math.min(s.targetRpe, ref.targetRpe);
-      // Compare volume with the same weekday, not the immediately preceding
-      // day. A planned 2+1 distribution must not ratchet down to 1+1.
-      const peer = days.find(d => d.date === addDaysIso(day.date, -7))?.slots.find(row => key(row) === k);
-      const volume = peer?.sets ?? initial.get(k)?.sets ?? ref.sets;
-      const sets = Math.min(s.sets, day.deload ? Math.ceil(volume / 2) : volume);
+      const sets = Math.min(s.sets, day.deload ? Math.ceil(ref.sets / 2) : ref.sets);
       let action: Decision['action'] = day.deload ? 'deload' : evidence === 'missed' ? 'review' : 'hold';
       const sameFrequency = count(plan.days, day.week, s) <= count(plan.days, day.week - 1, s);
       const objective = input.profile.objective;

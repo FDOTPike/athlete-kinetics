@@ -382,6 +382,26 @@ test('an explicit negative recovery signal survives an unfinished session', () =
   expect(decision(result, 2)).toMatchObject({ evidence: 'missed', action: 'review' });
 });
 
+test('distinct main and assistance exposures preserve their own targets', () => {
+  const input = inputFor({ objective: 'strength', weekly_frequency: 3 });
+  const opts = { ...settings, rules: new Map() };
+  const assigned = reviewWeeklyWork(input, opts);
+  const result = reviewProgression(input, opts, []);
+  const amounts = r => weekRows(r.days, 1).filter(s => s.pattern === 'hinge').map(s => s.amount);
+  expect(amounts(assigned)).toEqual([5, 8]);
+  expect(amounts(result)).toEqual(amounts(assigned));
+});
+
+test('the first conditioning day after an introductory week keeps its assigned carry', () => {
+  const input = inputFor({ objective: 'strength', weekly_frequency: 6 });
+  const assigned = reviewWeeklyWork(input, settings);
+  const result = reviewProgression(input, settings, []);
+  const carries = (r, week) => weekRows(r.days, week).filter(s => s.pattern === 'carry');
+  expect(carries(assigned, 1)).toHaveLength(0);
+  expect(carries(assigned, 2).length).toBeGreaterThan(0);
+  expect(carries(result, 2)).toHaveLength(carries(assigned, 2).length);
+});
+
 test('twelve weeks can use earned steps only from comparable prior work', () => {
   const blocks = ['2027-01-02', '2027-01-30', '2027-02-27'].map((startDate, i) =>
     singleDay('gpp', { startDate, macroBlockIndex: i + 1, longitudinalControl: { introductoryWeek1: i === 0 } }));
