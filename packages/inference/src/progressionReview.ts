@@ -139,7 +139,19 @@ function replay(
       .map(row => row[field]));
   for (const day of plan.days) {
     const slots: ReviewSlot[] = [];
-    for (const s of day.slots) {
+    const sourceDay = plan.baseline.sessions.find(d => d.session_date === day.date);
+    const preference = input.programDays?.find(d => d.day_index === sourceDay?.day_index);
+    for (const scheduled of day.slots) {
+      // Owner-approved ceiling only on a scheduled deload. Preserve seconds,
+      // routine assignments, recovery, competition tapers and the load limit.
+      const override = day.deload && !day.taper && scheduled.unit === 'reps'
+        && !preference?.routine_assignment
+        ? preference?.slot_overrides?.find(o => o.slot_index === scheduled.slotIndex)?.reps
+        : null;
+      const s = override != null && override < scheduled.amount ? {
+        ...scheduled, amount: override,
+        maxLoadFraction: Math.min(scheduled.maxLoadFraction ?? 1, targetPct(scheduled.amount, scheduled.targetRpe)),
+      } : scheduled;
       const k = exposure(day, s);
       const last = previous.get(k);
       const ref = last?.slot ?? openingFor(day, s);

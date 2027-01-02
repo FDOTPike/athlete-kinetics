@@ -75,8 +75,8 @@ test('compare migrated movement data without writing comparison targets to the a
   const hinges = week2.filter(s => s.movementId === hinge);
   expect(hinges.length).toBeGreaterThan(0);
   expect(hinges.length).toBeLessThan(6);
-  expect(hinges.every(s => s.amount === 8)).toBe(true);
-  expect(result.conflicts.join(' ')).toContain('ladder floor');
+  expect(hinges.every(s => s.amount === 5)).toBe(true);
+  expect(result.conflicts.join(' ')).toContain('undeclared implement');
   expect(week2.length).toBeGreaterThan(0);
   const practice = week2.filter(s => s.movementId === skill);
   expect(practice.length).toBeGreaterThan(0);
@@ -101,4 +101,24 @@ test('compare migrated movement data without writing comparison targets to the a
   expect(recent.original).toEqual(returning.original);
   expect(rows('SELECT * FROM planned_slot ORDER BY planned_slot_id')).toEqual(before);
   expect(rows('PRAGMA foreign_key_check')).toHaveLength(0);
+});
+
+test('a loaded ladder uses the strength sequence from migrated catalogue inputs', () => {
+  state().saveProfile({ objective: 'strength', training_age: 'advanced', weekly_frequency: 1,
+    session_duration_cap_min: 120, equipment_inventory: [...EQUIPMENT_PRESETS.full_gym] });
+  const setup = { horizon: { kind: 'weeks', blockCount: 1 }, schemaType: 'LINEAR',
+    scheduleMode: 'iso_weekday', dayIndices: [1], days: [{ dayIndex: 1, focus: 'full' }] };
+  const original = state().previewTrainingProgram(setup).plan;
+  const input = mockInput;
+  const m = input.movements.find(row => row.name === 'Competition Squat');
+  expect(m.progressionGroup).toBeTruthy();
+  expect(m.plannedImplement).toBe('BB');
+  const review = reviewReturn(input, { rules: new Map(), weeklySets: 40 },
+    { reason: 'ordinary', daysSinceTraining: 2 }, []);
+  const firstThree = plan => plan.sessions.slice(0, 3).map(d => d.slots.find(s => s.movement_id === m.movement_id)?.reps);
+  expect(firstThree(original)).toEqual([8, 8, 8]);
+  expect(review.comparison.days.slice(0, 3).map(d => d.slots.find(s => s.movementId === m.movement_id)?.amount))
+    .toEqual([5, 4, 3]);
+  expect(firstThree(state().previewTrainingProgram(setup).plan)).toEqual([8, 8, 8]);
+  expect(rows('SELECT * FROM planned_slot')).toHaveLength(0);
 });
