@@ -91,6 +91,7 @@ test.each([{ sets: 2 }, { target_rpe: 6 }])('a partial override preserves the fu
   Object.assign(movement(input, 'squat'), { progressionGroup: 'fixture', plannedImplement: 'BB' });
   const result = reviewProgramming(input, { rules: new Map() });
   expect(result.baseline.sessions[0].slots[0].reps).toBe(8);
+  expect(result.days).toHaveLength(result.baseline.sessions.length);
   for (const [i, day] of result.days.entries()) {
     const original = result.baseline.sessions[i].slots[0];
     expect(day.slots[0]).toMatchObject({
