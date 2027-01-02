@@ -124,6 +124,8 @@ test('allocate across dates with the actual opening week as a ceiling', () => {
   const [opening, second, third] = totals(result.days);
   expect(opening).toBeGreaterThan(0);
   expect(opening).toBeLessThanOrEqual(40);
+  expect(second).toBeGreaterThan(0);
+  expect(third).toBeGreaterThan(0);
   expect(second).toBeLessThanOrEqual(opening);
   expect(third).toBeLessThanOrEqual(opening);
   expect(result.conflicts).toEqual([]);
@@ -183,4 +185,30 @@ test('no unapproved replacement when only one available movement can be trained'
 
 test.each([-1, 1.1, NaN, Infinity])('invalid weekly envelope %s refuses comparison', weeklySets => {
   expect(() => reviewWeeklyWork(inputFor(), { rules, weeklySets })).toThrow(RangeError);
+});
+
+test('a protected technical bodyweight exposure still needs recovery review', () => {
+  const input = inputFor();
+  movement(input, 'rotation').plannedImplement = 'Bodyweight';
+  const compare = rules => reviewWeeklyWork(input, { rules, weeklySets: 90 });
+  const control = compare(new Map());
+  expect(control.conflicts.join(' ')).not.toContain('protected exposure collision');
+  const classified = compare(new Map([[id('rotation'), { purpose: 'technique' }]]));
+  expect(classified.conflicts.join(' ')).toContain('protected exposure collision');
+  expect(classified.days).toEqual(control.days);
+});
+
+test.each([true, false])('partial variation mapping cannot suppress hinge protection %s', partial => {
+  const input = inputFor({}, { programDays: [1, 2].map(day_index => ({
+    day_index, focus: 'full', movement_preferences: [{
+      slot_index: 3, pattern: 'hinge', movement_id: day_index === 1 ? id('hinge') : 101,
+    }],
+  })) });
+  input.movements.push({ ...movement(input, 'hinge'), movement_id: 101, name: 'Variant' });
+  const result = reviewWeeklyWork(input, {
+    rules, weeklySets: 60, families: partial ? new Map([[101, 'variation']]) : undefined,
+  });
+  expect(weekRows(result.days, 1).filter(s => s.pattern === 'hinge').map(s => s.movementId))
+    .toEqual([id('hinge'), 101]);
+  expect(result.conflicts.join(' ')).toContain('protected exposure collision');
 });

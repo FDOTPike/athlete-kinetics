@@ -14,7 +14,7 @@ export interface WeeklyOptions extends ReviewOptions {
 interface Entry {
   readonly date: string;
   readonly slot: ReviewSlot;
-  readonly key: string | null;
+  readonly keys: readonly string[];
   readonly required: boolean;
   assigned: number;
 }
@@ -37,26 +37,31 @@ export function reviewWeeklyWork(input: BlockInput, options: WeeklyOptions): Pro
     entries.set(day.date, day.slots.map(slot => {
       const movement = movements.get(slot.movementId)!;
       const family = options.families?.get(slot.movementId);
-      const demanding = slot.purpose !== 'standard' || (movement.is_compound && isLoadedForSpacing(movement));
-      const key = family ? 'family/' + family : demanding
-        ? slot.pattern === 'hinge' ? 'hinge' : 'movement/' + slot.movementId
-        : null;
+      const keys: string[] = [];
+      if (family) keys.push('family/' + family);
+      // Fixed doses can still be demanding. A family augments existing
+      // constraints even if only one of the variants has been classified.
+      if (options.rules.has(slot.movementId) || (movement.is_compound && isLoadedForSpacing(movement))) {
+        keys.push(slot.pattern === 'hinge' ? 'hinge' : 'movement/' + slot.movementId);
+      }
       const required = slot.fixed
         || prefs?.movement_preferences?.some(p => p.movement_id === slot.movementId) === true
         || input.emphasis?.goalMovements.some(g => g.movementId === slot.movementId) === true;
-      return { date: day.date, slot, key, required, assigned: 0 };
+      return { date: day.date, slot, keys, required, assigned: 0 };
     }));
   }
 
-  const neighbours = (e: Entry) => {
-    const used = e.key && exposures.get(e.key);
+  const neighbours = (e: Entry) => e.keys.some(key => {
+    const used = exposures.get(key);
     return !!used && (used.has(e.date) || used.has(addDaysIso(e.date, -1)) || used.has(addDaysIso(e.date, 1)));
-  };
+  });
   const reserve = (e: Entry, count: number) => {
-    if (e.key && !e.assigned) {
-      const dates = exposures.get(e.key) ?? new Set<string>();
-      dates.add(e.date);
-      exposures.set(e.key, dates);
+    if (!e.assigned) {
+      for (const key of e.keys) {
+        const dates = exposures.get(key) ?? new Set<string>();
+        dates.add(e.date);
+        exposures.set(key, dates);
+      }
     }
     totals.set(e.date, (totals.get(e.date) ?? 0) + count);
     e.assigned += count;
@@ -64,7 +69,7 @@ export function reviewWeeklyWork(input: BlockInput, options: WeeklyOptions): Pro
   // Reserve fixed work first, even when the next fixed session is in a new week.
   for (const list of entries.values()) {
     for (const e of list.filter(row => row.required)) {
-      if (neighbours(e)) conflicts.push(`${e.date}/${e.key}: protected exposure collision`);
+      if (neighbours(e)) conflicts.push(`${e.date}/${e.keys.join(',')}: protected exposure collision`);
       reserve(e, e.slot.sets);
     }
   }
