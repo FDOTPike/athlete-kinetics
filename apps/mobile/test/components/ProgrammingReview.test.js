@@ -65,13 +65,40 @@ test('explicit sets, reps and effort survive a conflicting movement rule', () =>
   });
 });
 
-test.each([
-  { competitionDate: '2027-01-19', sportId: 'powerlifting' },
-  { flawReport: { globalGuardrail: { halt: true } } },
-])('preserve protected plan %j', other => {
-  const result = reviewProgramming(inputFor({}, other), { rules });
+test('halt protects every day', () => {
+  const result = reviewProgramming(inputFor({}, { flawReport: { globalGuardrail: { halt: true } } }), { rules });
   expect(result.days.length).toBeGreaterThan(0);
   for (const day of result.days) expect(day.slots.every(s => s.fixed)).toBe(true);
+});
+
+test.each(['2026-12-01', '2027-01-02', '2027-03-12', '2027-01-19'])('protect only actual taper %s', competitionDate => {
+  const result = reviewProgramming(inputFor({}, { competitionDate, sportId: 'powerlifting' }), { rules });
+  expect(first(result, 'hinge').amount).toBe(5);
+  if (competitionDate === '2027-01-19') {
+    const taper = result.days.filter(d => d.week === 3);
+    expect(taper.length).toBeGreaterThan(0);
+    expect(taper.every(day => day.slots.every(s => s.fixed))).toBe(true);
+  }
+});
+
+test.each([
+  [{ plannedImplement: 'Bodyweight' }, 'reps', 14],
+  [{ timePolicy: { defaultSets: 2, targetSeconds: 30 } }, 'seconds', 30],
+])('flag ambiguous per-side interpretation on protected work %j', (metadata, unit, amount) => {
+  const input = inputFor();
+  Object.assign(movement(input, 'rotation'), metadata);
+  const result = reviewProgramming(input, { rules });
+  expect(first(result, 'rotation')).toMatchObject({ unit, amount, fixed: true });
+  expect(result.conflicts.join(' ')).toContain('per-side');
+});
+
+test.each([1, 2])('strength top single remains protected at a ceiling of %d', squat => {
+  const input = inputFor({ objective: 'strength', weekly_frequency: 1 }, {
+    macroBlockIndex: 5, longitudinalControl: { patternMrvSets: { squat } },
+    programDays: [{ day_index: 1, focus: 'full' }],
+  });
+  const result = reviewProgramming(input, { rules: new Map([[id('squat'), { purpose: 'technique' }]]) });
+  expect(first(result, 'squat')).toMatchObject({ sets: squat, amount: 1, fixed: true, targetRpe: 8 });
 });
 
 test('fractional sides round down and a single rep cannot become one per side', () => {

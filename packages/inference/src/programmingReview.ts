@@ -4,7 +4,7 @@
  * equipment, exercise choice and the athlete's explicit instructions.
  */
 import {
-  generateBlock, isPurelyBodyweight, targetPct,
+  addDaysIso, generateBlock, isPurelyBodyweight, targetPct,
   type BlockInput, type BlockPlan, type PlannedSessionPlan, type PlannedSlotPlan,
 } from './blockGenerator';
 import { applyPurposeLimits, type RoutineStressPurpose } from './routineMicrocycle';
@@ -40,6 +40,7 @@ export interface ReviewDay {
   readonly date: string;
   readonly week: number;
   readonly deload: boolean;
+  readonly taper: boolean;
   readonly slots: readonly ReviewSlot[];
 }
 
@@ -54,6 +55,13 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
   const conflicts: string[] = [];
   const movements = new Map(input.movements.map(m => [m.movement_id, m]));
   const daysByIndex = new Map(input.programDays?.map(d => [d.day_index, d]));
+  // Match the generator's open-left, closed-right competition week.
+  const taper = (day: PlannedSessionPlan): boolean => {
+    const start = addDaysIso(input.startDate, (day.week_index - 1) * 7);
+    const event = input.competitionDate;
+    return !baseline.recovery && !!event && /^\d{4}-\d{2}-\d{2}$/.test(event)
+      && event > start && event <= addDaysIso(start, 7);
+  };
   const resolve = (day: PlannedSessionPlan, slot: PlannedSlotPlan): ReviewSlot => {
     const movement = movements.get(slot.movement_id);
     if (!movement) throw new Error('Planned movement missing from generator input');
@@ -62,16 +70,17 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
     const timed = movement.timePolicy;
     const rounds = movement.pattern === 'locomotion';
     // Locks also apply to deload rows, where athleteOverride can be absent.
-    const fixed = baseline.recovery || input.competitionDate != null
+    // Protect every single, including a top single whose back-offs were trimmed.
+    const fixed = baseline.recovery || taper(day) || slot.reps === 1
       || preference?.routine_assignment != null
       || preference?.slot_overrides?.some(o => o.slot_index === slot.slot_index) === true
       || slot.athleteOverride !== undefined || slot.backOff !== undefined
       || movement.progressionGroup !== undefined || isPurelyBodyweight(movement)
       || timed !== undefined || rounds;
     const dose = { sets: slot.sets, reps: slot.reps, targetRpe: slot.target_rpe };
-    const perSide = !fixed && rule?.perSide === true && slot.reps >= 2;
-    if (!fixed && rule?.perSide && !perSide) {
-      conflicts.push(`${day.session_date}/${slot.slot_index}: cannot divide a single rep across two sides`);
+    const perSide = !fixed && rule?.perSide === true;
+    if (fixed && rule?.perSide) {
+      conflicts.push(`${day.session_date}/${slot.slot_index}: protected dose has unresolved per-side units`);
     }
     if (!fixed && rule) {
       // The existing total is an upper bound. Never double a generic rep target.
@@ -91,7 +100,7 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
     };
   };
   const days = baseline.sessions.map(day => ({
-    date: day.session_date, week: day.week_index, deload: day.phase === 'deload',
+    date: day.session_date, week: day.week_index, taper: taper(day), deload: day.phase === 'deload',
     slots: day.slots.map(slot => resolve(day, slot)),
   }));
   return { baseline, days, conflicts };
