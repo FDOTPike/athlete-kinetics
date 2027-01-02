@@ -1577,10 +1577,11 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     const preTap = code.slice(bringClearIdx, tapIdx);
     const tapBlock = code.slice(bringClearIdx, settledIdx);
     const postSettled = code.slice(settledIdx);
-    return preReveal.includes('currentLabel(coach)')
-      && preReveal.includes('"Coach mode,"')
-      && /while\s+Date\(\)\s*</.test(preReveal)
-      && preReveal.includes('pollCoachLabel(')
+    const poll = preReveal.match(/func pollCoachLabel\(timeout: TimeInterval,[^{]+\{([\s\S]*?)\n    \}/)?.[1] ?? '';
+    return /^\s*let deadline = Date\(\)\.addingTimeInterval\(timeout\)\s+while Date\(\) < deadline \{/.test(poll)
+      && poll.includes('currentLabel(coach)')
+      && poll.includes('"Coach mode,"')
+      && preReveal.includes('guard pollCoachLabel(timeout: 30,')
       && preTap.includes('guard let preTapLabel = pollCoachLabel(timeout: 5,')
       && preTap.includes('$0.hasSuffix(", collapsed") || $0.hasSuffix(", expanded")')
       && /\}\) else \{\s*XCTFail\([^\n]*\)\s*return "<absent>"\s*\}/.test(preTap)
@@ -1615,6 +1616,11 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     negatedTapExpandCoach !== expandCoachBody && !isHardenedExpandCoachMode(negatedTapExpandCoach),
   );
 
+  const fixedDeadline = expandCoachBody.replace('Date().addingTimeInterval(timeout)', 'Date().addingTimeInterval(30)');
+  check(
+    'falsifier: pollCoachLabel must use the timeout passed by its caller',
+    fixedDeadline !== expandCoachBody && !isHardenedExpandCoachMode(fixedDeadline),
+  );
   const longerCoachWait = expandCoachBody.replace('guard let preTapLabel = pollCoachLabel(timeout: 5,', 'guard let preTapLabel = pollCoachLabel(timeout: 30,');
   check(
     'falsifier: Coach Mode keeps the existing pre-tap timeout',
