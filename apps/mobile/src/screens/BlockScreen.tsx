@@ -28,6 +28,7 @@ import {
 } from '@ak/inference';
 import {
   useStore,
+  readFinishedProgramBlock,
   freeFormStartIsEmpty,
   type BlockSessionSummary,
   type TodaySlot,
@@ -341,6 +342,18 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
   const loadSessionSlots = useStore((s) => s.loadSessionSlots);
   const reportSubjective = useStore((s) => s.reportSubjective);
   const program = useStore((s) => s.program);
+  const athleteId = useStore((s) => s.activeAthleteId);
+  const hasCurrentBlock = program?.status === 'review_due'
+    ? readFinishedProgramBlock(athleteId, program.programId)
+    : null;
+  // A failed detail refresh can leave block empty after a successful save.
+  // Only offer setup for a finished program if absence is confirmed.
+  const blockDetailsMissing = program?.status === 'review_due' && block == null && hasCurrentBlock !== false;
+  const finishedProgramText = hasCurrentBlock === null
+    ? 'Your program is finished.'
+    : hasCurrentBlock
+      ? 'Your program is finished. Your current block stays active if you reassess your goal.'
+      : 'Your program is finished. Reassess your goal, or set up a new block.';
   const previewNextProgramBlock = useStore((s) => s.previewNextProgramBlock);
   const continueTrainingProgram = useStore((s) => s.continueTrainingProgram);
   const archiveTrainingProgram = useStore((s) => s.archiveTrainingProgram);
@@ -1335,12 +1348,12 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
         {program?.status === 'review_due' && (
           <View style={styles.card}>
             <Text style={styles.eyebrow}>GOAL PROGRAM</Text>
-            <Text style={styles.adjustedText}>Goal reassessment is due before another program starts.</Text>
+            <Text style={styles.adjustedText}>{finishedProgramText}</Text>
             <PrimaryButton label="Reassess goal" onPress={archiveTrainingProgram} accessibilityLabel="Archive completed program and reassess goal" />
           </View>
         )}
         {nextProgramPreview !== null && renderNextProgramPreview(nextProgramPreview)}
-        {block == null && hasArchivedBlock && (
+        {block == null && !blockDetailsMissing && hasArchivedBlock && (
           <View style={styles.card}>
             <Text style={styles.eyebrow}>PERIODIZATION</Text>
             <Text style={styles.cardTitle}>Your previous block had ended.</Text>
@@ -1354,7 +1367,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
             />
           </View>
         )}
-        {block == null && !hasArchivedBlock && (
+        {block == null && !blockDetailsMissing && !hasArchivedBlock && (
           <View style={styles.card}>
             <Text style={styles.eyebrow}>PERIODIZATION</Text>
             <Text style={styles.cardTitle}>Build your first block</Text>
@@ -1451,6 +1464,10 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
     hasActiveBlock: block !== null,
     hasArchivedBlock,
   }).kind;
+  // The Today card also carries safety and session information. Suppress
+  // only its empty-block content when details haven't loaded.
+  const showTodayFocus = !blockDetailsMissing || halted || session !== null;
+  const todayReport = halted ? null : current?.report;
   const todaySessionDone = todayKind === 'completed_today';
   const todaySessionStopped = todayKind === 'stopped_today';
 
@@ -1530,7 +1547,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
           <Text style={styles.bodyText}>Review boundary: {program.plannedEndDate}</Text>
           {program.status === 'review_due' && (
             <>
-              <Text style={styles.adjustedText}>Goal reassessment is due before another program starts.</Text>
+              <Text style={styles.adjustedText}>{finishedProgramText}</Text>
               <PrimaryButton label="Reassess goal" onPress={archiveTrainingProgram} accessibilityLabel="Archive completed program and reassess goal" />
             </>
           )}
@@ -1538,8 +1555,8 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
       )}
 
       {/* Today Focus Card */}
-      <View style={styles.card}>
-        <View style={styles.cardHeaderRow}>
+      {(showTodayFocus || todayReport != null || sessionStartError !== null) && <View style={styles.card}>
+        {showTodayFocus && <View style={styles.cardHeaderRow}>
           <Text style={styles.eyebrow}>TODAY</Text>
           <View style={styles.statusBadge}>
             <Text style={styles.statusBadgeText}>
@@ -1558,18 +1575,18 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
                         : 'Recovery day'}
             </Text>
           </View>
-        </View>
-        <Text style={styles.cardTitle}>{todayTitle}</Text>
-        <Text style={styles.bodyText}>{todayMessage}</Text>
-        {current !== null && !halted && (todayPlan !== null || session !== null) && isPrescriptionReduced(current.vector, profile) && (
+        </View>}
+        {showTodayFocus && <Text style={styles.cardTitle}>{todayTitle}</Text>}
+        {showTodayFocus && <Text style={styles.bodyText}>{todayMessage}</Text>}
+        {showTodayFocus && current !== null && !halted && (todayPlan !== null || session !== null) && isPrescriptionReduced(current.vector, profile) && (
           <Text style={styles.adjustedText}>Coach adjusted today's plan.</Text>
         )}
         {/* #186: name the report shaping today and the change it applied. */}
-        {current !== null && !halted && current.report != null && (
-          <Text style={styles.adjustedText} testID="plan-report-line">{operativeReportLine(current.report)}</Text>
+        {todayReport != null && (
+          <Text style={styles.adjustedText} testID="plan-report-line">{operativeReportLine(todayReport)}</Text>
         )}
 
-        <View style={styles.cardActionRow}>
+        {showTodayFocus && <View style={styles.cardActionRow}>
           {halted ? (
             <PrimaryButton label="Review safety report" onPress={() => setReportViewOpen(true)} accessibilityLabel="Review safety report" />
           ) : session !== null ? (
@@ -1634,7 +1651,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
               </>
             )
           )}
-        </View>
+        </View>}
         {sessionStartError !== null && (
           <Text
             style={styles.errorText}
@@ -1644,7 +1661,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
             {sessionStartError}
           </Text>
         )}
-      </View>
+      </View>}
 
       {reportViewOpen && (
         <SafetyReportView onClose={() => setReportViewOpen(false)} />
@@ -1653,7 +1670,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
       {nextProgramPreview !== null && renderNextProgramPreview(nextProgramPreview)}
 
       {/* Four-week trajectory Section */}
-      {renderTrajectorySection()}
+      {!blockDetailsMissing && renderTrajectorySection()}
 
       {/* Idle pause stays collapsed below the trajectory so healthy lifters see
           the current action and calendar first (UI-10 A*). */}
@@ -1889,22 +1906,26 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
               {emptyStartPromptOpen ? (
                 <View style={styles.card} testID="empty-free-form-start-card">
                   <Text style={styles.cardTitle}>No session is ready to start</Text>
-                  <Text style={styles.bodyText}>
-                    Open your plan to see your next session.
-                  </Text>
-                  <PrimaryButton
-                    label="Go to Plan"
-                    onPress={() => {
-                      setEmptyStartPromptOpen(false);
-                      setConfirmUnplannedStart(false);
-                      nav?.setTab('coach');
-                      // With a program the Manage block section is hidden, so open the program editor.
-                      if (program != null) setEditingProgram(true);
-                      else if (block === null) setShowChooser(true);
-                      else openManageBlock();
-                    }}
-                    accessibilityLabel="Go to Plan"
-                  />
+                  {!blockDetailsMissing && (
+                    <>
+                      <Text style={styles.bodyText}>
+                        Open your plan to see your next session.
+                      </Text>
+                      <PrimaryButton
+                        label="Go to Plan"
+                        onPress={() => {
+                          setEmptyStartPromptOpen(false);
+                          setConfirmUnplannedStart(false);
+                          nav?.setTab('coach');
+                          // With a program the Manage block section is hidden, so open the program editor.
+                          if (program != null) setEditingProgram(true);
+                          else if (block === null) setShowChooser(true);
+                          else openManageBlock();
+                        }}
+                        accessibilityLabel="Go to Plan"
+                      />
+                    </>
+                  )}
                   <QuietAction
                     label="Cancel"
                     onPress={() => {

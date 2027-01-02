@@ -52,6 +52,7 @@ jest.mock('../../src/state/useStore', () => {
       amber: theme.color.textMid,
       red: theme.color.textHi,
     },
+    readFinishedProgramBlock: () => mockState.block != null,
     useStore: hook,
     formatTeachingOnlyReason: (verdict) => verdict === undefined
       ? 'Access cannot be verified right now.'

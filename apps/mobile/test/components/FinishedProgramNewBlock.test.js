@@ -379,3 +379,139 @@ test('a refresh that fails after the save does not report the saved program as n
   expect(state().program).toMatchObject({ programId: programs()[1].id, status: 'active' });
   expect(state().block).not.toBeNull();
 });
+
+function expectNoEmptyBlockPrompts(view) {
+  for (const text of [
+    'Build your first block', 'Your previous block had ended.', 'Plan needed',
+    'No block is active yet.', 'Start a new block', 'Set up a four-week block',
+  ]) expect(view.queryByText(text)).toBeNull();
+}
+
+function prepareReviewLayout(gated) {
+  if (!gated) {
+    mockDriver.raw.prepare('INSERT INTO sleep_daily (date, in_bed_min, asleep_min) VALUES (?, 480, 420)').run(state().today);
+    mockDriver.executeSync(require('@ak/core-db').MATERIALIZE_STATE_VECTOR_SQL, [state().today]);
+    state().refreshVector();
+    state().computePrescription([]);
+  }
+  expect(state().vector === null).toBe(gated);
+}
+
+test.each([false, true].flatMap(paused => [false, true].map(gated => [paused, gated])))(
+  'Plan keeps a standalone block in the finished-program message after a failed block read (paused = %s, gated = %s)',
+  (paused, gated) => {
+    if (paused) state().beginSuspension('injury', Date.now());
+    const original = mockDriver.executeSync.bind(mockDriver);
+    const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+      if (/SELECT block_id, start_date, objective, created_at_ms FROM training_block/.test(sql)) {
+        throw new Error('unreadable block details');
+      }
+      return original(sql, params);
+    });
+    try {
+      expect(() => state().generateNewBlock()).toThrow('unreadable block details');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(state().block).toBeNull();
+    const blocks = () => rows("SELECT * FROM training_block WHERE status = 'active'");
+    const before = blocks();
+    expect(before).toHaveLength(1);
+    prepareReviewLayout(gated);
+    const Screen = require('../../src/screens/BlockScreen').default;
+    const view = render(<Screen />);
+    expect(view.getByText('Your program is finished. Your current block stays active if you reassess your goal.')).toBeTruthy();
+    expect(view.queryByText('Your program is finished. Reassess your goal, or set up a new block.')).toBeNull();
+    expectNoEmptyBlockPrompts(view);
+    if (!gated) {
+      fireEvent.press(view.getByText('Start without a planned session'));
+      fireEvent.press(view.getByText('Start an unplanned session'));
+      expect(view.getByText('No session is ready to start')).toBeTruthy();
+      expect(view.queryByLabelText('Go to Plan')).toBeNull();
+      fireEvent.press(view.getByText('Cancel'));
+    }
+    fireEvent.press(view.getByText('Reassess goal'));
+    expect(blocks()).toEqual(before);
+    expect(programs().map((p) => p.status)).toEqual(['archived']);
+    view.unmount();
+  },
+);
+
+test.each([false, true].flatMap(gated => [false, true].map(active => [gated, active])))(
+  'an unconfirmed block uses neutral text until the next healthy render (gated = %s, active = %s)',
+  (gated, active) => {
+    if (active) state().generateNewBlock();
+    prepareReviewLayout(gated);
+    const Screen = require('../../src/screens/BlockScreen').default;
+    const original = mockDriver.executeSync.bind(mockDriver);
+    const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+      if (/AS has_block/.test(sql)) throw new Error('block status unavailable');
+      return original(sql, params);
+    });
+    let view;
+    try {
+      view = render(<Screen />);
+      expect(view.getByText('Your program is finished.')).toBeTruthy();
+      if (!active) expectNoEmptyBlockPrompts(view);
+      expect(view.getByText('Reassess goal')).toBeTruthy();
+      expect(view.queryByText(/Your current block stays active|or set up a new block/)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    view.rerender(<Screen />);
+    expect(view.queryByText('Your program is finished.')).toBeNull();
+    if (!active) expect(view.getByText(gated ? 'Start a new block' : 'Set up a four-week block')).toBeTruthy();
+    if (!gated && !active) {
+      fireEvent.press(view.getByText('Start without a planned session'));
+      fireEvent.press(view.getByText('Start an unplanned session'));
+      expect(view.getByLabelText('Go to Plan')).toBeTruthy();
+    }
+    expect(view.getByText(active
+      ? 'Your program is finished. Your current block stays active if you reassess your goal.'
+      : 'Your program is finished. Reassess your goal, or set up a new block.')).toBeTruthy();
+    view.unmount();
+  },
+);
+
+test.each(['halt', 'session', 'report'])('unconfirmed block keeps the %s visible on Plan', (priority) => {
+  prepareReviewLayout(false);
+  useStore.setState(priority === 'halt'
+    ? { lastTriage: { kind: 'matched', directive: { halt: true, followUp: null } } }
+    : priority === 'session' ? { session: { sessionId: 1 } }
+    : { prescription: { ...state().prescription, forDate: state().today, report: {
+        text: 'fictional report', effect: { halt: false, loadReductionPct: 0, setDelta: 0, rpeCap: null },
+      } } });
+  const Screen = require('../../src/screens/BlockScreen').default;
+  const original = mockDriver.executeSync.bind(mockDriver);
+  const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+    if (/AS has_block/.test(sql)) throw new Error('block status unavailable');
+    return original(sql, params);
+  });
+  try {
+    const view = render(<Screen />);
+    expect(view.getByText('Your program is finished.')).toBeTruthy();
+    expect(view.getByText('Reassess goal')).toBeTruthy();
+    if (priority === 'report') {
+      expect(view.getByTestId('plan-report-line')).toHaveTextContent("Your report “fictional report” did not change today's plan.");
+    } else {
+      expect(view.getByLabelText(priority === 'halt' ? 'Review safety report' : 'Open active session')).toBeTruthy();
+    }
+    expectNoEmptyBlockPrompts(view);
+    view.unmount();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test('a block check with the wrong athlete or an obsolete program cannot confirm absence', () => {
+  const { readFinishedProgramBlock } = require('../../src/state/useStore');
+  const execute = jest.spyOn(mockDriver, 'executeSync');
+  try {
+    expect(readFinishedProgramBlock('another-athlete', finished.programId)).toBeNull();
+    expect(execute).not.toHaveBeenCalled();
+    expect(readFinishedProgramBlock(state().activeAthleteId, finished.programId + 1)).toBeNull();
+    expect(readFinishedProgramBlock(state().activeAthleteId, finished.programId)).toBe(false);
+  } finally {
+    execute.mockRestore();
+  }
+});

@@ -860,3 +860,21 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
 - **Ruling (owner, 2026-12-27):** "Yes, put it away".
 - **What changed:** saving a new program archives the finished one in the same transaction, so a failed save leaves it as it was. Its blocks, sessions and logs stay. The form's preview now plans for the athlete's current goal, from today; it still used the finished program's goal and dates.
 - **Unchanged:** a program that is still running, or an existing block, is refused as before. "Reassess goal" works as before. No wording changed. No migration.
+
+## 2027-01-02 — Plan's sentence for a finished program
+
+- **Why:** since the ruling of 2026-12-27, saving a new block puts a finished program away. "Goal reassessment is due before another program starts." was no longer true.
+- **Ruling (owner, 2027-01-02):** use "Your program is finished. Reassess your goal, or set up a new block."
+- **What changed:** that sentence, in both places where Plan shows it. The buttons and every rule are as before.
+
+## 2027-01-02 — Finished program with an active block
+
+The owner approved “Your program is finished. Your current block stays active if you reassess your goal.” for a finished program alongside an active block, including during a pause. Both Plan layouts use the earlier wording when no block is active. Reassessment and block protection are unchanged.
+
+## 2027-01-02 — Unconfirmed block after a program finishes
+
+A failed read can leave the displayed block out of date. Plan checks the active athlete’s stored block state for this finished program. If the check is inconclusive, the owner approved “Your program is finished.” with Reassess goal still available. The next confirmed read restores the applicable sentence.
+
+## 2027-01-02 — Missing block details on Plan
+
+The owner approved hiding the empty-block cards and setup actions while the details of a finished program’s block are missing and absence is unconfirmed. Both layouts keep Reassess goal. Existing safety, pause and active-session controls keep their priority. Confirmed absence restores the usual setup options.
