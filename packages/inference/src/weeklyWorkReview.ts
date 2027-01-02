@@ -1,0 +1,113 @@
+/** Weekly allocation for #427. All limits belong to the comparison scenario.
+ * More available days or minutes never increase a supplied work allowance. */
+import { addDaysIso, isLoadedForSpacing, type BlockInput } from './blockGenerator';
+import { reviewProgramming, type ProgrammingReview, type ReviewOptions, type ReviewSlot } from './programmingReview';
+import type { MovementPattern } from './types';
+
+export interface WeeklyOptions extends ReviewOptions {
+  readonly weeklySets: number;
+  readonly patternSets?: ReadonlyMap<MovementPattern, number>;
+  /** Variations known to share one exposure. Never infer a family from a name. */
+  readonly families?: ReadonlyMap<number, string>;
+}
+
+interface Entry {
+  readonly date: string;
+  readonly slot: ReviewSlot;
+  readonly key: string | null;
+  readonly required: boolean;
+  assigned: number;
+}
+
+export function reviewWeeklyWork(input: BlockInput, options: WeeklyOptions): ProgrammingReview {
+  for (const limit of [options.weeklySets, ...(options.patternSets?.values() ?? [])]) {
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError('Invalid weekly set limit');
+  }
+  const plan = reviewProgramming(input, options);
+  if (plan.baseline.recovery) return plan;
+  const conflicts = [...plan.conflicts];
+  const movements = new Map(input.movements.map(m => [m.movement_id, m]));
+  const days = [...plan.days].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  const exposures = new Map<string, Set<string>>();
+  const entries = new Map<string, Entry[]>();
+  const totals = new Map<string, number>();
+  for (const day of days) {
+    const original = plan.baseline.sessions.find(s => s.session_date === day.date);
+    const prefs = input.programDays?.find(d => d.day_index === original?.day_index);
+    entries.set(day.date, day.slots.map(slot => {
+      const movement = movements.get(slot.movementId)!;
+      const family = options.families?.get(slot.movementId);
+      const demanding = slot.purpose !== 'standard' || (movement.is_compound && isLoadedForSpacing(movement));
+      const key = family ? 'family/' + family : demanding
+        ? slot.pattern === 'hinge' ? 'hinge' : 'movement/' + slot.movementId
+        : null;
+      const required = slot.fixed
+        || prefs?.movement_preferences?.some(p => p.movement_id === slot.movementId) === true
+        || input.emphasis?.goalMovements.some(g => g.movementId === slot.movementId) === true;
+      return { date: day.date, slot, key, required, assigned: 0 };
+    }));
+  }
+
+  const neighbours = (e: Entry) => {
+    const used = e.key && exposures.get(e.key);
+    return !!used && (used.has(e.date) || used.has(addDaysIso(e.date, -1)) || used.has(addDaysIso(e.date, 1)));
+  };
+  const reserve = (e: Entry, count: number) => {
+    if (e.key && !e.assigned) {
+      const dates = exposures.get(e.key) ?? new Set<string>();
+      dates.add(e.date);
+      exposures.set(e.key, dates);
+    }
+    totals.set(e.date, (totals.get(e.date) ?? 0) + count);
+    e.assigned += count;
+  };
+  // Reserve fixed work first, even when the next fixed session is in a new week.
+  for (const list of entries.values()) {
+    for (const e of list.filter(row => row.required)) {
+      if (neighbours(e)) conflicts.push(`${e.date}/${e.key}: protected exposure collision`);
+      reserve(e, e.slot.sets);
+    }
+  }
+
+  let ceiling = options.weeklySets;
+  for (const week of new Set(days.map(d => d.week))) {
+    const rows = days.filter(d => d.week === week).flatMap(d => entries.get(d.date)!);
+    const remaining = new Map(options.patternSets);
+    let available = ceiling;
+    const spend = (e: Entry, n: number) => {
+      available -= n;
+      const left = remaining.get(e.slot.pattern);
+      if (left !== undefined) remaining.set(e.slot.pattern, left - n);
+    };
+    for (const e of rows) spend(e, e.assigned);
+    if (available < 0 || [...remaining.values()].some(n => n < 0)) {
+      conflicts.push(`Week ${week}: protected work exceeds allowance`);
+    }
+    // Give feasible days a first set before filling existing slots. Every pass
+    // spends a set or terminates. Break ties in chronological and slot order.
+    while (available > 0) {
+      let next: Entry | undefined;
+      for (const e of rows) {
+        if (e.assigned >= e.slot.sets || (!e.assigned && neighbours(e))
+          || (remaining.get(e.slot.pattern) ?? 1) <= 0) continue;
+        if (!next || e.assigned < next.assigned
+          || (e.assigned === next.assigned && (totals.get(e.date) ?? 0) < (totals.get(next.date) ?? 0))) next = e;
+      }
+      if (!next) break;
+      reserve(next, 1);
+      spend(next, 1);
+    }
+    // Introductory frequency and set reductions cannot both expire into a spike.
+    if (week === 1 && input.longitudinalControl?.introductoryWeek1) {
+      ceiling = Math.min(ceiling, ceiling - available);
+    }
+  }
+  return {
+    baseline: plan.baseline, conflicts,
+    days: days.map(day => ({
+      ...day,
+      // Empty dates mark rest in the comparison and are never written as sessions.
+      slots: entries.get(day.date)!.filter(e => e.assigned > 0).map(e => ({ ...e.slot, sets: e.assigned })),
+    })),
+  };
+}
