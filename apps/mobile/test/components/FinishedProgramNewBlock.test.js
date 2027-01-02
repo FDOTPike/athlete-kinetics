@@ -346,6 +346,47 @@ test('a standalone routine still works after the program finishes', () => {
   expect(state().todayPlan.plannedSessionId).toBe(result.plannedSessionId);
 });
 
+test.each(['routine', 'block'].flatMap(route => [false, true].flatMap(paused =>
+  [0, 1, 2].map(failures => [route, paused, failures]),
+)))('standalone %s retries only the committed block read (paused = %s, failures = %s)', (route, paused, failures) => {
+  const template = saveTestRoutine();
+  if (paused) state().beginSuspension('injury', Date.now());
+  const original = mockDriver.executeSync.bind(mockDriver);
+  let reads = 0;
+  let commits = 0;
+  const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+    if (commits && /SELECT block_id, start_date, objective, created_at_ms FROM training_block/.test(sql)) {
+      reads += 1;
+      if (reads <= failures) throw new Error('block details interrupted');
+    }
+    const result = original(sql, params);
+    if (sql === 'COMMIT') commits += 1;
+    return result;
+  });
+  const save = () => route === 'routine'
+    ? state().freezeRoutineTemplateToPlannedSession(template.routineTemplateId)
+    : state().generateNewBlock();
+  try {
+    if (failures === 2) expect(save).toThrow('block details interrupted');
+    else save();
+    expect(commits).toBe(1);
+    expect(reads).toBe(failures === 0 ? 1 : 2);
+    const afterCommit = spy.mock.calls.slice(spy.mock.calls.findIndex(([sql]) => sql === 'COMMIT') + 1);
+    expect(afterCommit.some(([sql]) => /^\s*(INSERT|UPDATE|DELETE|REPLACE|BEGIN)/i.test(sql))).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
+  const saved = planRows();
+  expect(saved.blocks.map(b => b.status)).toEqual(['archived', 'active']);
+  if (failures === 2) {
+    expect(state().block).toBeNull();
+    state().refreshBlock();
+  }
+  expect(state().block.blockId).toBe(saved.blocks[1].block_id);
+  if (route === 'routine') expect(state().todayPlan.plannedSessionId).toBe(saved.routines[0].planned_session_id);
+  expect(planRows()).toEqual(saved);
+});
+
 test('a routine cannot modify a standalone block the screen missed', () => {
   const template = saveTestRoutine();
   const { refreshBlock } = state();

@@ -4414,6 +4414,11 @@ export const useStore = create<KineticsStore>()((set, get) => {
     });
     return true;
   };
+  // A standalone block or routine is already saved. Retry only the read,
+  // once. The second failure must still reach the original error handler.
+  const refreshSavedStandaloneBlock = (): void => {
+    try { get().refreshBlock(); } catch { get().refreshBlock(); }
+  };
   const resyncRefusedPlan = (includeBlock: boolean, refusal = get().error): boolean => {
     let recovered = true;
     const reads = includeBlock ? [get().refreshProgram, get().refreshBlock] : [get().refreshProgram];
@@ -6688,7 +6693,8 @@ export const useStore = create<KineticsStore>()((set, get) => {
         get().refreshSport();
         get().refreshFocusAndGoals();
       }
-      get().refreshBlock();
+      if (pendingProgramCreation === null && pendingProgramContinuation === null) refreshSavedStandaloneBlock();
+      else get().refreshBlock();
       get().refreshProgram();
     };
     // Prescription work can write support records. Run it only once and
@@ -7796,7 +7802,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       throw error;
     }
 
-    get().refreshBlock();
+    refreshSavedStandaloneBlock();
     return { plannedSessionId, archivedPreviousBlock };
   },
   /**
