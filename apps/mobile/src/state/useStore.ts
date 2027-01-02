@@ -6265,11 +6265,12 @@ export const useStore = create<KineticsStore>()((set, get) => {
       };
       set({ error: null });
       get().generateNewBlock(input.schemaType);
-      get().refreshProgram();
+      // A committed block has already refreshed Plan. On refusal, resync
+      // the program in case the database was ahead of the screen.
+      if (!pendingProgramCreation.committed) get().refreshProgram();
       return pendingProgramCreation?.committed ?? false;
     } catch (e) {
-      // Once committed it is saved: a refresh that fails afterwards is shown
-      // as an error, never as a program that was not created.
+      // Keep a persistent read error in the store without undoing save success.
       set({ error: e instanceof Error ? e.message : String(e) });
       return pendingProgramCreation?.committed ?? false;
     } finally {
@@ -6532,12 +6533,21 @@ export const useStore = create<KineticsStore>()((set, get) => {
     // State follows the commit: the chosen length / effort cap (if any) is the profile's now.
     if (pendingFrequency !== undefined || pendingCapMin !== undefined || pendingBaseRpeCap !== undefined) set({ profile });
     if ((pendingCapMin !== undefined || pendingBaseRpeCap !== undefined) && get().prescription !== null) get().computePrescription([]);
-    if (pendingProgramCreation !== null && pendingProgramCreation.input.horizon.kind === 'date' && sportForMeet !== null) {
-      get().refreshSport();
-      get().refreshFocusAndGoals();
+    const refreshPlan = () => {
+      if (pendingProgramCreation?.input.horizon.kind === 'date' && sportForMeet !== null) {
+        get().refreshSport();
+        get().refreshFocusAndGoals();
+      }
+      get().refreshBlock();
+      get().refreshProgram();
+    };
+    try {
+      refreshPlan();
+    } catch (e) {
+      if (!pendingProgramCreation?.committed) throw e;
+      // Retry only the reads. The new program and block are already saved.
+      refreshPlan();
     }
-    get().refreshBlock();
-    get().refreshProgram();
     get().refreshReturnCheckin();
   },
 

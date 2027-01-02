@@ -146,14 +146,69 @@ test.each([['saved directly', false], ['saved after "Reassess goal"', true]])('d
   expect(state().block).not.toBeNull();
 });
 
-// Review (PR 422): everything is saved once the transaction commits. A refresh
-// that fails after that is an error to show, not a save that did not happen.
+test.each([
+  { part: 'block', query: /SELECT block_id, start_date, objective, created_at_ms FROM training_block/i, failures: 1 },
+  { part: 'program', query: /FROM training_program tp\s+LEFT JOIN training_block_program/i, failures: 1 },
+  { part: 'program', query: /FROM training_program tp\s+LEFT JOIN training_block_program/i, failures: 2 },
+])('after commit, the $part read gets one read-only retry (failures = $failures)', ({ query, failures }) => {
+  const execute = mockDriver.executeSync.bind(mockDriver);
+  let committed = false;
+  let attempts = 0;
+  const writesAfterCommit = [];
+  const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+    if (committed) {
+      if (!/^\s*SELECT\b/i.test(sql)) writesAfterCommit.push(sql);
+      if (query.test(sql) && ++attempts <= failures) throw new Error('read unavailable');
+    }
+    const result = execute(sql, params);
+    if (sql === 'COMMIT') committed = true;
+    return result;
+  });
+  try { expect(state().createTrainingProgram(INPUT)).toBe(true); } finally { spy.mockRestore(); }
+  expect(attempts).toBe(2);
+  expect(writesAfterCommit).toEqual([]);
+  expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
+  expect(state().block.blockId).not.toBe(finished.blockId);
+  if (failures === 2) {
+    expect(state().error).toBe('read unavailable');
+    state().refreshProgram();
+  } else {
+    expect(state().error).toBeNull();
+  }
+  expect(state().program).toMatchObject({ programId: programs()[1].id, status: 'active' });
+});
+
+test('a transient sport read after a dated save does not leave Plan on the finished program', () => {
+  expect(state().saveSport({
+    sportId: 'powerlifting', outcomeId: 'bigger_competition_lifts', experienceId: '2_to_5_years',
+    otherSportName: null, practiceSessionsPerWeek: 0, matchesPerWeek: 2,
+    typicalSessionMinutes: null, competitionDate: null,
+  })).toBe(true);
+  const date = addDaysIso(state().today, 25);
+  const { refreshSport } = state();
+  const read = jest.fn(refreshSport).mockImplementationOnce(() => { throw new Error('sport unavailable'); });
+  useStore.setState({ refreshSport: read });
+  try {
+    expect(state().createTrainingProgram({ ...INPUT, horizon: { kind: 'date', requestedReviewDate: date } })).toBe(true);
+  } finally { useStore.setState({ refreshSport }); }
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(state().error).toBeNull();
+  expect(state().sport.competitionDate).toBe(date);
+  expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
+  expect(state().program).toMatchObject({ programId: programs()[1].id, status: 'active' });
+  expect(state().block).not.toBeNull();
+});
+
+// A persistent read failure leaves the error in the store. The save still succeeded.
 test('a refresh that fails after the save does not report the saved program as not saved', () => {
   const { refreshBlock } = state();
   useStore.setState({ refreshBlock: () => { throw new Error('database is locked'); } });
   try { expect(state().createTrainingProgram(INPUT)).toBe(true); } finally { useStore.setState({ refreshBlock }); }
   expect(state().error).toBe('database is locked');
   expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
+  const saved = programs();
+  expect(state().createTrainingProgram(INPUT)).toBe(false);
+  expect(programs()).toEqual(saved);
   // The next refresh shows it.
   state().refreshBlock();
   state().refreshProgram();
