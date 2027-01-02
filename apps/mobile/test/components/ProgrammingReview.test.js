@@ -1,6 +1,8 @@
 // Synthetic inputs only. No live prescriptions or movement classifications.
 import { DEFAULT_PROFILE, MOVEMENT_PATTERNS, generateBlock } from '@ak/inference';
 import { targetPct } from '../../../../packages/inference/src/blockGenerator';
+import { reviewReturn } from '../../../../packages/inference/src/returnReview';
+import { LAYOFF_GAP_DAYS } from '../../../../packages/inference/src/returnFromLayoff';
 import { reviewProgression, reviewProgressionSeries } from '../../../../packages/inference/src/progressionReview';
 import { reviewWeeklyWork } from '../../../../packages/inference/src/weeklyWorkReview';
 import { reviewProgramming } from '../../../../packages/inference/src/programmingReview';
@@ -395,4 +397,46 @@ test('twelve weeks can use earned steps only from comparable prior work', () => 
   const changed = reviewProgressionSeries(blocks, settings, logs);
   expect(decision(changed[1], 1).evidence).toBe('unknown');
   expect(decision(changed[2], 1).evidence).toBe('unknown');
+});
+
+test.each(['beginner', 'intermediate', 'advanced', 'elite'])('retain experience and selected goal during a break (%s)', training_age => {
+  const input = inputFor({ objective: 'strength', training_age }, { longitudinalControl: {} });
+  const original = generateBlock(input);
+  const result = reviewReturn(input, settings, { reason: 'after_break', daysSinceTraining: 5 }, []);
+  expect(result).toMatchObject({ goal: 'strength', experience: training_age, checkIn: { isLayoff: false } });
+  expect(result.comparison.baseline.objective).toBe('strength');
+  expect(result.comparison.baseline.sessions.filter(s => s.week_index === 1).length).toBeLessThan(6);
+  expect(generateBlock(input)).toEqual(original);
+});
+
+test('the check-in threshold alone cannot change a prescription', () => {
+  const input = inputFor({}, { longitudinalControl: {} });
+  const at = gap => reviewReturn(input, settings, { reason: 'ordinary', daysSinceTraining: gap }, []);
+  expect(at(LAYOFF_GAP_DAYS - 1).checkIn.isLayoff).toBe(false);
+  expect(at(LAYOFF_GAP_DAYS).checkIn.isLayoff).toBe(true);
+  expect(at(LAYOFF_GAP_DAYS).comparison).toEqual(at(LAYOFF_GAP_DAYS - 1).comparison);
+  expect(at(null)).toMatchObject({ history: 'unknown', checkIn: null, goal: null });
+  expect(at(null).comparison.days.filter(d => d.week === 1)).toHaveLength(4);
+  expect(at(1).comparison.days.filter(d => d.week === 1)).toHaveLength(6);
+});
+
+test('a separate intention cannot remove the legacy return objective or its effort ceiling', () => {
+  const result = reviewReturn(inputFor(), settings, {
+    reason: 'after_break', daysSinceTraining: 90, underlyingGoal: 'strength',
+  }, []);
+  expect(result).toMatchObject({ goal: 'strength', objective: 'rehab' });
+  expect(result.comparison.days.flatMap(d => d.slots).every(s => s.targetRpe <= 7)).toBe(true);
+});
+
+test.each([NaN, -1, 3.5, Infinity])('an invalid training gap %s cannot imply recent work', daysSinceTraining => {
+  expect(() => reviewReturn(inputFor(), settings, { reason: 'ordinary', daysSinceTraining }, [])).toThrow(RangeError);
+});
+
+test('return comparison cannot override safety routing or a current goal', () => {
+  const ordinary = { reason: 'ordinary', daysSinceTraining: 3 };
+  expect(reviewReturn(inputFor(), settings, { ...ordinary, reason: 'injury_or_symptoms' }, []).comparison).toBeNull();
+  expect(reviewReturn(inputFor({ injury_flags: [{}] }), settings, ordinary, []).comparison).toBeNull();
+  const stopped = inputFor({}, { flawReport: { globalGuardrail: { halt: true } } });
+  expect(reviewReturn(stopped, settings, ordinary, []).comparison).toBeNull();
+  expect(() => reviewReturn(singleDay(), settings, { ...ordinary, underlyingGoal: 'strength' }, [])).toThrow();
 });
