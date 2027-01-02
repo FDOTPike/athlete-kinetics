@@ -874,3 +874,7 @@ The owner approved “Your program is finished. Your current block stays active 
 ## 2027-01-02 — Unconfirmed block after a program finishes
 
 A failed read can leave the displayed block out of date. Plan checks the active athlete’s stored block state for this finished program. If the check is inconclusive, the owner approved “Your program is finished.” with Reassess goal still available. The next confirmed read restores the applicable sentence.
+
+## 2027-01-02 — Missing block details on Plan
+
+The owner approved hiding the empty-block cards and setup actions while the details of a finished program’s block are missing and absence is unconfirmed. Both layouts keep Reassess goal. Existing safety, pause and active-session controls keep their priority. Confirmed absence restores the usual setup options.

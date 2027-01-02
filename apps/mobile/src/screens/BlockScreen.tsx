@@ -346,6 +346,9 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
   const hasCurrentBlock = program?.status === 'review_due'
     ? readFinishedProgramBlock(athleteId, program.programId)
     : null;
+  // A failed detail refresh can leave block empty after a successful save.
+  // Only offer setup for a finished program if absence is confirmed.
+  const blockDetailsMissing = program?.status === 'review_due' && block == null && hasCurrentBlock !== false;
   const finishedProgramText = hasCurrentBlock === null
     ? 'Your program is finished.'
     : hasCurrentBlock
@@ -1350,7 +1353,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
           </View>
         )}
         {nextProgramPreview !== null && renderNextProgramPreview(nextProgramPreview)}
-        {block == null && hasArchivedBlock && (
+        {block == null && !blockDetailsMissing && hasArchivedBlock && (
           <View style={styles.card}>
             <Text style={styles.eyebrow}>PERIODIZATION</Text>
             <Text style={styles.cardTitle}>Your previous block had ended.</Text>
@@ -1364,7 +1367,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
             />
           </View>
         )}
-        {block == null && !hasArchivedBlock && (
+        {block == null && !blockDetailsMissing && !hasArchivedBlock && (
           <View style={styles.card}>
             <Text style={styles.eyebrow}>PERIODIZATION</Text>
             <Text style={styles.cardTitle}>Build your first block</Text>
@@ -1461,6 +1464,10 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
     hasActiveBlock: block !== null,
     hasArchivedBlock,
   }).kind;
+  // The Today card also carries safety and session information. Suppress
+  // only its empty-block content when details haven't loaded.
+  const showTodayFocus = !blockDetailsMissing || halted || session !== null;
+  const todayReport = halted ? null : current?.report;
   const todaySessionDone = todayKind === 'completed_today';
   const todaySessionStopped = todayKind === 'stopped_today';
 
@@ -1548,8 +1555,8 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
       )}
 
       {/* Today Focus Card */}
-      <View style={styles.card}>
-        <View style={styles.cardHeaderRow}>
+      {(showTodayFocus || todayReport != null || sessionStartError !== null) && <View style={styles.card}>
+        {showTodayFocus && <View style={styles.cardHeaderRow}>
           <Text style={styles.eyebrow}>TODAY</Text>
           <View style={styles.statusBadge}>
             <Text style={styles.statusBadgeText}>
@@ -1568,18 +1575,18 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
                         : 'Recovery day'}
             </Text>
           </View>
-        </View>
-        <Text style={styles.cardTitle}>{todayTitle}</Text>
-        <Text style={styles.bodyText}>{todayMessage}</Text>
-        {current !== null && !halted && (todayPlan !== null || session !== null) && isPrescriptionReduced(current.vector, profile) && (
+        </View>}
+        {showTodayFocus && <Text style={styles.cardTitle}>{todayTitle}</Text>}
+        {showTodayFocus && <Text style={styles.bodyText}>{todayMessage}</Text>}
+        {showTodayFocus && current !== null && !halted && (todayPlan !== null || session !== null) && isPrescriptionReduced(current.vector, profile) && (
           <Text style={styles.adjustedText}>Coach adjusted today's plan.</Text>
         )}
         {/* #186: name the report shaping today and the change it applied. */}
-        {current !== null && !halted && current.report != null && (
-          <Text style={styles.adjustedText} testID="plan-report-line">{operativeReportLine(current.report)}</Text>
+        {todayReport != null && (
+          <Text style={styles.adjustedText} testID="plan-report-line">{operativeReportLine(todayReport)}</Text>
         )}
 
-        <View style={styles.cardActionRow}>
+        {showTodayFocus && <View style={styles.cardActionRow}>
           {halted ? (
             <PrimaryButton label="Review safety report" onPress={() => setReportViewOpen(true)} accessibilityLabel="Review safety report" />
           ) : session !== null ? (
@@ -1644,7 +1651,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
               </>
             )
           )}
-        </View>
+        </View>}
         {sessionStartError !== null && (
           <Text
             style={styles.errorText}
@@ -1654,7 +1661,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
             {sessionStartError}
           </Text>
         )}
-      </View>
+      </View>}
 
       {reportViewOpen && (
         <SafetyReportView onClose={() => setReportViewOpen(false)} />
@@ -1663,7 +1670,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
       {nextProgramPreview !== null && renderNextProgramPreview(nextProgramPreview)}
 
       {/* Four-week trajectory Section */}
-      {renderTrajectorySection()}
+      {!blockDetailsMissing && renderTrajectorySection()}
 
       {/* Idle pause stays collapsed below the trajectory so healthy lifters see
           the current action and calendar first (UI-10 A*). */}

@@ -380,6 +380,13 @@ test('a refresh that fails after the save does not report the saved program as n
   expect(state().block).not.toBeNull();
 });
 
+function expectNoEmptyBlockPrompts(view) {
+  for (const text of [
+    'Build your first block', 'Your previous block had ended.', 'Plan needed',
+    'No block is active yet.', 'Start a new block', 'Set up a four-week block',
+  ]) expect(view.queryByText(text)).toBeNull();
+}
+
 function prepareReviewLayout(gated) {
   if (!gated) {
     mockDriver.raw.prepare('INSERT INTO sleep_daily (date, in_bed_min, asleep_min) VALUES (?, 480, 420)').run(state().today);
@@ -415,6 +422,7 @@ test.each([false, true].flatMap(paused => [false, true].map(gated => [paused, ga
     const view = render(<Screen />);
     expect(view.getByText('Your program is finished. Your current block stays active if you reassess your goal.')).toBeTruthy();
     expect(view.queryByText('Your program is finished. Reassess your goal, or set up a new block.')).toBeNull();
+    expectNoEmptyBlockPrompts(view);
     fireEvent.press(view.getByText('Reassess goal'));
     expect(blocks()).toEqual(before);
     expect(programs().map((p) => p.status)).toEqual(['archived']);
@@ -437,6 +445,7 @@ test.each([false, true].flatMap(gated => [false, true].map(active => [gated, act
     try {
       view = render(<Screen />);
       expect(view.getByText('Your program is finished.')).toBeTruthy();
+      if (!active) expectNoEmptyBlockPrompts(view);
       expect(view.getByText('Reassess goal')).toBeTruthy();
       expect(view.queryByText(/Your current block stays active|or set up a new block/)).toBeNull();
     } finally {
@@ -444,12 +453,43 @@ test.each([false, true].flatMap(gated => [false, true].map(active => [gated, act
     }
     view.rerender(<Screen />);
     expect(view.queryByText('Your program is finished.')).toBeNull();
+    if (!active) expect(view.getByText(gated ? 'Start a new block' : 'Set up a four-week block')).toBeTruthy();
     expect(view.getByText(active
       ? 'Your program is finished. Your current block stays active if you reassess your goal.'
       : 'Your program is finished. Reassess your goal, or set up a new block.')).toBeTruthy();
     view.unmount();
   },
 );
+
+test.each(['halt', 'session', 'report'])('unconfirmed block keeps the %s visible on Plan', (priority) => {
+  prepareReviewLayout(false);
+  useStore.setState(priority === 'halt'
+    ? { lastTriage: { kind: 'matched', directive: { halt: true, followUp: null } } }
+    : priority === 'session' ? { session: { sessionId: 1 } }
+    : { prescription: { ...state().prescription, forDate: state().today, report: {
+        text: 'fictional report', effect: { halt: false, loadReductionPct: 0, setDelta: 0, rpeCap: null },
+      } } });
+  const Screen = require('../../src/screens/BlockScreen').default;
+  const original = mockDriver.executeSync.bind(mockDriver);
+  const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+    if (/AS has_block/.test(sql)) throw new Error('block status unavailable');
+    return original(sql, params);
+  });
+  try {
+    const view = render(<Screen />);
+    expect(view.getByText('Your program is finished.')).toBeTruthy();
+    expect(view.getByText('Reassess goal')).toBeTruthy();
+    if (priority === 'report') {
+      expect(view.getByTestId('plan-report-line')).toHaveTextContent("Your report “fictional report” did not change today's plan.");
+    } else {
+      expect(view.getByLabelText(priority === 'halt' ? 'Review safety report' : 'Open active session')).toBeTruthy();
+    }
+    expectNoEmptyBlockPrompts(view);
+    view.unmount();
+  } finally {
+    spy.mockRestore();
+  }
+});
 
 test('a block check with the wrong athlete or an obsolete program cannot confirm absence', () => {
   const { readFinishedProgramBlock } = require('../../src/state/useStore');
