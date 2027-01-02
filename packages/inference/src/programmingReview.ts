@@ -8,7 +8,6 @@ import {
   type BlockInput, type BlockPlan, type PlannedSessionPlan, type PlannedSlotPlan,
 } from './blockGenerator';
 import { applyPurposeLimits, type RoutineStressPurpose } from './routineMicrocycle';
-import { DEFAULT_ADVANCEMENT_POLICY } from './progressionEngine';
 import type { MovementPattern } from './types';
 
 export interface MovementRule {
@@ -55,18 +54,16 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
   const baseline = generateBlock(input);
   const conflicts: string[] = [];
   const movements = new Map(input.movements.map(m => [m.movement_id, m]));
-  // Isolate the L2 / #219 conflict without reimplementing the strength
-  // schedule or silently classifying an undeclared implement. Only compare
-  // identical placements. The control is never used as the saved plan.
-  const nonBodyweightChain = input.movements.some(m =>
-    m.progressionGroup !== undefined && !isPurelyBodyweight(m));
-  const control = nonBodyweightChain && input.profile.objective === 'strength'
-    ? generateBlock({
-        ...input,
-        movements: input.movements.map(m => isPurelyBodyweight(m)
-          ? m : { ...m, progressionGroup: undefined, chainAdvancementReps: undefined }),
-      })
-    : null;
+  // Owner decision for this comparison only. Ladder achievement stays on
+  // the original movement. Suppress its planning floor only for confirmed
+  // loaded implements. Keep the original plan available as an exact control.
+  const withLoadedLadder = input.movements.some(m => m.progressionGroup !== undefined
+    && m.plannedImplement !== undefined && !isPurelyBodyweight(m));
+  const candidate = withLoadedLadder && !baseline.recovery ? generateBlock({
+    ...input,
+    movements: input.movements.map(m => m.plannedImplement === undefined || isPurelyBodyweight(m)
+      ? m : { ...m, progressionGroup: undefined, chainAdvancementReps: undefined }),
+  }) : baseline;
   const daysByIndex = new Map(input.programDays?.map(d => [d.day_index, d]));
   // Match the generator's open-left, closed-right competition week.
   const taper = (day: PlannedSessionPlan): boolean => {
@@ -91,37 +88,23 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
       || isPurelyBodyweight(movement)
       || timed !== undefined || rounds;
     const dose = { sets: slot.sets, reps: slot.reps, targetRpe: slot.target_rpe };
-    const chain = movement.progressionGroup !== undefined;
-    if (chain && !isPurelyBodyweight(movement) && control && day.phase !== 'deload') {
-      const peer = control.sessions.find(d => d.session_date === day.session_date)
-        ?.slots.find(s => s.slot_index === slot.slot_index && s.movement_id === slot.movement_id);
-      if (peer && peer.reps !== slot.reps) {
-        conflicts.push(`${day.session_date}/${slot.slot_index}: ladder changes ${peer.reps} reps to ${slot.reps}`);
-      }
+    const unresolved = movement.progressionGroup !== undefined && movement.plannedImplement === undefined
+      && !timed && !rounds;
+    if (unresolved) {
+      conflicts.push(`${day.session_date}/${slot.slot_index}: undeclared implement needs review`);
     }
-    const perSide = !fixed && !chain && rule?.perSide === true;
-    if ((fixed || chain) && rule?.perSide) {
+    const perSide = !fixed && !unresolved && rule?.perSide === true;
+    if ((fixed || unresolved) && rule?.perSide) {
       conflicts.push(`${day.session_date}/${slot.slot_index}: protected dose has unresolved per-side units`);
     }
-    if (!fixed && rule) {
+    if (!fixed && !unresolved && rule) {
       // The existing total is an upper bound. Never double a generic rep target.
       if (perSide) dose.reps = Math.floor(dose.reps / 2);
       applyPurposeLimits(dose, rule.purpose);
-      // L2 protects the working rep floor, not every set or exposure. Never
-      // raise the generator's target in a deload or in a special strength row.
-      if (chain) {
-        const bar = movement.chainAdvancementReps ?? DEFAULT_ADVANCEMENT_POLICY.requiredReps;
-        const minimum = Math.min(slot.reps, bar);
-        if (dose.reps < minimum && day.phase !== 'deload') {
-          conflicts.push(`${day.session_date}/${slot.slot_index}: role conflicts with ladder floor`);
-          dose.reps = minimum;
-        }
-        if (rule.perSide) dose.reps = slot.reps;
-      }
     }
     return {
       movementId: slot.movement_id, slotIndex: slot.slot_index, pattern: movement.pattern,
-      purpose: fixed ? 'standard' : rule?.purpose ?? 'standard', fixed,
+      purpose: fixed || unresolved ? 'standard' : rule?.purpose ?? 'standard', fixed,
       unit: timed ? 'seconds' : rounds ? 'rounds' : perSide ? 'reps_each_side' : 'reps',
       amount: timed?.targetSeconds ?? dose.reps,
       sets: timed?.defaultSets ?? dose.sets, targetRpe: dose.targetRpe,
@@ -131,7 +114,7 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
       ...(slot.backOff ? { backOff: { ...slot.backOff } } : {}),
     };
   };
-  const days = baseline.sessions.map(day => ({
+  const days = candidate.sessions.map(day => ({
     date: day.session_date, week: day.week_index, taper: taper(day), deload: day.phase === 'deload',
     slots: day.slots.map(slot => resolve(day, slot)),
   }));
