@@ -65,6 +65,24 @@ test.each([[undefined, 8], [16, 16]])('a ladder protects the rep floor %s withou
   expect(result.days.at(-1).slots.find(s => s.pattern === 'hinge').amount).toBe(5);
 });
 
+test.each([['BB', true], [undefined, true], ['Bodyweight', false]])(
+  'distinguish the strength ladder from the actual prescription for %s', (implement, conflict) => {
+    const input = inputFor({ objective: 'strength', weekly_frequency: 1 }, {
+      programDays: [{ day_index: 1, focus: 'full' }],
+    });
+    const squat = movement(input, 'squat');
+    squat.plannedImplement = implement;
+    const reps = result => result.baseline.sessions.slice(0, 3).map(s => s.slots[0].reps);
+    const control = reviewProgramming(input, { rules: new Map() });
+    squat.progressionGroup = 'squat-competition';
+    const ladder = reviewProgramming(input, { rules: new Map() });
+    expect(reps(ladder)).toEqual([8, 8, 8]);
+    if (conflict) expect(reps(control)).toEqual([5, 4, 3]);
+    expect(ladder.conflicts.some(c => c.includes('ladder changes'))).toBe(conflict);
+    expect(control.conflicts).toEqual([]);
+  },
+);
+
 test('explicit sets, reps and effort survive a conflicting movement rule', () => {
   const input = inputFor({}, { programDays: [{ day_index: 1, focus: 'full',
     slot_overrides: [{ slot_index: 3, sets: 3, reps: 9, target_rpe: 6 }] }] });
