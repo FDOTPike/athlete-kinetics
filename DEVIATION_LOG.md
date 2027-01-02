@@ -866,3 +866,7 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
 - **Why:** since the ruling of 2026-12-27, saving a new block puts a finished program away. "Goal reassessment is due before another program starts." was no longer true.
 - **Ruling (owner, 2027-01-02):** use "Your program is finished. Reassess your goal, or set up a new block."
 - **What changed:** that sentence, in both places where Plan shows it. The buttons and every rule are as before.
+
+## 2027-01-02 — Finished program with an active block
+
+The owner approved “Your program is finished. Your current block stays active if you reassess your goal.” for a finished program alongside an active block, including during a pause. Both Plan layouts use the earlier wording when no block is active. Reassessment and block protection are unchanged.

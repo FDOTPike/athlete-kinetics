@@ -837,6 +837,35 @@ describe('BlockScreen - Chooser Entry (Work Order E)', () => {
     ['full view with a block', 'Manage program', {}],
     ['gated view with a block', 'Manage program', { vector: null }],
     ['full view without a block', 'Set up a four-week block', { block: null, todayPlan: null, blockSessions: [] }],
+    ['gated view without a block', 'Start a new block', { block: null, todayPlan: null, blockSessions: [], vector: null }],
+  ])('Finished program in %s', (_view, action, overrides) => {
+    test.each([false, true])('finished-program wording matches the block during a pause = %s', (paused) => {
+      const withBlock = 'Your program is finished. Your current block stays active if you reassess your goal.';
+      const withoutBlock = 'Your program is finished. Reassess your goal, or set up a new block.';
+      const hasBlock = overrides.block !== null;
+      const archiveTrainingProgram = jest.fn();
+      const setup = { ...overrides, suspension: paused ? OPEN_EPISODE : null, archiveTrainingProgram };
+      mockState = baseState({ ...setup, program: { ...planningProgram, status: 'review_due' } });
+      const { unmount } = render(<BlockScreen />);
+      expect(screen.getAllByText(hasBlock ? withBlock : withoutBlock)).toHaveLength(1);
+      expect(screen.queryByText(hasBlock ? withoutBlock : withBlock)).toBeNull();
+      expect(screen.queryByText(/Goal reassessment is due/)).toBeNull();
+      expect(screen.getByText(action)).toBeOnTheScreen();
+      fireEvent.press(screen.getByText('Reassess goal'));
+      expect(archiveTrainingProgram).toHaveBeenCalledTimes(1);
+      unmount();
+
+      mockState = baseState({ ...setup, program: { ...planningProgram, status: 'active' } });
+      render(<BlockScreen />);
+      expect(screen.queryByText(withBlock)).toBeNull();
+      expect(screen.queryByText(withoutBlock)).toBeNull();
+    });
+  });
+
+  describe.each([
+    ['full view with a block', 'Manage program', {}],
+    ['gated view with a block', 'Manage program', { vector: null }],
+    ['full view without a block', 'Set up a four-week block', { block: null, todayPlan: null, blockSessions: [] }],
   ])('R10: program planning in %s', (_view, action, overrides) => {
     test.each(['review_due', 'archived'])('%s program opens creation mode', (status) => {
       mockState = baseState({ program: { ...planningProgram, status }, ...overrides });
@@ -853,22 +882,6 @@ describe('BlockScreen - Chooser Entry (Work Order E)', () => {
       expect(screen.queryByText('MANAGE PROGRAM')).toBeNull();
       expect(screen.queryByText('Save future preferences')).toBeNull();
       expect(screen.queryByText('Start a new block')).toBeNull();
-    });
-
-    // Owner wording, 2027-01-02: a new block no longer waits for "Reassess goal".
-    test('a finished program names both ways on, and a running one does not', () => {
-      const finished = 'Your program is finished. Reassess your goal, or set up a new block.';
-      mockState = baseState({ program: { ...planningProgram, status: 'review_due' }, ...overrides });
-      const { unmount } = render(<BlockScreen />);
-      expect(screen.getAllByText(finished)).toHaveLength(1);
-      expect(screen.queryByText(/Goal reassessment is due/)).toBeNull();
-      expect(screen.getByText('Reassess goal')).toBeOnTheScreen();
-      expect(screen.getByText(action)).toBeOnTheScreen();
-      unmount();
-
-      mockState = baseState({ program: { ...planningProgram, status: 'active' }, ...overrides });
-      render(<BlockScreen />);
-      expect(screen.queryByText(finished)).toBeNull();
     });
 
     test('active program opens edit mode directly', () => {
