@@ -94,11 +94,23 @@ final class AthleteKineticsUITests: XCTestCase {
   /// backup password fields in test4).
   private func reveal(_ el: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
     wait(el, what, file: file, line: line)
+    // A second hit test at the same position can disagree and scroll a visible
+    // control away (Xcode 27, job 164946249179). Read again only after moving.
+    var hittable = el.isHittable
     var tries = 0
-    while !el.isHittable && tries < 30 { app.swipeUp(velocity: .slow); tries += 1 }
+    while !hittable && tries < 30 {
+      app.swipeUp(velocity: .slow)
+      tries += 1
+      hittable = el.isHittable
+    }
     tries = 0
-    while !el.isHittable && tries < 45 { app.swipeDown(velocity: .slow); tries += 1 }
-    if !el.isHittable { XCTFail("\(what) never became hittable", file: file, line: line) }
+    while !hittable && tries < 45 {
+      app.swipeDown(velocity: .slow)
+      tries += 1
+      hittable = el.isHittable
+    }
+    // Preserve the final confirmation only for a miss at the last position.
+    if !hittable && !el.isHittable { XCTFail("\(what) never became hittable", file: file, line: line) }
   }
 
   private func tap(_ key: String, _ what: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
@@ -493,13 +505,18 @@ final class AthleteKineticsUITests: XCTestCase {
     }
     reveal(coach, "Coach mode")
     bringClear(coach, "Coach mode")
-    let preTapLabel = pollCoachLabel(timeout: 5, interval: 250_000) { _ in true }
-    if (preTapLabel ?? "").hasSuffix("collapsed") {
+    guard let preTapLabel = pollCoachLabel(timeout: 5, interval: 250_000, where: {
+      $0.hasSuffix(", collapsed") || $0.hasSuffix(", expanded")
+    }) else {
+      XCTFail("Coach mode state unavailable before tapping")
+      return "<absent>"
+    }
+    if preTapLabel.hasSuffix(", collapsed") {
       coach.tap()
-      _ = pollCoachLabel(timeout: 10, interval: 250_000) { !$0.hasSuffix("collapsed") }
+      _ = pollCoachLabel(timeout: 10, interval: 250_000) { $0.hasSuffix(", expanded") }
     }
     let label = settledLabel(coach, beginsWith: "Coach mode,", "Coach Mode", timeout: 10)
-    XCTAssertFalse(label.hasSuffix("collapsed"), "Coach mode remained collapsed: \(label)")
+    XCTAssertTrue(label.hasSuffix(", expanded"), "Coach mode did not report expansion: \(label)")
     return label
   }
 
