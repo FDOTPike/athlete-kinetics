@@ -4414,15 +4414,17 @@ export const useStore = create<KineticsStore>()((set, get) => {
     });
     return true;
   };
-  const resyncRefusedPlan = (includeBlock: boolean): void => {
-    const refusal = get().error;
+  const resyncRefusedPlan = (includeBlock: boolean, refusal = get().error): boolean => {
+    let recovered = true;
     const reads = includeBlock ? [get().refreshProgram, get().refreshBlock] : [get().refreshProgram];
     for (const read of reads) {
       try { read(); } catch (e) {
         // Recover each part independently without masking the refusal.
         if (refusal === null) throw e;
+        recovered = false;
       }
     }
+    return recovered;
   };
   const readCurrentProgram = (d: DB): TrainingProgram | null => {
     const row = rowsOf<{
@@ -7169,7 +7171,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       }
       return true;
     } catch (e) {
-      set({ error: e instanceof Error ? e.message : String(e) });
+      reportBlockFailure(e);
       return committed;
     }
   },
@@ -7789,7 +7791,8 @@ export const useStore = create<KineticsStore>()((set, get) => {
       d.executeSync('COMMIT');
     } catch (error) {
       try { d.executeSync('ROLLBACK'); } catch { /* transaction already closed */ }
-      if (error instanceof StaleBlockError) reportBlockFailure(error);
+      // The routine panel displays this thrown refusal locally. Do not pass it to the next form.
+      if (error instanceof StaleBlockError && resyncRefusedPlan(true, error.message)) set({ error: null });
       throw error;
     }
 

@@ -323,6 +323,14 @@ test.each([false, true])('a routine cannot overwrite the saved program after bot
   expect(planRows()).toEqual(saved);
   expect(view.queryByText('Use day 1 today')).toBeNull();
   expect(state().program).toMatchObject({ programId: saved.programs[1].id, status: 'active' });
+  if (useDay) {
+    const refusal = /Standalone routines cannot replace/;
+    expect(view.getByText(refusal)).toBeTruthy();
+    fireEvent.press(view.getByText('Change future blocks'));
+    expect(view.getByText('Save future preferences')).toBeTruthy();
+    expect(view.queryByText(refusal)).toBeNull();
+    expect(view.queryByText('program unavailable')).toBeNull();
+  }
   view.unmount();
   state().refreshProgram();
   state().refreshBlock();
@@ -419,6 +427,51 @@ test.each([false, true])('a later horizon edit keeps committed overrides after b
   state().refreshProgram();
   expect(state().program).toMatchObject({ programId: id, plannedBlockCount: 2 });
   expect(savedSlot()).toEqual([{ sets: 2, reps: 5, target_rpe: 6 }]);
+});
+
+test.each([false, true])('a stale edit of a finished program refreshes Plan without writing (gated = %s)', (gated) => {
+  expect(state().createTrainingProgram(INPUT)).toBe(true);
+  const id = state().program.programId;
+  mockDriver.raw.prepare('UPDATE training_block SET start_date = ? WHERE block_id = ?')
+    .run(addDaysIso(state().today, -28), state().block.blockId);
+  state().refreshBlock();
+  const { refreshProgram } = state();
+  useStore.setState({ refreshProgram: () => { throw new Error('missed end of program'); } });
+  try {
+    expect(() => state().continueTrainingProgram()).toThrow('missed end of program');
+  } finally {
+    useStore.setState({ refreshProgram });
+  }
+  expect(state().program.status).toBe('active');
+  expect(state().block).toBeNull();
+  const saved = planRows();
+  expect(saved.programs.at(-1)).toMatchObject({ id, status: 'review_due' });
+  if (!gated) {
+    mockDriver.raw.prepare('INSERT INTO sleep_daily (date, in_bed_min, asleep_min) VALUES (?, 480, 420)').run(state().today);
+    mockDriver.executeSync(require('@ak/core-db').MATERIALIZE_STATE_VECTOR_SQL, [state().today]);
+    state().refreshVector();
+    state().computePrescription([]);
+  }
+  const view = render(<BlockScreen />);
+  if (gated) {
+    fireEvent.press(view.getByText('Start a new block'));
+    fireEvent.press(view.getByText('Auto'));
+  } else {
+    fireEvent.press(view.getByText('Set up a four-week block'));
+  }
+  const execute = jest.spyOn(mockDriver, 'executeSync');
+  try {
+    fireEvent.press(view.getByText('Save future preferences'));
+    expect(execute.mock.calls.some(([sql]) => sql === 'COMMIT')).toBe(false);
+  } finally {
+    execute.mockRestore();
+  }
+  expect(planRows()).toEqual(saved);
+  expect(state().program).toMatchObject({ programId: id, status: 'review_due' });
+  expect(view.queryByText('Save future preferences')).toBeNull();
+  fireEvent.press(view.getByText('Cancel'));
+  expect(view.getByText('Reassess goal')).toBeTruthy();
+  view.unmount();
 });
 
 test('an unreadable edited program before commit rolls the edit back', () => {
