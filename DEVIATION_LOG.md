@@ -870,3 +870,7 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
 ## 2027-01-02 — Finished program with an active block
 
 The owner approved “Your program is finished. Your current block stays active if you reassess your goal.” for a finished program alongside an active block, including during a pause. Both Plan layouts use the earlier wording when no block is active. Reassessment and block protection are unchanged.
+
+## 2027-01-02 — Unconfirmed block after a program finishes
+
+A failed read can leave the displayed block out of date. Plan checks the active athlete’s stored block state for this finished program. If the check is inconclusive, the owner approved “Your program is finished.” with Reassess goal still available. The next confirmed read restores the applicable sentence.

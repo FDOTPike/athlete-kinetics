@@ -379,3 +379,87 @@ test('a refresh that fails after the save does not report the saved program as n
   expect(state().program).toMatchObject({ programId: programs()[1].id, status: 'active' });
   expect(state().block).not.toBeNull();
 });
+
+function prepareReviewLayout(gated) {
+  if (!gated) {
+    mockDriver.raw.prepare('INSERT INTO sleep_daily (date, in_bed_min, asleep_min) VALUES (?, 480, 420)').run(state().today);
+    mockDriver.executeSync(require('@ak/core-db').MATERIALIZE_STATE_VECTOR_SQL, [state().today]);
+    state().refreshVector();
+    state().computePrescription([]);
+  }
+  expect(state().vector === null).toBe(gated);
+}
+
+test.each([false, true].flatMap(paused => [false, true].map(gated => [paused, gated])))(
+  'Plan keeps a standalone block in the finished-program message after a failed block read (paused = %s, gated = %s)',
+  (paused, gated) => {
+    if (paused) state().beginSuspension('injury', Date.now());
+    const original = mockDriver.executeSync.bind(mockDriver);
+    const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+      if (/SELECT block_id, start_date, objective, created_at_ms FROM training_block/.test(sql)) {
+        throw new Error('unreadable block details');
+      }
+      return original(sql, params);
+    });
+    try {
+      expect(() => state().generateNewBlock()).toThrow('unreadable block details');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(state().block).toBeNull();
+    const blocks = () => rows("SELECT * FROM training_block WHERE status = 'active'");
+    const before = blocks();
+    expect(before).toHaveLength(1);
+    prepareReviewLayout(gated);
+    const Screen = require('../../src/screens/BlockScreen').default;
+    const view = render(<Screen />);
+    expect(view.getByText('Your program is finished. Your current block stays active if you reassess your goal.')).toBeTruthy();
+    expect(view.queryByText('Your program is finished. Reassess your goal, or set up a new block.')).toBeNull();
+    fireEvent.press(view.getByText('Reassess goal'));
+    expect(blocks()).toEqual(before);
+    expect(programs().map((p) => p.status)).toEqual(['archived']);
+    view.unmount();
+  },
+);
+
+test.each([false, true].flatMap(gated => [false, true].map(active => [gated, active])))(
+  'an unconfirmed block uses neutral text until the next healthy render (gated = %s, active = %s)',
+  (gated, active) => {
+    if (active) state().generateNewBlock();
+    prepareReviewLayout(gated);
+    const Screen = require('../../src/screens/BlockScreen').default;
+    const original = mockDriver.executeSync.bind(mockDriver);
+    const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+      if (/AS has_block/.test(sql)) throw new Error('block status unavailable');
+      return original(sql, params);
+    });
+    let view;
+    try {
+      view = render(<Screen />);
+      expect(view.getByText('Your program is finished.')).toBeTruthy();
+      expect(view.getByText('Reassess goal')).toBeTruthy();
+      expect(view.queryByText(/Your current block stays active|or set up a new block/)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    view.rerender(<Screen />);
+    expect(view.queryByText('Your program is finished.')).toBeNull();
+    expect(view.getByText(active
+      ? 'Your program is finished. Your current block stays active if you reassess your goal.'
+      : 'Your program is finished. Reassess your goal, or set up a new block.')).toBeTruthy();
+    view.unmount();
+  },
+);
+
+test('a block check with the wrong athlete or an obsolete program cannot confirm absence', () => {
+  const { readFinishedProgramBlock } = require('../../src/state/useStore');
+  const execute = jest.spyOn(mockDriver, 'executeSync');
+  try {
+    expect(readFinishedProgramBlock('another-athlete', finished.programId)).toBeNull();
+    expect(execute).not.toHaveBeenCalled();
+    expect(readFinishedProgramBlock(state().activeAthleteId, finished.programId + 1)).toBeNull();
+    expect(readFinishedProgramBlock(state().activeAthleteId, finished.programId)).toBe(false);
+  } finally {
+    execute.mockRestore();
+  }
+});

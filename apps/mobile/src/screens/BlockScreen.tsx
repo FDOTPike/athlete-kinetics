@@ -28,6 +28,7 @@ import {
 } from '@ak/inference';
 import {
   useStore,
+  readFinishedProgramBlock,
   freeFormStartIsEmpty,
   type BlockSessionSummary,
   type TodaySlot,
@@ -341,9 +342,15 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
   const loadSessionSlots = useStore((s) => s.loadSessionSlots);
   const reportSubjective = useStore((s) => s.reportSubjective);
   const program = useStore((s) => s.program);
-  const finishedProgramText = block === null
-    ? 'Your program is finished. Reassess your goal, or set up a new block.'
-    : 'Your program is finished. Your current block stays active if you reassess your goal.';
+  const athleteId = useStore((s) => s.activeAthleteId);
+  const hasCurrentBlock = program?.status === 'review_due'
+    ? readFinishedProgramBlock(athleteId, program.programId)
+    : null;
+  const finishedProgramText = hasCurrentBlock === null
+    ? 'Your program is finished.'
+    : hasCurrentBlock
+      ? 'Your program is finished. Your current block stays active if you reassess your goal.'
+      : 'Your program is finished. Reassess your goal, or set up a new block.';
   const previewNextProgramBlock = useStore((s) => s.previewNextProgramBlock);
   const continueTrainingProgram = useStore((s) => s.continueTrainingProgram);
   const archiveTrainingProgram = useStore((s) => s.archiveTrainingProgram);

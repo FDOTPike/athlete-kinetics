@@ -11964,3 +11964,21 @@ const insertPlannedSlots = (
     }
   }
 };
+
+/** A committed standalone block can outlive a failed refresh of its details.
+ * Only a confirmed snapshot for this athlete and finished program may decide
+ * whether Plan can offer a new block. Never equate a failed read with absence. */
+export function readFinishedProgramBlock(athleteId: string, programId: number): boolean | null {
+  const state = useStore.getState();
+  if (state.status !== 'ready' || state.activeAthleteId !== athleteId || db === null || dbAthleteId !== athleteId) return null;
+  try {
+    const [row] = rowsOf<{ has_block: number }>(db.executeSync(
+      `SELECT EXISTS(SELECT 1 FROM training_block WHERE status = 'active') AS has_block
+         FROM training_program WHERE program_id = ? AND status = 'review_due'`,
+      [programId],
+    ));
+    return row?.has_block === 1 ? true : row?.has_block === 0 ? false : null;
+  } catch {
+    return null;
+  }
+}
