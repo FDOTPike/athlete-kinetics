@@ -341,7 +341,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
   const loadSessionSlots = useStore((s) => s.loadSessionSlots);
   const reportSubjective = useStore((s) => s.reportSubjective);
   const program = useStore((s) => s.program);
-  const finishedProgramMessage = block === null
+  const finishedProgramText = block === null
     ? 'Your program is finished. Reassess your goal, or set up a new block.'
     : 'Your program is finished. Your current block stays active if you reassess your goal.';
   const previewNextProgramBlock = useStore((s) => s.previewNextProgramBlock);
@@ -1338,7 +1338,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
         {program?.status === 'review_due' && (
           <View style={styles.card}>
             <Text style={styles.eyebrow}>GOAL PROGRAM</Text>
-            <Text style={styles.adjustedText}>{finishedProgramMessage}</Text>
+            <Text style={styles.adjustedText}>{finishedProgramText}</Text>
             <PrimaryButton label="Reassess goal" onPress={archiveTrainingProgram} accessibilityLabel="Archive completed program and reassess goal" />
           </View>
         )}
@@ -1533,7 +1533,7 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
           <Text style={styles.bodyText}>Review boundary: {program.plannedEndDate}</Text>
           {program.status === 'review_due' && (
             <>
-              <Text style={styles.adjustedText}>{finishedProgramMessage}</Text>
+              <Text style={styles.adjustedText}>{finishedProgramText}</Text>
               <PrimaryButton label="Reassess goal" onPress={archiveTrainingProgram} accessibilityLabel="Archive completed program and reassess goal" />
             </>
           )}
