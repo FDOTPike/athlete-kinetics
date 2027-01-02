@@ -69,6 +69,24 @@ test.each([[undefined, 8], [16, 16]])('a ladder protects the rep floor %s withou
   expect(result.days.at(-1).slots.find(s => s.pattern === 'hinge').amount).toBe(5);
 });
 
+test.each([['BB', true], [undefined, true], ['Bodyweight', false]])(
+  'distinguish the strength ladder from the actual prescription for %s', (implement, conflict) => {
+    const input = inputFor({ objective: 'strength', weekly_frequency: 1 }, {
+      programDays: [{ day_index: 1, focus: 'full' }],
+    });
+    const squat = movement(input, 'squat');
+    squat.plannedImplement = implement;
+    const reps = result => result.baseline.sessions.slice(0, 3).map(s => s.slots[0].reps);
+    const control = reviewProgramming(input, { rules: new Map() });
+    squat.progressionGroup = 'squat-competition';
+    const ladder = reviewProgramming(input, { rules: new Map() });
+    expect(reps(ladder)).toEqual([8, 8, 8]);
+    if (conflict) expect(reps(control)).toEqual([5, 4, 3]);
+    expect(ladder.conflicts.some(c => c.includes('ladder changes'))).toBe(conflict);
+    expect(control.conflicts).toEqual([]);
+  },
+);
+
 test('explicit sets, reps and effort survive a conflicting movement rule', () => {
   const input = inputFor({}, { programDays: [{ day_index: 1, focus: 'full',
     slot_overrides: [{ slot_index: 3, sets: 3, reps: 9, target_rpe: 6 }] }] });
@@ -244,6 +262,25 @@ test('recovery reports irreducible work above the allowance without changing it'
   for (const day of tight.days) expectProtected(tight, day);
 });
 
+test.each([true, false])('the weekly comparison reserves a real deload, intro %s', introductoryWeek1 => {
+  const input = inputFor({}, { longitudinalControl: { introductoryWeek1 } });
+  const result = reviewWeeklyWork(input, { rules, weeklySets: 90 });
+  const work = totals(result.days);
+  expect(work[3]).toBeGreaterThan(0);
+  expect(work[3]).toBeLessThan(work[2]);
+});
+
+test.each([true, false])('adjacent squat variants need a family or a warning, mapped %s', mapped => {
+  const input = inputFor();
+  input.movements.push({ ...movement(input, 'squat'), movement_id: 101, name: 'Second squat' });
+  const result = reviewWeeklyWork(input, { rules, weeklySets: 90,
+    families: mapped ? new Map([[id('squat'), 'squat'], [101, 'squat']]) : undefined });
+  const dates = result.days.filter(d => d.slots.some(s => s.pattern === 'squat')).map(d => Date.parse(d.date));
+  const adjacent = dates.some((date, i) => i && date - dates[i - 1] === 86400000);
+  expect(adjacent).toBe(!mapped);
+  expect(result.conflicts.some(c => c.includes('adjacent squat variants'))).toBe(!mapped);
+});
+
 test('complete omission under a tight allowance is explicit', () => {
   const result = reviewWeeklyWork(inputFor(), { rules, weeklySets: 1 });
   expect(totals(result.days)).toEqual([1, 1, 1, 1]);
@@ -404,6 +441,34 @@ test('the first conditioning day after an introductory week keeps its assigned c
   expect(carries(result, 2)).toHaveLength(carries(assigned, 2).length);
 });
 
+function allMet(objective) {
+  const input = singleDay(objective);
+  const opts = { rules: new Map(), weeklySets: 90 };
+  const logs = [];
+  for (const week of [0, 1]) {
+    const day = reviewProgression(input, opts, logs).days[week];
+    logs.push(logFor(day, objective));
+  }
+  return reviewProgression(input, opts, logs);
+}
+
+test('only earned strength steps may raise the load ceiling while reps fall', () => {
+  const met = allMet('strength');
+  const empty = reviewProgression(singleDay('strength'), settings, []);
+  expect(met.days.slice(0, 3).map(d => d.slots[0].amount)).toEqual([5, 4, 3]);
+  expect(met.days[2].slots[0].maxLoadFraction).toBeGreaterThan(met.days[0].slots[0].maxLoadFraction);
+  expect(empty.days[2].slots[0].maxLoadFraction).toBeLessThanOrEqual(empty.days[0].slots[0].maxLoadFraction);
+  expect(met.days[2].slots[0].targetRpe).toBe(met.days[0].slots[0].targetRpe);
+});
+
+test.each(['hypertrophy', 'gpp', 'endurance', 'weight_loss'])('met LINEAR work can release effort at flat reps for %s', objective => {
+  const result = allMet(objective);
+  const [a, , c] = result.days.map(d => d.slots[0]);
+  expect(c.amount).toBe(a.amount);
+  expect(c.targetRpe).toBeGreaterThan(a.targetRpe);
+  expect(c.sets).toBeLessThanOrEqual(a.sets);
+});
+
 test('twelve weeks can use earned steps only from comparable prior work', () => {
   const blocks = ['2027-01-02', '2027-01-30', '2027-02-27'].map((startDate, i) =>
     singleDay('gpp', { startDate, macroBlockIndex: i + 1, longitudinalControl: { introductoryWeek1: i === 0 } }));
@@ -478,4 +543,15 @@ test('a break cannot bypass an existing effort reduction', () => {
   expect(baseline.sessions[0].slots[0].target_rpe).toBeLessThan(introduced.sessions[0].slots[0].target_rpe);
   const result = reviewReturn(input, settings, { reason: 'after_break', daysSinceTraining: 5 }, []);
   expect(result.comparison).toBeNull();
+});
+
+test('block two cannot infer higher tolerance solely from a recent date', () => {
+  const input = inputFor({ weekly_frequency: 4 }, { macroBlockIndex: 2, longitudinalControl: {} });
+  const opening = (reason, daysSinceTraining) => reviewReturn(input, settings, { reason, daysSinceTraining }, []);
+  const recent = opening('ordinary', 2);
+  const afterBreak = opening('after_break', 58);
+  expect(afterBreak.original).toEqual(recent.original);
+  expect(afterBreak.checkIn.isLayoff).toBe(true);
+  expect(afterBreak.comparison.baseline.coachNotes).not.toEqual(recent.comparison.baseline.coachNotes);
+  expect(totals(afterBreak.comparison.days)[0]).toBeLessThanOrEqual(totals(recent.comparison.days)[0]);
 });
