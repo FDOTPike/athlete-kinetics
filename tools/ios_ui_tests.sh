@@ -83,7 +83,7 @@ count_crash_reports() {
   local count
   if [ ! -e "$1" ] && [ ! -L "$1" ]; then
     echo 0
-  elif [ -d "$1" ] && count=$(find "$1" -type f -name 'AthleteKinetics*' -newer "$2" -print0 2>/dev/null | LC_ALL=C tr -cd '\000' | wc -c | tr -d '[:space:]'); then
+  elif [ -d "$1" ] && count=$(find -H "$1" -type f -name 'AthleteKinetics*' -newer "$2" -print0 2>/dev/null | LC_ALL=C tr -cd '\000' | wc -c | tr -d '[:space:]'); then
     echo "$count"
   else
     echo 'NOT VERIFIED — the search failed'

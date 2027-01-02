@@ -33,7 +33,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KNOWN_SHA256 } from '../scripts/embedder-integrity.mjs';
@@ -1194,10 +1194,10 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
       && runner.includes('crash reports since the simulator started: $CRASHES'));
   const reportsDir = mkdtempSync(join(tmpdir(), 'ak-ios-reports-'));
   try {
-    const counts = (expected, stub = '') => {
+    const counts = (expected, stub = '', folder = 'reports') => {
       const script = ['set -euo pipefail', countFn, stub,
-        'result=$(count_crash_reports reports simulator.json)', 'echo "$result"', 'echo continued'].join('\n');
-      const run = spawnSync('bash', ['-c', script], { cwd: reportsDir, encoding: 'utf8' });
+        'result=$(count_crash_reports "$1" simulator.json)', 'echo "$result"', 'echo continued'].join('\n');
+      const run = spawnSync('bash', ['-c', script, 'test', folder], { cwd: reportsDir, encoding: 'utf8' });
       return run.status === 0 && run.stdout.replaceAll('\r', '') === expected + '\ncontinued\n';
     };
     const stamp = join(reportsDir, 'simulator.json');
@@ -1216,6 +1216,8 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     check('failed and partial searches report uncertainty and testing continues',
       counts(unknown, 'find() { return 1; }')
         && counts(unknown, "find() { printf 'partial.ips\\000'; return 1; }"));
+    symlinkSync(join(reportsDir, 'reports'), join(reportsDir, 'linked'), 'junction');
+    check('a linked diagnostics directory counts its reports', counts('1', '', 'linked'));
   } finally {
     rmSync(reportsDir, { recursive: true, force: true });
   }

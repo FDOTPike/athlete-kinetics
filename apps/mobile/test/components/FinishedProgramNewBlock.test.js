@@ -117,6 +117,22 @@ test('a program that is still running is never replaced this way', () => {
   expect(programs()).toEqual(running);
 });
 
+test.each(['refreshBlock', 'refreshProgram'])('a failed %s cannot mask refusal of a second save', (action) => {
+  const previous = state().program;
+  expect(state().createTrainingProgram(INPUT)).toBe(true);
+  const saved = programs();
+  const activeBlock = state().block.blockId;
+  const original = state()[action];
+  const fail = jest.fn(() => { throw new Error('refresh unavailable'); });
+  useStore.setState({ block: null, program: previous, [action]: fail });
+  try { expect(state().createTrainingProgram(INPUT)).toBe(false); } finally { useStore.setState({ [action]: original }); }
+  expect(fail).toHaveBeenCalledTimes(1);
+  expect(state().error).toBe('Archive the current block or program before creating another.');
+  expect(programs()).toEqual(saved);
+  if (action === 'refreshProgram') expect(state().block?.blockId).toBe(activeBlock);
+  else expect(state().program?.programId).toBe(saved[1].id);
+});
+
 test('the form Plan opens for a finished program can be saved', () => {
   const onComplete = jest.fn();
   const view = render(<ProgramSetupScreen onComplete={onComplete} onCancel={jest.fn()} />);
@@ -124,6 +140,22 @@ test('the form Plan opens for a finished program can be saved', () => {
   expect(state().error).toBeNull();
   expect(onComplete).toHaveBeenCalledTimes(1);
   expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
+});
+
+test.each([false, true])('an active block missed by the screen still prevents program creation (pause = %s)', (paused) => {
+  if (paused) state().beginSuspension('injury', Date.now());
+  const { refreshBlock } = state();
+  useStore.setState({ refreshBlock: () => { throw new Error('read interrupted'); } });
+  try { expect(() => state().generateNewBlock()).toThrow('read interrupted'); } finally { useStore.setState({ refreshBlock }); }
+  const blocks = () => rows('SELECT block_id, status FROM training_block ORDER BY block_id');
+  const before = blocks();
+  expect(before.map((b) => b.status)).toEqual(['archived', 'active']);
+  expect(state().block).toBeNull();
+  expect(state().createTrainingProgram(INPUT)).toBe(false);
+  expect(state().error).toBe('Archive the current block or program before creating another.');
+  expect(blocks()).toEqual(before);
+  expect(programs().map((p) => p.status)).toEqual(['review_due']);
+  expect(state().block.blockId).toBe(before[1].block_id);
 });
 
 // Review (PR 422): a pause can be open when the new block is saved. Its first
@@ -199,6 +231,35 @@ test('a transient sport read after a dated save does not leave Plan on the finis
   expect(state().block).not.toBeNull();
 });
 
+test.each([
+  ['length', { sessionDurationCapMin: 43 }],
+  ['effort', { baseRpeCap: 7 }],
+])('a failed prescription read after changing %s still refreshes Plan without repeating prescription work', (_name, change) => {
+  mockDriver.raw.prepare('INSERT INTO sleep_daily (date, in_bed_min, asleep_min) VALUES (?, ?, ?)').run(state().today, 480, 420);
+  mockDriver.executeSync(require('@ak/core-db').MATERIALIZE_STATE_VECTOR_SQL, [state().today]);
+  state().refreshVector();
+  state().computePrescription([]);
+  expect(state().prescription).not.toBeNull();
+  const execute = mockDriver.executeSync.bind(mockDriver);
+  let committed = false;
+  let attempts = 0;
+  const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+    if (committed && /SELECT report_id FROM subjective_report/.test(sql)) {
+      attempts += 1;
+      if (attempts === 1) throw new Error('report unavailable');
+    }
+    const result = execute(sql, params);
+    if (sql === 'COMMIT') committed = true;
+    return result;
+  });
+  try { expect(state().createTrainingProgram({ ...INPUT, ...change })).toBe(true); } finally { spy.mockRestore(); }
+  expect(attempts).toBe(1);
+  expect(state().error).toBe('report unavailable');
+  expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
+  expect(state().program).toMatchObject({ programId: programs()[1].id, status: 'active' });
+  expect(state().block).not.toBeNull();
+});
+
 // A persistent read failure leaves the error in the store. The save still succeeded.
 test('a refresh that fails after the save does not report the saved program as not saved', () => {
   const { refreshBlock } = state();
@@ -209,6 +270,9 @@ test('a refresh that fails after the save does not report the saved program as n
   const saved = programs();
   expect(state().createTrainingProgram(INPUT)).toBe(false);
   expect(programs()).toEqual(saved);
+  expect(state().error).toBe('Archive the current block or program before creating another.');
+  expect(state().program.programId).toBe(saved[1].id);
+  expect(state().block).not.toBeNull();
   // The next refresh shows it.
   state().refreshBlock();
   state().refreshProgram();

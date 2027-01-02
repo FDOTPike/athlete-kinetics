@@ -3414,6 +3414,7 @@ interface PendingProgramCreation {
   committed: boolean;
 }
 
+const CURRENT_PLAN_ERROR = 'Archive the current block or program before creating another.';
 let pendingProgramCreation: PendingProgramCreation | null = null;
 
 interface PendingProgramContinuation {
@@ -6232,7 +6233,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     // It is archived in the transaction that saves the new one.
     const previous = get().program;
     if (get().block !== null || (previous !== null && previous.status !== 'review_due')) {
-      set({ error: 'Archive the current block or program before creating another.' });
+      set({ error: CURRENT_PLAN_ERROR });
       return false;
     }
     // W1-4: a session length chosen on the Build screen becomes the
@@ -6265,9 +6266,18 @@ export const useStore = create<KineticsStore>()((set, get) => {
       };
       set({ error: null });
       get().generateNewBlock(input.schemaType);
-      // A committed block has already refreshed Plan. On refusal, resync
-      // the program in case the database was ahead of the screen.
-      if (!pendingProgramCreation.committed) get().refreshProgram();
+      // A refused save may have found a block that the screen missed.
+      if (!pendingProgramCreation.committed) {
+        const refusal = get().error;
+        const reads = refusal === CURRENT_PLAN_ERROR
+          ? [get().refreshProgram, get().refreshBlock] : [get().refreshProgram];
+        for (const read of reads) {
+          try { read(); } catch (e) {
+            // Recover each part independently without masking the refusal.
+            if (refusal === null) throw e;
+          }
+        }
+      }
       return pendingProgramCreation?.committed ?? false;
     } catch (e) {
       // Keep a persistent read error in the store without undoing save success.
@@ -6404,6 +6414,13 @@ export const useStore = create<KineticsStore>()((set, get) => {
       let programId: number | null = pendingProgramContinuation?.programId ?? null;
       const programDraft = pendingProgramCreation;
       if (programDraft !== null) {
+        // The screen can be stale after a failed refresh. Enforce the same
+        // refusal inside the transaction, before archiving a finished program.
+        const current = rowsOf<{ busy: number }>(d.executeSync(
+          `SELECT EXISTS(SELECT 1 FROM training_block WHERE status = 'active')
+               OR EXISTS(SELECT 1 FROM training_program WHERE status = 'active') AS busy`,
+        ))[0];
+        if (Number(current?.busy) !== 0) throw new Error(CURRENT_PLAN_ERROR);
         archiveFinishedTrainingProgram(d, Date.now());
         // Shared production helper (AUD P2): the Node verifier exercises the
         // SAME function via the compiled core-db build.
@@ -6458,7 +6475,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
         updateTrainingProgramEndDate(d, pendingProgramContinuation.programId,
           pendingProgramContinuation.plannedEndDate, Date.now());
       }
-      archiveActiveTrainingBlock(d);
+      if (programDraft === null) archiveActiveTrainingBlock(d);
       d.executeSync(
         'INSERT INTO training_block (start_date, objective, created_at_ms) VALUES (?, ?, ?)',
         [plan.start_date, plan.objective, Date.now()],
@@ -6532,7 +6549,6 @@ export const useStore = create<KineticsStore>()((set, get) => {
     if (pendingProgramCreation !== null) pendingProgramCreation.committed = true;
     // State follows the commit: the chosen length / effort cap (if any) is the profile's now.
     if (pendingFrequency !== undefined || pendingCapMin !== undefined || pendingBaseRpeCap !== undefined) set({ profile });
-    if ((pendingCapMin !== undefined || pendingBaseRpeCap !== undefined) && get().prescription !== null) get().computePrescription([]);
     const refreshPlan = () => {
       if (pendingProgramCreation?.input.horizon.kind === 'date' && sportForMeet !== null) {
         get().refreshSport();
@@ -6541,12 +6557,17 @@ export const useStore = create<KineticsStore>()((set, get) => {
       get().refreshBlock();
       get().refreshProgram();
     };
+    // Prescription work can write support records. Run it only once and
+    // refresh the committed Plan even if that work fails.
     try {
-      refreshPlan();
-    } catch (e) {
-      if (!pendingProgramCreation?.committed) throw e;
-      // Retry only the reads. The new program and block are already saved.
-      refreshPlan();
+      if ((pendingCapMin !== undefined || pendingBaseRpeCap !== undefined) && get().prescription !== null) get().computePrescription([]);
+    } finally {
+      try {
+        refreshPlan();
+      } catch (e) {
+        if (!pendingProgramCreation?.committed) throw e;
+        refreshPlan();
+      }
     }
     get().refreshReturnCheckin();
   },
