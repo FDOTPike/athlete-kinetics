@@ -133,6 +133,41 @@ test.each(['refreshBlock', 'refreshProgram'])('a failed %s cannot mask refusal o
   else expect(state().program?.programId).toBe(saved[1].id);
 });
 
+test.each([false, true])('standalone regeneration cannot replace a block whose active program failed to load (pause = %s)', (paused) => {
+  state().archiveTrainingProgram();
+  if (paused) state().beginSuspension('injury', Date.now());
+  const { refreshProgram } = state();
+  const fail = jest.fn(() => { throw new Error('program read interrupted'); });
+  useStore.setState({ refreshProgram: fail });
+  try { expect(state().createTrainingProgram(INPUT)).toBe(true); } finally { useStore.setState({ refreshProgram }); }
+  expect(fail).toHaveBeenCalledTimes(2);
+  expect(state().program).toBeNull();
+  const blockId = state().block.blockId;
+  const saved = programs();
+  expect(saved.map((p) => p.status)).toEqual(['archived', 'active']);
+  const blocks = () => rows('SELECT block_id, status FROM training_block ORDER BY block_id');
+  const before = blocks();
+  state().generateNewBlock();
+  expect(blocks()).toEqual(before);
+  expect(programs()).toEqual(saved);
+  expect(state().error).toBe('Review and confirm the next program block before starting it.');
+  state().refreshBlock();
+  state().refreshProgram();
+  expect(state().block.blockId).toBe(blockId);
+  expect(state().program.programId).toBe(saved[1].id);
+});
+
+test('a standalone block can still be replaced when there is no current program', () => {
+  state().archiveTrainingProgram();
+  state().generateNewBlock();
+  const first = state().block.blockId;
+  state().generateNewBlock();
+  expect(state().error).toBeNull();
+  expect(state().block.blockId).not.toBe(first);
+  expect(rows('SELECT status FROM training_block WHERE block_id = ?', first)).toEqual([{ status: 'archived' }]);
+  expect(programs().map((p) => p.status)).toEqual(['archived']);
+});
+
 test('the form Plan opens for a finished program can be saved', () => {
   const onComplete = jest.fn();
   const view = render(<ProgramSetupScreen onComplete={onComplete} onCancel={jest.fn()} />);

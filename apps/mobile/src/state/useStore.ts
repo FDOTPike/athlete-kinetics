@@ -6320,8 +6320,9 @@ export const useStore = create<KineticsStore>()((set, get) => {
       set({ error: 'End the active session before generating a new block.' });
       return;
     }
+    const reviewRequired = 'Review and confirm the next program block before starting it.';
     if (get().program?.status === 'active' && pendingProgramContinuation === null && pendingProgramCreation === null) {
-      set({ error: 'Review and confirm the next program block before starting it.' });
+      set({ error: reviewRequired });
       return;
     }
     const d = getDb();
@@ -6474,6 +6475,13 @@ export const useStore = create<KineticsStore>()((set, get) => {
       if (pendingProgramContinuation !== null) {
         updateTrainingProgramEndDate(d, pendingProgramContinuation.programId,
           pendingProgramContinuation.plannedEndDate, Date.now());
+      } else if (programDraft === null) {
+        // A failed program read can make a program block look standalone.
+        // Only allow standalone replacement when SQLite agrees.
+        const current = rowsOf<{ active: number }>(d.executeSync(
+          "SELECT EXISTS(SELECT 1 FROM training_program WHERE status = 'active') AS active",
+        ))[0];
+        if (Number(current?.active) !== 0) throw new Error(reviewRequired);
       }
       if (programDraft === null) archiveActiveTrainingBlock(d);
       d.executeSync(
