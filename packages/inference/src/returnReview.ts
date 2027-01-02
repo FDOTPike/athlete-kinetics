@@ -3,7 +3,7 @@
  * The existing 21-day check-in remains informational. The review never infers
  * an injury, changes the clinical path or applies a gap-based dose multiplier.
  */
-import type { BlockInput } from './blockGenerator';
+import { generateBlock, type BlockInput } from './blockGenerator';
 import { evaluateReturn } from './returnFromLayoff';
 import { reviewProgression, type ExposureLog } from './progressionReview';
 import type { WeeklyOptions } from './weeklyWorkReview';
@@ -40,7 +40,14 @@ export function reviewReturn(
   }
   // A declared break or unknown history can request the existing introductory
   // comparison independently of experience. A calendar gap alone cannot.
-  const introductory = reason === 'after_break' || daysSinceTraining === null;
+  const introductory = (reason === 'after_break' || daysSinceTraining === null)
+    && input.longitudinalControl?.introductoryWeek1 !== true;
+  // The generator suppresses autopilot corrections in an introductory week.
+  // Keep a report with existing controls on its original path rather than
+  // risking the loss of a reduction. This is not a clinical classification.
+  if (introductory && input.flawReport !== undefined) {
+    return { ...prior, status: 'preserve_existing_controls', comparison: null } as const;
+  }
   const candidate = introductory ? {
     ...input,
     longitudinalControl: { ...input.longitudinalControl, introductoryWeek1: true },
@@ -48,5 +55,6 @@ export function reviewReturn(
   // Keep rehab's access gates and effort ceiling even when a separate goal is
   // known. Changing the objective underneath a saved program is out of scope.
   const comparison = reviewProgression(candidate, options, logs);
-  return { ...prior, status: 'comparison_only', comparison } as const;
+  const original = introductory ? generateBlock(input) : comparison.baseline;
+  return { ...prior, status: 'comparison_only', original, comparison } as const;
 }

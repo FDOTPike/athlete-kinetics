@@ -384,6 +384,26 @@ test('an explicit negative recovery signal survives an unfinished session', () =
   expect(decision(result, 2)).toMatchObject({ evidence: 'missed', action: 'review' });
 });
 
+test('distinct main and assistance exposures preserve their own targets', () => {
+  const input = inputFor({ objective: 'strength', weekly_frequency: 3 });
+  const opts = { ...settings, rules: new Map() };
+  const assigned = reviewWeeklyWork(input, opts);
+  const result = reviewProgression(input, opts, []);
+  const amounts = r => weekRows(r.days, 1).filter(s => s.pattern === 'hinge').map(s => s.amount);
+  expect(amounts(assigned)).toEqual([5, 8]);
+  expect(amounts(result)).toEqual(amounts(assigned));
+});
+
+test('the first conditioning day after an introductory week keeps its assigned carry', () => {
+  const input = inputFor({ objective: 'strength', weekly_frequency: 6 });
+  const assigned = reviewWeeklyWork(input, settings);
+  const result = reviewProgression(input, settings, []);
+  const carries = (r, week) => weekRows(r.days, week).filter(s => s.pattern === 'carry');
+  expect(carries(assigned, 1)).toHaveLength(0);
+  expect(carries(assigned, 2).length).toBeGreaterThan(0);
+  expect(carries(result, 2)).toHaveLength(carries(assigned, 2).length);
+});
+
 test('twelve weeks can use earned steps only from comparable prior work', () => {
   const blocks = ['2027-01-02', '2027-01-30', '2027-02-27'].map((startDate, i) =>
     singleDay('gpp', { startDate, macroBlockIndex: i + 1, longitudinalControl: { introductoryWeek1: i === 0 } }));
@@ -404,6 +424,7 @@ test.each(['beginner', 'intermediate', 'advanced', 'elite'])('retain experience 
   const original = generateBlock(input);
   const result = reviewReturn(input, settings, { reason: 'after_break', daysSinceTraining: 5 }, []);
   expect(result).toMatchObject({ goal: 'strength', experience: training_age, checkIn: { isLayoff: false } });
+  expect(result.original).toEqual(original);
   expect(result.comparison.baseline.objective).toBe('strength');
   expect(result.comparison.baseline.sessions.filter(s => s.week_index === 1).length).toBeLessThan(6);
   expect(generateBlock(input)).toEqual(original);
@@ -425,7 +446,9 @@ test('a separate intention cannot remove the legacy return objective or its effo
     reason: 'after_break', daysSinceTraining: 90, underlyingGoal: 'strength',
   }, []);
   expect(result).toMatchObject({ goal: 'strength', objective: 'rehab' });
-  expect(result.comparison.days.flatMap(d => d.slots).every(s => s.targetRpe <= 7)).toBe(true);
+  const slots = result.comparison.days.flatMap(d => d.slots);
+  expect(slots.length).toBeGreaterThan(0);
+  expect(slots.every(s => s.targetRpe <= 7)).toBe(true);
 });
 
 test.each([NaN, -1, 3.5, Infinity])('an invalid training gap %s cannot imply recent work', daysSinceTraining => {
@@ -439,4 +462,20 @@ test('return comparison cannot override safety routing or a current goal', () =>
   const stopped = inputFor({}, { flawReport: { globalGuardrail: { halt: true } } });
   expect(reviewReturn(stopped, settings, ordinary, []).comparison).toBeNull();
   expect(() => reviewReturn(singleDay(), settings, { ...ordinary, underlyingGoal: 'strength' }, [])).toThrow();
+});
+
+test('a break cannot bypass an existing effort reduction', () => {
+  const flawReport = { globalGuardrail: null,
+    patterns: Object.fromEntries(MOVEMENT_PATTERNS.map(pattern => [pattern, {
+      pattern, observations: 21, phi: pattern === 'squat' ? 0.5 : 0,
+      flawClass: pattern === 'squat' ? 'caution' : 'neutral', maxJointSev: 0,
+    }])),
+    windowSummary: { dominantFlaw: 'caution', maxAbsPhi: 0.5, criticalPattern: 'squat' },
+  };
+  const input = singleDay('gpp', { longitudinalControl: {}, flawReport });
+  const baseline = generateBlock(input);
+  const introduced = generateBlock({ ...input, longitudinalControl: { introductoryWeek1: true } });
+  expect(baseline.sessions[0].slots[0].target_rpe).toBeLessThan(introduced.sessions[0].slots[0].target_rpe);
+  const result = reviewReturn(input, settings, { reason: 'after_break', daysSinceTraining: 5 }, []);
+  expect(result.comparison).toBeNull();
 });

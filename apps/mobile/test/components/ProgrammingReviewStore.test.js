@@ -25,7 +25,6 @@ jest.mock('../../src/state/athleteRegistry', () => {
     saveRegistry: async () => undefined,
   };
 });
-jest.setTimeout(60000);
 const state = () => useStore.getState();
 const rows = sql => mockDriver.raw.prepare(sql).all();
 
@@ -89,6 +88,17 @@ test('compare migrated movement data without writing comparison targets to the a
   expect(before).toHaveLength(110);
   expect(before.every(s => s.reps === 14)).toBe(true);
   expect(compare()).toEqual(result);
+  // A continuation preview has no automatic introductory flag. This catches
+  // a no-op break comparison that a new-program control alone cannot detect.
+  const continuation = state().previewTrainingProgram(setup);
+  expect(mockInput.macroBlockIndex).toBe(2);
+  expect(mockInput.longitudinalControl.introductoryWeek1).not.toBe(true);
+  const recent = reviewReturn(mockInput, options, { reason: 'ordinary', daysSinceTraining: 2 }, []);
+  const returning = reviewReturn(mockInput, options, { reason: 'after_break', daysSinceTraining: 2 }, []);
+  expect(recent.comparison.days.filter(d => d.week === 1)).toHaveLength(6);
+  expect(returning.comparison.days.filter(d => d.week === 1)).toHaveLength(4);
+  expect(returning.original).toEqual(continuation.plan);
+  expect(recent.original).toEqual(returning.original);
   expect(rows('SELECT * FROM planned_slot ORDER BY planned_slot_id')).toEqual(before);
   expect(rows('PRAGMA foreign_key_check')).toHaveLength(0);
 });
