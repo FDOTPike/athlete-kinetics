@@ -230,6 +230,17 @@ test.each([true, false])('partial variation mapping cannot suppress hinge protec
   expect(result.conflicts.join(' ')).toContain('protected exposure collision');
 });
 
+test('recovery reports irreducible work above the allowance without changing it', () => {
+  const input = inputFor({}, { flawReport: { globalGuardrail: { halt: true } } });
+  const check = weeklySets => reviewWeeklyWork(input, { rules: new Map(), weeklySets });
+  const tight = check(0);
+  const adequate = check(90);
+  expect(tight.conflicts.filter(c => c.includes('exceeds allowance'))).toHaveLength(4);
+  expect(adequate.conflicts.join(' ')).not.toContain('exceeds allowance');
+  expect(tight.days).toEqual(adequate.days);
+  for (const day of tight.days) expectProtected(tight, day);
+});
+
 test('complete omission under a tight allowance is explicit', () => {
   const result = reviewWeeklyWork(inputFor(), { rules, weeklySets: 1 });
   expect(totals(result.days)).toEqual([1, 1, 1, 1]);
