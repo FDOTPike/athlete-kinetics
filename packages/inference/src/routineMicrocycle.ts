@@ -409,10 +409,11 @@ const legacyRoleKey = (
   role: RoutineRole,
 ): string => `${dayIndex}:${movementId}:${role}`;
 
-const adaptDuplicatePurpose = (row: MutablePrescription): void => {
-  const purpose = row.purpose;
-  if (purpose === null) return;
-  const before = `${row.sets}x${row.reps}@${row.targetRpe.toFixed(1)}`;
+/** Shared with the read-only programming comparison in #427. */
+export function applyPurposeLimits(
+  row: { sets: number; reps: number; targetRpe: number },
+  purpose: RoutineStressPurpose,
+): void {
   switch (purpose) {
     case 'volume':
       row.targetRpe = Math.max(5, row.targetRpe - 0.5);
@@ -436,6 +437,13 @@ const adaptDuplicatePurpose = (row: MutablePrescription): void => {
       row.reps = Math.min(row.reps, 5);
       break;
   }
+}
+
+const adaptDuplicatePurpose = (row: MutablePrescription): void => {
+  const purpose = row.purpose;
+  if (purpose === null) return;
+  const before = `${row.sets}x${row.reps}@${row.targetRpe.toFixed(1)}`;
+  applyPurposeLimits(row, purpose);
   const after = `${row.sets}x${row.reps}@${row.targetRpe.toFixed(1)}`;
   if (before !== after) row.adaptations.push(`Distinct ${purpose.replace('_', '-')} exposure: ${before} -> ${after}.`);
 };
