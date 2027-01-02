@@ -1,0 +1,98 @@
+/**
+ * #427. Shadow planning only. This output deliberately cannot be passed to
+ * the block writer. The baseline remains the authority for eligibility,
+ * equipment, exercise choice and the athlete's explicit instructions.
+ */
+import {
+  generateBlock, isPurelyBodyweight, targetPct,
+  type BlockInput, type BlockPlan, type PlannedSessionPlan, type PlannedSlotPlan,
+} from './blockGenerator';
+import { applyPurposeLimits, type RoutineStressPurpose } from './routineMicrocycle';
+import type { MovementPattern } from './types';
+
+export interface MovementRule {
+  readonly purpose: RoutineStressPurpose;
+  /** Supplied by the reviewer. Never deduce laterality from the exercise name. */
+  readonly perSide?: boolean;
+}
+
+export interface ReviewOptions {
+  readonly rules: ReadonlyMap<number, MovementRule>;
+}
+
+export interface ReviewSlot {
+  readonly movementId: number;
+  readonly slotIndex: number;
+  readonly pattern: MovementPattern;
+  readonly purpose: RoutineStressPurpose | 'standard';
+  readonly fixed: boolean;
+  readonly unit: 'reps' | 'reps_each_side' | 'seconds' | 'rounds';
+  readonly amount: number;
+  readonly sets: number;
+  readonly targetRpe: number;
+  /** Upper bound only, never a load recommendation. Fewer reps at the same
+   * effort would otherwise silently ask for a heavier weight. */
+  readonly maxLoadFraction: number | null;
+  readonly backOff?: PlannedSlotPlan['backOff'];
+}
+
+export interface ReviewDay {
+  readonly date: string;
+  readonly week: number;
+  readonly deload: boolean;
+  readonly slots: readonly ReviewSlot[];
+}
+
+export interface ProgrammingReview {
+  readonly baseline: BlockPlan;
+  readonly days: readonly ReviewDay[];
+  readonly conflicts: readonly string[];
+}
+
+export function reviewProgramming(input: BlockInput, options: ReviewOptions): ProgrammingReview {
+  const baseline = generateBlock(input);
+  const conflicts: string[] = [];
+  const movements = new Map(input.movements.map(m => [m.movement_id, m]));
+  const daysByIndex = new Map(input.programDays?.map(d => [d.day_index, d]));
+  const resolve = (day: PlannedSessionPlan, slot: PlannedSlotPlan): ReviewSlot => {
+    const movement = movements.get(slot.movement_id);
+    if (!movement) throw new Error('Planned movement missing from generator input');
+    const rule = options.rules.get(movement.movement_id);
+    const preference = daysByIndex.get(day.day_index);
+    const timed = movement.timePolicy;
+    const rounds = movement.pattern === 'locomotion';
+    // Locks also apply to deload rows, where athleteOverride can be absent.
+    const fixed = baseline.recovery || input.competitionDate != null
+      || preference?.routine_assignment != null
+      || preference?.slot_overrides?.some(o => o.slot_index === slot.slot_index) === true
+      || slot.athleteOverride !== undefined || slot.backOff !== undefined
+      || movement.progressionGroup !== undefined || isPurelyBodyweight(movement)
+      || timed !== undefined || rounds;
+    const dose = { sets: slot.sets, reps: slot.reps, targetRpe: slot.target_rpe };
+    const perSide = !fixed && rule?.perSide === true && slot.reps >= 2;
+    if (!fixed && rule?.perSide && !perSide) {
+      conflicts.push(`${day.session_date}/${slot.slot_index}: cannot divide a single rep across two sides`);
+    }
+    if (!fixed && rule) {
+      // The existing total is an upper bound. Never double a generic rep target.
+      if (perSide) dose.reps = Math.floor(dose.reps / 2);
+      applyPurposeLimits(dose, rule.purpose);
+    }
+    return {
+      movementId: slot.movement_id, slotIndex: slot.slot_index, pattern: movement.pattern,
+      purpose: fixed ? 'standard' : rule?.purpose ?? 'standard', fixed,
+      unit: timed ? 'seconds' : rounds ? 'rounds' : perSide ? 'reps_each_side' : 'reps',
+      amount: timed?.targetSeconds ?? dose.reps,
+      sets: timed?.defaultSets ?? dose.sets, targetRpe: dose.targetRpe,
+      maxLoadFraction: fixed ? null : Math.min(
+        targetPct(slot.reps, slot.target_rpe), targetPct(dose.reps, dose.targetRpe),
+      ),
+      ...(slot.backOff ? { backOff: { ...slot.backOff } } : {}),
+    };
+  };
+  const days = baseline.sessions.map(day => ({
+    date: day.session_date, week: day.week_index, deload: day.phase === 'deload',
+    slots: day.slots.map(slot => resolve(day, slot)),
+  }));
+  return { baseline, days, conflicts };
+}
