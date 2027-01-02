@@ -505,7 +505,7 @@ final class AthleteKineticsUITests: XCTestCase {
     }
     reveal(coach, "Coach mode")
     bringClear(coach, "Coach mode")
-    guard let preTapLabel = pollCoachLabel(timeout: 30, interval: 250_000, where: {
+    guard let preTapLabel = pollCoachLabel(timeout: 5, interval: 250_000, where: {
       $0.hasSuffix(", collapsed") || $0.hasSuffix(", expanded")
     }) else {
       XCTFail("Coach mode state unavailable before tapping")

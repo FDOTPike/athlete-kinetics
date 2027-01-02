@@ -1581,7 +1581,7 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
       && preReveal.includes('"Coach mode,"')
       && /while\s+Date\(\)\s*</.test(preReveal)
       && preReveal.includes('pollCoachLabel(')
-      && preTap.includes('guard let preTapLabel = pollCoachLabel(timeout: 30,')
+      && preTap.includes('guard let preTapLabel = pollCoachLabel(timeout: 5,')
       && preTap.includes('$0.hasSuffix(", collapsed") || $0.hasSuffix(", expanded")')
       && /\}\) else \{\s*XCTFail\([^\n]*\)\s*return "<absent>"\s*\}/.test(preTap)
       && /\bif\s+preTapLabel\.hasSuffix\(", collapsed"\)\s*\{\s*coach\.tap\(\)/.test(tapBlock)
@@ -1615,6 +1615,11 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     negatedTapExpandCoach !== expandCoachBody && !isHardenedExpandCoachMode(negatedTapExpandCoach),
   );
 
+  const longerCoachWait = expandCoachBody.replace('guard let preTapLabel = pollCoachLabel(timeout: 5,', 'guard let preTapLabel = pollCoachLabel(timeout: 30,');
+  check(
+    'falsifier: Coach Mode keeps the existing pre-tap timeout',
+    longerCoachWait !== expandCoachBody && !isHardenedExpandCoachMode(longerCoachWait),
+  );
   const silentCoachMiss = expandCoachBody.replace('XCTFail("Coach mode state unavailable before tapping")', '');
   check(
     'falsifier: a missing pre-tap Coach state cannot silently skip the tap',
