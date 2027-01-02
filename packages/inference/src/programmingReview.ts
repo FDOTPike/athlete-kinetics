@@ -72,7 +72,7 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
     return !baseline.recovery && !!event && /^\d{4}-\d{2}-\d{2}$/.test(event)
       && event > start && event <= addDaysIso(start, 7);
   };
-  const resolve = (day: PlannedSessionPlan, slot: PlannedSlotPlan): ReviewSlot => {
+  const resolve = (day: PlannedSessionPlan, slot: PlannedSlotPlan, proposed: PlannedSlotPlan): ReviewSlot => {
     const movement = movements.get(slot.movement_id);
     if (!movement) throw new Error('Planned movement missing from generator input');
     const rule = options.rules.get(movement.movement_id);
@@ -81,15 +81,16 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
     const rounds = movement.pattern === 'locomotion';
     // Locks also apply to deload rows, where athleteOverride can be absent.
     // Protect every single, including a top single whose back-offs were trimmed.
-    const fixed = baseline.recovery || taper(day) || slot.reps === 1
+    const fixed = baseline.recovery || taper(day) || slot.reps === 1 || proposed.reps === 1
       || preference?.routine_assignment != null
       || preference?.slot_overrides?.some(o => o.slot_index === slot.slot_index) === true
       || slot.athleteOverride !== undefined || slot.backOff !== undefined
       || isPurelyBodyweight(movement)
       || timed !== undefined || rounds;
-    const dose = { sets: slot.sets, reps: slot.reps, targetRpe: slot.target_rpe };
     const unresolved = movement.progressionGroup !== undefined && movement.plannedImplement === undefined
       && !timed && !rounds;
+    const source = fixed || unresolved ? slot : proposed;
+    const dose = { sets: source.sets, reps: source.reps, targetRpe: source.target_rpe };
     if (unresolved) {
       conflicts.push(`${day.session_date}/${slot.slot_index}: undeclared implement needs review`);
     }
@@ -114,9 +115,17 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
       ...(slot.backOff ? { backOff: { ...slot.backOff } } : {}),
     };
   };
-  const days = candidate.sessions.map(day => ({
+  // Recomputing a ladder can alter time fit. Keep the baseline schedule and
+  // compare only the same exercise at the same position on the same date.
+  const byDate = new Map(candidate.sessions.map(day => [day.session_date, day]));
+  const days = baseline.sessions.map(day => ({
     date: day.session_date, week: day.week_index, taper: taper(day), deload: day.phase === 'deload',
-    slots: day.slots.map(slot => resolve(day, slot)),
+    slots: day.slots.map(slot => {
+      const proposed = byDate.get(day.session_date)?.slots.find(s =>
+        s.slot_index === slot.slot_index && s.movement_id === slot.movement_id);
+      if (!proposed) conflicts.push(`${day.session_date}/${slot.slot_index}: no matching candidate slot`);
+      return resolve(day, slot, proposed ?? slot);
+    }),
   }));
   return { baseline, days, conflicts };
 }

@@ -77,6 +77,27 @@ test.each(['squat', 'push_h', 'hinge'])('a loaded primary %s uses its goal with 
   expect(result.days.slice(0, 3).map(d => d.slots.find(s => s.pattern === pattern)?.amount)).toEqual([5, 4, 3]);
   expect(result.baseline.sessions.slice(0, 3).map(d => d.slots.find(s => s.movement_id === m.movement_id)?.reps))
     .toEqual([8, 8, 8]);
+  for (const [i, day] of result.days.slice(0, 3).entries()) {
+    const original = result.baseline.sessions[i].slots.find(s => s.movement_id === m.movement_id);
+    const actual = day.slots.find(s => s.movementId === m.movement_id);
+    expect(actual.maxLoadFraction).toBeLessThanOrEqual(targetPct(original.reps, original.target_rpe));
+  }
+});
+
+test.each([{ sets: 2 }, { target_rpe: 6 }])('a partial override preserves the full original ladder prescription %j', change => {
+  const input = inputFor({ objective: 'strength', weekly_frequency: 1 }, {
+    programDays: [{ day_index: 1, focus: 'lower', slot_overrides: [{ slot_index: 1, ...change }] }],
+  });
+  Object.assign(movement(input, 'squat'), { progressionGroup: 'fixture', plannedImplement: 'BB' });
+  const result = reviewProgramming(input, { rules: new Map() });
+  expect(result.baseline.sessions[0].slots[0].reps).toBe(8);
+  for (const [i, day] of result.days.entries()) {
+    const original = result.baseline.sessions[i].slots[0];
+    expect(day.slots[0]).toMatchObject({
+      fixed: true, amount: original.reps, sets: original.sets,
+      targetRpe: original.target_rpe, maxLoadFraction: null,
+    });
+  }
 });
 
 test('a missing implement is explicitly under review and cannot inherit the loaded rule', () => {
