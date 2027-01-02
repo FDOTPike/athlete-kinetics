@@ -497,6 +497,34 @@ test.each(['hypertrophy', 'gpp', 'endurance', 'weight_loss'])('met LINEAR work c
   expect(c.sets).toBeLessThanOrEqual(a.sets);
 });
 
+test.each(['LINEAR', 'WAVE', 'STEP', 'APRE'])('one earned change at most, with protected goals held on %s', schemaType => {
+  for (const objective of ['strength', 'power', 'hypertrophy', 'endurance', 'gpp', 'hybrid', 'rehab', 'weight_loss']) {
+    const input = singleDay(objective, { schemaType });
+    for (const technical of [false, true]) {
+      const opts = { ...settings, rules: technical ? new Map([[id('squat'), { purpose: 'technique' }]]) : new Map() };
+      const logs = [];
+      for (const week of [1, 2]) {
+        const before = reviewProgression(input, opts, logs);
+        logs.push(logFor(before.days[week - 1], objective));
+        const after = reviewProgression(input, opts, logs);
+        const [a, b] = after.days.slice(week - 1, week + 1).map(day => day.slots[0]);
+        expect(a.pattern).toBe('squat');
+        expect(b.pattern).toBe('squat');
+        // Effort and its implied load are one channel. Neither can accompany a rep gain.
+        const channels = [b.amount > a.amount, b.sets > a.sets,
+          b.targetRpe > a.targetRpe || b.maxLoadFraction > a.maxLoadFraction];
+        const hold = technical || objective === 'power' || objective === 'rehab';
+        expect(channels.filter(Boolean).length).toBeLessThanOrEqual(hold ? 0 : 1);
+        expect(decision(after, week + 1).evidence).toBe('met');
+        const locked = { ...opts, holdAdvancement: true };
+        const heldLogs = reviewProgression(input, locked, []).days.slice(0, week).map(d => logFor(d, objective));
+        expect(decision(reviewProgression(input, locked, heldLogs), week + 1))
+          .toMatchObject({ action: 'hold', evidence: 'met' });
+      }
+    }
+  }
+});
+
 test('twelve weeks can use earned steps only from comparable prior work', () => {
   const blocks = ['2027-01-02', '2027-01-30', '2027-02-27'].map((startDate, i) =>
     singleDay('gpp', { startDate, macroBlockIndex: i + 1, longitudinalControl: { introductoryWeek1: i === 0 } }));
