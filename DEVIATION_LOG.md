@@ -860,3 +860,9 @@ Physical 3 GB and 4 GB device validation and USB validation remain NOT VERIFIED.
 - **Ruling (owner, 2026-12-27):** "Yes, put it away".
 - **What changed:** saving a new program archives the finished one in the same transaction, so a failed save leaves it as it was. Its blocks, sessions and logs stay. The form's preview now plans for the athlete's current goal, from today; it still used the finished program's goal and dates.
 - **Unchanged:** a program that is still running, or an existing block, is refused as before. "Reassess goal" works as before. No wording changed. No migration.
+
+## 2027-01-02 — Plan's sentence for a finished program
+
+- **Why:** since the ruling of 2026-12-27, saving a new block puts a finished program away. "Goal reassessment is due before another program starts." was no longer true.
+- **Ruling (owner, 2027-01-02):** use "Your program is finished. Reassess your goal, or set up a new block."
+- **What changed:** that sentence, in both places where Plan shows it. The buttons and every rule are as before.

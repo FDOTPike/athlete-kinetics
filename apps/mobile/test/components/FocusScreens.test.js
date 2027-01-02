@@ -855,6 +855,22 @@ describe('BlockScreen - Chooser Entry (Work Order E)', () => {
       expect(screen.queryByText('Start a new block')).toBeNull();
     });
 
+    // Owner wording, 2027-01-02: a new block no longer waits for "Reassess goal".
+    test('a finished program names both ways on, and a running one does not', () => {
+      const finished = 'Your program is finished. Reassess your goal, or set up a new block.';
+      mockState = baseState({ program: { ...planningProgram, status: 'review_due' }, ...overrides });
+      const { unmount } = render(<BlockScreen />);
+      expect(screen.getAllByText(finished)).toHaveLength(1);
+      expect(screen.queryByText(/Goal reassessment is due/)).toBeNull();
+      expect(screen.getByText('Reassess goal')).toBeOnTheScreen();
+      expect(screen.getByText(action)).toBeOnTheScreen();
+      unmount();
+
+      mockState = baseState({ program: { ...planningProgram, status: 'active' }, ...overrides });
+      render(<BlockScreen />);
+      expect(screen.queryByText(finished)).toBeNull();
+    });
+
     test('active program opens edit mode directly', () => {
       mockState = baseState({ program: { ...planningProgram, status: 'active' }, ...overrides });
 
