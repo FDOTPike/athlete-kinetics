@@ -3416,6 +3416,7 @@ interface PendingProgramCreation {
 
 const CURRENT_PLAN_ERROR = 'Archive the current block or program before creating another.';
 const BLOCK_NOT_READY = 'The current block is not ready to continue.';
+const ROUTINE_PROGRAM_ERROR = 'Standalone routines cannot replace a goal-program block. Manage the program instead.';
 class StaleBlockError extends Error {}
 
 // Check inside the write transaction. A pause block has no program link,
@@ -3433,6 +3434,16 @@ function requireVisibleBlock(d: DB, blockId: number | null, programId?: number):
     ))[0];
     if (active?.program_id !== programId) throw new StaleBlockError(BLOCK_NOT_READY);
   }
+}
+
+// Both standalone writes can overwrite a plan after its refresh failed.
+// Check the program separately because a pause block may have no program link.
+function requireStandaloneBlock(d: DB, visibleBlockId: number | null, activeProgramError: string): void {
+  const current = rowsOf<{ active: number }>(d.executeSync(
+    "SELECT EXISTS(SELECT 1 FROM training_program WHERE status = 'active') AS active",
+  ))[0];
+  if (Number(current?.active) !== 0) throw new StaleBlockError(activeProgramError);
+  requireVisibleBlock(d, visibleBlockId);
 }
 
 let pendingProgramCreation: PendingProgramCreation | null = null;
@@ -6502,13 +6513,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
         updateTrainingProgramEndDate(d, pendingProgramContinuation.programId,
           pendingProgramContinuation.plannedEndDate, Date.now());
       } else if (programDraft === null) {
-        // A failed program read can make a program block look standalone.
-        // Only allow standalone replacement when SQLite agrees.
-        const current = rowsOf<{ active: number }>(d.executeSync(
-          "SELECT EXISTS(SELECT 1 FROM training_program WHERE status = 'active') AS active",
-        ))[0];
-        if (Number(current?.active) !== 0) throw new StaleBlockError(reviewRequired);
-        requireVisibleBlock(d, visibleBlockId);
+        requireStandaloneBlock(d, visibleBlockId, reviewRequired);
       }
       if (programDraft === null) archiveActiveTrainingBlock(d);
       d.executeSync(
@@ -6797,7 +6802,20 @@ export const useStore = create<KineticsStore>()((set, get) => {
       set({ error: "Today's workout cannot be rebuilt because its block's plan details are missing. Nothing was changed." });
       return false;
     }
-    const program = state.program;
+    // Same program ID does not mean the same preferences. An edit can
+    // commit while its follow-up read fails. Use the persisted overrides.
+    const rebuildError = "Today's workout could not be rebuilt in its place. Nothing was changed.";
+    try {
+      get().refreshProgram();
+    } catch {
+      set({ error: rebuildError });
+      return false;
+    }
+    const program = get().program;
+    if (program?.programId !== state.program?.programId || program?.status !== state.program?.status) {
+      reportBlockFailure(new StaleBlockError(rebuildError));
+      return false;
+    }
     const programDays: ProgramDayPreference[] | undefined = program?.status === 'active'
       ? buildProgramDayPreferences(
           program.days, program.movementPreferences, program.slotOverrides, program.routineAssignments,
@@ -6865,7 +6883,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     if (rebuilt === undefined
       || rebuilt.focus !== row.focus
       || (!fromRoutine && (rebuilt.session_date !== row.session_date || rebuilt.phase !== row.phase))) {
-      set({ error: "Today's workout could not be rebuilt in its place. Nothing was changed." });
+      set({ error: rebuildError });
       return false;
     }
     // No load goes up. A movement kept from today's plan keeps at most its planned
@@ -6907,6 +6925,10 @@ export const useStore = create<KineticsStore>()((set, get) => {
     const declaredIntents = readMovementLoadIntents(d);
     d.executeSync('BEGIN');
     try {
+      // The rebuild uses the visible program's slot overrides. A failed read
+      // can make an active goal program look like a standalone block.
+      if (program?.status === 'active') requireVisibleBlock(d, state.block.blockId, program.programId);
+      else requireStandaloneBlock(d, state.block.blockId, rebuildError);
       if (plannedSessionStarted(d, plan.plannedSessionId)) {
         throw new Error("Today's workout has already started, so it is not changed.");
       }
@@ -6925,7 +6947,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       d.executeSync('COMMIT');
     } catch (e) {
       d.executeSync('ROLLBACK');
-      set({ error: e instanceof Error ? e.message : String(e) });
+      reportBlockFailure(e instanceof StaleBlockError ? new StaleBlockError(rebuildError) : e);
       return false;
     }
     get().refreshBlock();
@@ -7039,6 +7061,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       set({ error: 'No active program to manage.' });
       return false;
     }
+    let committed = false;
     try {
       const preview = get().previewTrainingProgram(input);
       if (preview.plannedBlockCount < current.currentSequenceIndex) {
@@ -7107,6 +7130,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
           [preview.days.length, nextCapMin, nextBaseRpeCap, now],
         );
         d.executeSync('COMMIT');
+        committed = true;
       } catch (e) {
         d.executeSync('ROLLBACK');
         throw e;
@@ -7120,18 +7144,25 @@ export const useStore = create<KineticsStore>()((set, get) => {
         },
         error: null,
       });
-      if (input.baseRpeCap !== undefined && get().prescription !== null) {
-        get().computePrescription([]);
+      // As for creation, never repeat a committed edit or prescription work.
+      // A failed read should not prevent refreshing the other parts of Plan.
+      try {
+        if (input.baseRpeCap !== undefined && get().prescription !== null) get().computePrescription([]);
+      } finally {
+        const reads = [get().refreshProgram];
+        if (input.horizon.kind === 'date' && sportOnEdit !== null) reads.push(get().refreshSport, get().refreshFocusAndGoals);
+        for (const read of reads) {
+          try { read(); } catch {
+            try { read(); } catch (e) {
+              set({ error: e instanceof Error ? e.message : String(e) });
+            }
+          }
+        }
       }
-      if (input.horizon.kind === 'date' && sportOnEdit !== null) {
-        get().refreshSport();
-        get().refreshFocusAndGoals();
-      }
-      get().refreshProgram();
       return true;
     } catch (e) {
       set({ error: e instanceof Error ? e.message : String(e) });
-      return false;
+      return committed;
     }
   },
 
@@ -7524,8 +7555,9 @@ export const useStore = create<KineticsStore>()((set, get) => {
   freezeRoutineTemplateToPlannedSession: (routineTemplateId, sessionDate, routineDayIndex = 1) => {
     if (get().session !== null) throw new Error('End the active session before replacing today\'s plan.');
     if (get().program?.status === 'active') {
-      throw new Error('Standalone routines cannot replace a goal-program block. Manage the program instead.');
+      throw new Error(ROUTINE_PROGRAM_ERROR);
     }
+    const visibleBlockId = get().block?.blockId ?? null;
     const d = getDb();
     const today = sessionDate ?? localToday();
     const template = get().routineTemplates.find((candidate) => candidate.routineTemplateId === routineTemplateId);
@@ -7596,6 +7628,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     let plannedSessionId = 0;
     let archivedPreviousBlock = false;
     try {
+      requireStandaloneBlock(d, visibleBlockId, ROUTINE_PROGRAM_ERROR);
       let blockRow: { block_id: number; start_date: string } | undefined = rowsOf<{ block_id: number; start_date: string }>(d.executeSync(
         "SELECT block_id, start_date FROM training_block WHERE status = 'active' ORDER BY block_id DESC LIMIT 1",
       ))[0];
@@ -7748,6 +7781,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       d.executeSync('COMMIT');
     } catch (error) {
       try { d.executeSync('ROLLBACK'); } catch { /* transaction already closed */ }
+      if (error instanceof StaleBlockError) reportBlockFailure(error);
       throw error;
     }
 

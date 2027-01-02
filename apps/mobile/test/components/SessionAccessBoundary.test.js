@@ -429,6 +429,9 @@ describe('bounded routine store path (real store, real production chain)', () =>
       INSERT INTO training_block (start_date, objective, created_at_ms)
       VALUES (date(?, '-14 days'), 'strength', 1)
     `).run(useStore.getState().today);
+    // The fixture bypassed the store. Load the block the athlete is modifying.
+    useStore.getState().refreshBlock();
+    expect(useStore.getState().block).not.toBeNull();
 
     const frozen = useStore.getState().freezeRoutineTemplateToPlannedSession(
       template.routineTemplateId, undefined, 1,

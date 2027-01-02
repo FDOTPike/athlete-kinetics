@@ -10,6 +10,7 @@ import React from 'react';
 import { fireEvent, render } from '@testing-library/react-native';
 import { addDaysIso } from '@ak/inference';
 import ProgramSetupScreen from '../../src/screens/ProgramSetupScreen';
+import BlockScreen from '../../src/screens/BlockScreen';
 import { useStore } from '../../src/state/useStore';
 import { authorizeAthleteDataBoot } from '../../src/state/dataMaintenanceLock';
 import { makeNodeSqliteDriver } from '../helpers/nodeSqliteOpDriver';
@@ -208,6 +209,209 @@ test('a missed standalone refresh never authorizes replacement of an unseen bloc
   state().generateNewBlock();
   expect(blocks()).toEqual(before);
   expect(state().block.blockId).toBe(active);
+});
+
+function saveTestRoutine() {
+  const movementId = rows("SELECT movement_id FROM movement WHERE name = 'Barbell Bench Press - Medium Grip'")[0].movement_id;
+  return state().saveRoutineTemplate({
+    name: 'Bench day', schemaType: 'LINEAR',
+    slots: [{ dayIndex: 1, slotIndex: 1, movementId, role: 'major', sets: 3, reps: 5, targetRpe: 8 }],
+  });
+}
+
+const planRows = () => ({
+  programs: programs(),
+  blocks: rows('SELECT * FROM training_block ORDER BY block_id'),
+  sessions: rows('SELECT * FROM planned_session ORDER BY planned_session_id'),
+  slots: rows('SELECT * FROM planned_slot ORDER BY planned_slot_id'),
+  routines: rows('SELECT * FROM planned_session_routine_context ORDER BY planned_session_id'),
+});
+
+// A committed replacement can outlive both attempts to read the new program.
+function missSavedProgramReads(save) {
+  const execute = mockDriver.executeSync.bind(mockDriver);
+  let committed = false;
+  let failures = 0;
+  const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+    if (committed && failures < 2 && /FROM training_program tp\s+LEFT JOIN training_block_program/i.test(sql)) {
+      failures += 1;
+      throw new Error('program unavailable');
+    }
+    const result = execute(sql, params);
+    if (sql === 'COMMIT') committed = true;
+    return result;
+  });
+  try { save(); } finally { spy.mockRestore(); }
+  expect(failures).toBe(2);
+}
+
+test.each([false, true])('Today cannot discard a saved override after both program reads fail (pause = %s)', (paused) => {
+  if (paused) state().beginSuspension('injury', Date.now());
+  const override = { dayIndex: 1, slotIndex: 1, sets: 2, reps: 5, targetRpe: 6 };
+  missSavedProgramReads(() => {
+    expect(state().createTrainingProgram({ ...INPUT, slotOverrides: [override] })).toBe(true);
+  });
+  state().saveProfile({ equipment_inventory: [] });
+  expect(state().todayPlanEquipmentConflict()).toBe(true);
+  const before = planRows();
+  const id = state().todayPlan.plannedSessionId;
+  const firstSlot = () => rows('SELECT sets, reps, target_rpe FROM planned_slot WHERE planned_session_id = ? AND slot_index = 1', id)[0];
+  const expected = { sets: override.sets, reps: override.reps, target_rpe: override.targetRpe };
+  expect(firstSlot()).toEqual(expected);
+  expect(state().updateTodayPlannedWorkout()).toBe(false);
+  expect(planRows()).toEqual(before);
+  expect(state().program.status).toBe('active');
+  // A fresh, explicit update may substitute the movement but must keep its dose.
+  expect(state().updateTodayPlannedWorkout()).toBe(true);
+  expect(state().todayPlanEquipmentConflict()).toBe(false);
+  expect(firstSlot()).toEqual(expected);
+});
+
+test.each([false, true])('Today reloads edits with the same program ID before replacing slots (pause = %s)', (paused) => {
+  if (paused) state().beginSuspension('injury', Date.now());
+  const plan = (sets, reps, targetRpe) => ({
+    ...INPUT, slotOverrides: [{ dayIndex: 1, slotIndex: 1, sets, reps, targetRpe }],
+  });
+  expect(state().createTrainingProgram(plan(4, 8, 7))).toBe(true);
+  const id = state().program.programId;
+  const execute = mockDriver.executeSync.bind(mockDriver);
+  let committed = false;
+  const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+    if (committed && /FROM training_program tp\s+LEFT JOIN training_block_program/i.test(sql)) {
+      throw new Error('program read unavailable');
+    }
+    const result = execute(sql, params);
+    if (sql === 'COMMIT') committed = true;
+    return result;
+  });
+  try {
+    state().updateProgramPreferences(plan(2, 5, 6));
+    expect(committed).toBe(true);
+    state().saveProfile({ equipment_inventory: [] });
+    expect(state().todayPlanEquipmentConflict()).toBe(true);
+    const before = planRows();
+    expect(state().updateTodayPlannedWorkout()).toBe(false);
+    expect(planRows()).toEqual(before);
+  } finally { spy.mockRestore(); }
+  expect(state().updateTodayPlannedWorkout()).toBe(true);
+  expect(state().program.programId).toBe(id);
+  expect(state().todayPlanEquipmentConflict()).toBe(false);
+  expect(rows('SELECT sets, reps, target_rpe FROM planned_slot WHERE planned_session_id = ? AND slot_index = 1',
+    state().todayPlan.plannedSessionId)).toEqual([{ sets: 2, reps: 5, target_rpe: 6 }]);
+});
+
+// Exercise the actual form, its return to Plan and the two routine buttons.
+test.each([false, true])('a routine cannot overwrite the saved program after both reads fail (pause = %s)', (paused) => {
+  saveTestRoutine();
+  mockDriver.raw.prepare('INSERT INTO sleep_daily (date, in_bed_min, asleep_min) VALUES (?, 480, 420)').run(state().today);
+  mockDriver.executeSync(require('@ak/core-db').MATERIALIZE_STATE_VECTOR_SQL, [state().today]);
+  state().refreshVector();
+  state().computePrescription([]);
+  if (paused) state().beginSuspension('injury', Date.now());
+
+  const view = render(<BlockScreen />);
+  fireEvent.press(view.getByText('Set up a four-week block'));
+  missSavedProgramReads(() => fireEvent.press(view.getByRole('button', { name: 'Create program' })));
+  const saved = planRows();
+  expect(saved.programs.map((p) => p.status)).toEqual(['archived', 'active']);
+  fireEvent.press(view.getByText('Routine templates'));
+  const useDay = view.queryByText('Use day 1 today');
+  if (useDay) {
+    fireEvent.press(useDay);
+    fireEvent.press(view.getByText('Confirm day 1'));
+  }
+  expect(planRows()).toEqual(saved);
+  expect(view.queryByText('Use day 1 today')).toBeNull();
+  expect(state().program).toMatchObject({ programId: saved.programs[1].id, status: 'active' });
+  view.unmount();
+  state().refreshProgram();
+  state().refreshBlock();
+  expect(planRows()).toEqual(saved);
+});
+
+test('a standalone routine still works after the program finishes', () => {
+  const template = saveTestRoutine();
+  const result = state().freezeRoutineTemplateToPlannedSession(template.routineTemplateId);
+  expect(result.plannedSessionId).toBeGreaterThan(0);
+  expect(state().block).not.toBeNull();
+  expect(programs().map((p) => p.status)).toEqual(['review_due']);
+  expect(state().todayPlan.plannedSessionId).toBe(result.plannedSessionId);
+});
+
+test('a routine cannot modify a standalone block the screen missed', () => {
+  const template = saveTestRoutine();
+  const { refreshBlock } = state();
+  useStore.setState({ refreshBlock: () => { throw new Error('missed standalone block'); } });
+  try { expect(() => state().generateNewBlock()).toThrow('missed standalone block'); } finally { useStore.setState({ refreshBlock }); }
+  const before = planRows();
+  expect(state().block).toBeNull();
+  expect(() => state().freezeRoutineTemplateToPlannedSession(template.routineTemplateId)).toThrow(/current block/);
+  expect(planRows()).toEqual(before);
+  expect(state().block.blockId).toBe(before.blocks[1].block_id);
+});
+
+test.each(['none', 'write', 'once', 'persistent'])('saving future preferences closes the form only on commit (fault = %s)', (fault) => {
+  expect(state().createTrainingProgram(INPUT)).toBe(true);
+  const id = state().program.programId;
+  const view = render(<BlockScreen />);
+  fireEvent.press(view.getByText(state().vector === null ? 'Manage program' : 'Change future blocks'));
+  fireEvent.press(view.getByText('8 wk'));
+  let commits = 0;
+  let reads = 0;
+  const repeatedWrites = [];
+  const execute = mockDriver.executeSync.bind(mockDriver);
+  const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+    if (fault === 'write' && /INSERT INTO training_program_day /.test(sql)) throw new Error('write refused');
+    if (commits) {
+      if (!/^\s*SELECT\b/.test(sql)) repeatedWrites.push(sql);
+      if (/FROM training_program tp\s+LEFT JOIN training_block_program/i.test(sql)) {
+        reads += 1;
+        if (fault === 'persistent' || (fault === 'once' && reads === 1)) throw new Error('read unavailable');
+      }
+    }
+    const result = execute(sql, params);
+    if (sql === 'COMMIT') commits += 1;
+    return result;
+  });
+  try { fireEvent.press(view.getByText('Save future preferences')); } finally { spy.mockRestore(); }
+  const saved = fault !== 'write';
+  const count = saved ? 2 : 1;
+  expect(rows('SELECT planned_block_count FROM training_program WHERE program_id = ?', id)[0].planned_block_count).toBe(count);
+  expect(view.queryByText('Save future preferences') === null).toBe(saved);
+  expect(commits).toBe(saved ? 1 : 0);
+  expect(reads).toBe(!saved ? 0 : fault === 'none' ? 1 : 2);
+  expect(repeatedWrites).toEqual([]);
+  if (fault === 'persistent') expect(state().error).toBe('read unavailable');
+  else if (saved) expect(state().error).toBeNull();
+  if (fault !== 'persistent') expect(state().program.plannedBlockCount).toBe(count);
+  view.unmount();
+  state().refreshProgram();
+  expect(state().program.plannedBlockCount).toBe(count);
+});
+
+test('a failed sport read during a paused dated edit cannot repeat the save or block the program refresh', () => {
+  expect(state().saveSport({
+    sportId: 'powerlifting', outcomeId: 'bigger_competition_lifts', experienceId: '2_to_5_years',
+    otherSportName: null, practiceSessionsPerWeek: 0, matchesPerWeek: 2,
+    typicalSessionMinutes: null, competitionDate: null,
+  })).toBe(true);
+  expect(state().createTrainingProgram(INPUT)).toBe(true);
+  state().beginSuspension('injury', Date.now());
+  const date = addDaysIso(state().today, 55);
+  const { refreshSport } = state();
+  const sport = jest.fn(() => { throw new Error('sport read failed'); });
+  const execute = jest.spyOn(mockDriver, 'executeSync');
+  useStore.setState({ refreshSport: sport });
+  try {
+    expect(state().updateProgramPreferences({ ...INPUT, horizon: { kind: 'date', requestedReviewDate: date } })).toBe(true);
+    expect(sport).toHaveBeenCalledTimes(2);
+    expect(execute.mock.calls.filter(([sql]) => sql === 'COMMIT')).toHaveLength(1);
+    expect(state().program.requestedReviewDate).toBe(date);
+    expect(state().error).toBe('sport read failed');
+  } finally {
+    useStore.setState({ refreshSport });
+    execute.mockRestore();
+  }
 });
 
 test('the form Plan opens for a finished program can be saved', () => {
