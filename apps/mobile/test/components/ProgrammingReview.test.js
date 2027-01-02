@@ -49,13 +49,21 @@ test('a replacement with the same pattern and name cannot inherit another ID’s
 test.each([
   [{ timePolicy: { defaultSets: 2, targetSeconds: 75 } }, 'seconds', 75],
   [{ plannedImplement: 'Bodyweight' }, 'reps', 14],
-  [{ progressionGroup: 'practice', chainAdvancementReps: 16 }, 'reps', 16],
 ])('preserves fixed work %j', (metadata, unit, amount) => {
   const input = inputFor();
   Object.assign(movement(input, 'hinge'), metadata);
   expect(first(reviewProgramming(input, { rules }), 'hinge')).toMatchObject({
     fixed: true, amount, unit, maxLoadFraction: null,
   });
+});
+
+test.each([[undefined, 8], [16, 16]])('a ladder protects the rep floor %s without freezing exposure', (bar, amount) => {
+  const input = inputFor();
+  Object.assign(movement(input, 'hinge'), { progressionGroup: 'practice', chainAdvancementReps: bar });
+  const result = reviewProgramming(input, { rules });
+  expect(first(result, 'hinge')).toMatchObject({ fixed: false, unit: 'reps', amount });
+  expect(result.conflicts.join(' ')).toContain('ladder floor');
+  expect(result.days.at(-1).slots.find(s => s.pattern === 'hinge').amount).toBe(5);
 });
 
 test('explicit sets, reps and effort survive a conflicting movement rule', () => {
@@ -66,10 +74,19 @@ test('explicit sets, reps and effort survive a conflicting movement rule', () =>
   });
 });
 
+function expectProtected(result, day) {
+  const original = result.baseline.sessions.find(s => s.session_date === day.date);
+  expect(day.slots.length).toBeGreaterThan(0);
+  expect(day.slots).toHaveLength(original.slots.length);
+  original.slots.forEach((s, i) => expect(day.slots[i]).toMatchObject({
+    movementId: s.movement_id, fixed: true, sets: s.sets, amount: s.reps, targetRpe: s.target_rpe,
+  }));
+}
+
 test('halt protects every day', () => {
   const result = reviewProgramming(inputFor({}, { flawReport: { globalGuardrail: { halt: true } } }), { rules });
   expect(result.days.length).toBeGreaterThan(0);
-  for (const day of result.days) expect(day.slots.every(s => s.fixed)).toBe(true);
+  for (const day of result.days) expectProtected(result, day);
 });
 
 test.each(['2026-12-01', '2027-01-02', '2027-03-12', '2027-01-19'])('protect only actual taper %s', competitionDate => {
@@ -78,7 +95,7 @@ test.each(['2026-12-01', '2027-01-02', '2027-03-12', '2027-01-19'])('protect onl
   if (competitionDate === '2027-01-19') {
     const taper = result.days.filter(d => d.week === 3);
     expect(taper.length).toBeGreaterThan(0);
-    expect(taper.every(day => day.slots.every(s => s.fixed))).toBe(true);
+    for (const day of taper) expectProtected(result, day);
   }
 });
 
@@ -211,4 +228,10 @@ test.each([true, false])('partial variation mapping cannot suppress hinge protec
   expect(weekRows(result.days, 1).filter(s => s.pattern === 'hinge').map(s => s.movementId))
     .toEqual([id('hinge'), 101]);
   expect(result.conflicts.join(' ')).toContain('protected exposure collision');
+});
+
+test('complete omission under a tight allowance is explicit', () => {
+  const result = reviewWeeklyWork(inputFor(), { rules, weeklySets: 1 });
+  expect(totals(result.days)).toEqual([1, 1, 1, 1]);
+  expect(result.conflicts.join(' ')).toContain('no exposure within constraints');
 });
