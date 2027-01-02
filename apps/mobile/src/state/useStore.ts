@@ -3415,6 +3415,26 @@ interface PendingProgramCreation {
 }
 
 const CURRENT_PLAN_ERROR = 'Archive the current block or program before creating another.';
+const BLOCK_NOT_READY = 'The current block is not ready to continue.';
+class StaleBlockError extends Error {}
+
+// Check inside the write transaction. A pause block has no program link,
+// so validate the active block and the active program independently.
+function requireVisibleBlock(d: DB, blockId: number | null, programId?: number): void {
+  const blocks = rowsOf<{ block_id: number }>(d.executeSync(
+    "SELECT block_id FROM training_block WHERE status = 'active'",
+  ));
+  if (blockId === null ? blocks.length !== 0 : blocks.length !== 1 || blocks[0]?.block_id !== blockId) {
+    throw new StaleBlockError(programId === undefined ? CURRENT_PLAN_ERROR : BLOCK_NOT_READY);
+  }
+  if (programId !== undefined) {
+    const active = rowsOf<{ program_id: number }>(d.executeSync(
+      "SELECT program_id FROM training_program WHERE status = 'active'",
+    ))[0];
+    if (active?.program_id !== programId) throw new StaleBlockError(BLOCK_NOT_READY);
+  }
+}
+
 let pendingProgramCreation: PendingProgramCreation | null = null;
 
 interface PendingProgramContinuation {
@@ -4382,6 +4402,20 @@ export const useStore = create<KineticsStore>()((set, get) => {
       ...(nextRunner !== null ? runnerSelection(nextRunner) : {}),
     });
     return true;
+  };
+  const resyncRefusedPlan = (includeBlock: boolean): void => {
+    const refusal = get().error;
+    const reads = includeBlock ? [get().refreshProgram, get().refreshBlock] : [get().refreshProgram];
+    for (const read of reads) {
+      try { read(); } catch (e) {
+        // Recover each part independently without masking the refusal.
+        if (refusal === null) throw e;
+      }
+    }
+  };
+  const reportBlockFailure = (e: unknown): void => {
+    set({ error: e instanceof Error ? e.message : String(e) });
+    if (e instanceof StaleBlockError) resyncRefusedPlan(true);
   };
   const syncDay = (today: string): void => {
     // Yesterday's reports and niggles expire, and the trailing-week vector can
@@ -6267,17 +6301,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       set({ error: null });
       get().generateNewBlock(input.schemaType);
       // A refused save may have found a block that the screen missed.
-      if (!pendingProgramCreation.committed) {
-        const refusal = get().error;
-        const reads = refusal === CURRENT_PLAN_ERROR
-          ? [get().refreshProgram, get().refreshBlock] : [get().refreshProgram];
-        for (const read of reads) {
-          try { read(); } catch (e) {
-            // Recover each part independently without masking the refusal.
-            if (refusal === null) throw e;
-          }
-        }
-      }
+      if (!pendingProgramCreation.committed) resyncRefusedPlan(get().error === CURRENT_PLAN_ERROR);
       return pendingProgramCreation?.committed ?? false;
     } catch (e) {
       // Keep a persistent read error in the store without undoing save success.
@@ -6298,6 +6322,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
 
   generateNewBlock: (schemaType = 'LINEAR') => {
     const { profile: storedProfile, movements, status, vector } = get();
+    const visibleBlockId = get().block?.blockId ?? null;
     const pendingFrequency = pendingProgramCreation?.preview.days.length
       ?? pendingProgramContinuation?.weeklyFrequency;
     const pendingObjective = pendingProgramCreation?.preview.objective
@@ -6473,6 +6498,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
         }
       }
       if (pendingProgramContinuation !== null) {
+        requireVisibleBlock(d, pendingProgramContinuation.outgoingBlockId, pendingProgramContinuation.programId);
         updateTrainingProgramEndDate(d, pendingProgramContinuation.programId,
           pendingProgramContinuation.plannedEndDate, Date.now());
       } else if (programDraft === null) {
@@ -6481,7 +6507,8 @@ export const useStore = create<KineticsStore>()((set, get) => {
         const current = rowsOf<{ active: number }>(d.executeSync(
           "SELECT EXISTS(SELECT 1 FROM training_program WHERE status = 'active') AS active",
         ))[0];
-        if (Number(current?.active) !== 0) throw new Error(reviewRequired);
+        if (Number(current?.active) !== 0) throw new StaleBlockError(reviewRequired);
+        requireVisibleBlock(d, visibleBlockId);
       }
       if (programDraft === null) archiveActiveTrainingBlock(d);
       d.executeSync(
@@ -6551,7 +6578,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       d.executeSync('COMMIT');
     } catch (e) {
       d.executeSync('ROLLBACK');
-      set({ error: e instanceof Error ? e.message : String(e) });
+      reportBlockFailure(e);
       return;
     }
     if (pendingProgramCreation !== null) pendingProgramCreation.committed = true;
@@ -7149,20 +7176,21 @@ export const useStore = create<KineticsStore>()((set, get) => {
     }
     if (current === null || block === null || current.status !== 'active'
         || localToday() <= addDaysIso(block.startDate, 27)) {
-      set({ error: 'The current block is not ready to continue.' });
+      set({ error: BLOCK_NOT_READY });
       return;
     }
     const d = getDb();
     if (current.currentSequenceIndex >= current.plannedBlockCount) {
       d.executeSync('BEGIN');
       try {
+        requireVisibleBlock(d, block.blockId, current.programId);
         d.executeSync("UPDATE training_block SET status = 'archived' WHERE block_id = ?", [block.blockId]);
         d.executeSync("UPDATE training_program SET status = 'review_due', updated_at_ms = ? WHERE program_id = ?",
           [Date.now(), current.programId]);
         d.executeSync('COMMIT');
       } catch (e) {
         d.executeSync('ROLLBACK');
-        set({ error: e instanceof Error ? e.message : String(e) });
+        reportBlockFailure(e);
         return;
       }
       // The non-terminal path below clears `error` before generating; this one

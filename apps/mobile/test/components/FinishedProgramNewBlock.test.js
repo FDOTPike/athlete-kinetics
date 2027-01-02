@@ -168,6 +168,48 @@ test('a standalone block can still be replaced when there is no current program'
   expect(programs().map((p) => p.status)).toEqual(['archived']);
 });
 
+test.each([false, true])('continuing twice after a missed refresh keeps the new block (pause = %s)', (paused) => {
+  expect(state().createTrainingProgram({ ...INPUT, horizon: { kind: 'weeks', blockCount: 3 } })).toBe(true);
+  const outgoing = state().block.blockId;
+  mockDriver.raw.prepare('UPDATE training_block SET start_date = ? WHERE block_id = ?').run(addDaysIso(state().today, -28), outgoing);
+  state().refreshBlock();
+  if (paused) state().beginSuspension('life', Date.now());
+  const { refreshBlock } = state();
+  useStore.setState({ refreshBlock: () => { throw new Error('missed continuation'); } });
+  try { expect(() => state().continueTrainingProgram()).toThrow('missed continuation'); } finally { useStore.setState({ refreshBlock }); }
+  const snapshot = () => ({
+    blocks: rows('SELECT block_id, status FROM training_block ORDER BY block_id'),
+    program: rows('SELECT * FROM training_program ORDER BY program_id'),
+    links: rows('SELECT * FROM training_block_program ORDER BY block_id'),
+    pause: rows('SELECT * FROM block_suspension_origin ORDER BY block_id'),
+  });
+  const before = snapshot();
+  const active = before.blocks.find((b) => b.status === 'active').block_id;
+  expect(active).not.toBe(outgoing);
+  expect(state().block.blockId).toBe(outgoing);
+  expect(before.pause.some((p) => p.block_id === active)).toBe(paused);
+  state().continueTrainingProgram();
+  expect(snapshot()).toEqual(before);
+  expect(state().error).toBe('The current block is not ready to continue.');
+  expect(state().block.blockId).toBe(active);
+  expect(state().program.currentSequenceIndex).toBe(paused ? 1 : 2);
+});
+
+test('a missed standalone refresh never authorizes replacement of an unseen block', () => {
+  state().archiveTrainingProgram();
+  state().generateNewBlock();
+  const { refreshBlock } = state();
+  useStore.setState({ refreshBlock: () => { throw new Error('missed replacement'); } });
+  try { expect(() => state().generateNewBlock()).toThrow('missed replacement'); } finally { useStore.setState({ refreshBlock }); }
+  const blocks = () => rows('SELECT block_id, status FROM training_block ORDER BY block_id');
+  const before = blocks();
+  const active = before.find((b) => b.status === 'active').block_id;
+  expect(state().block.blockId).not.toBe(active);
+  state().generateNewBlock();
+  expect(blocks()).toEqual(before);
+  expect(state().block.blockId).toBe(active);
+});
+
 test('the form Plan opens for a finished program can be saved', () => {
   const onComplete = jest.fn();
   const view = render(<ProgramSetupScreen onComplete={onComplete} onCancel={jest.fn()} />);
