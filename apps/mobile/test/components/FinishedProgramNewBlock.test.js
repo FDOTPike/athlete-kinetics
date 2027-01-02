@@ -383,10 +383,65 @@ test.each(['none', 'write', 'once', 'persistent'])('saving future preferences cl
   expect(repeatedWrites).toEqual([]);
   if (fault === 'persistent') expect(state().error).toBe('read unavailable');
   else if (saved) expect(state().error).toBeNull();
-  if (fault !== 'persistent') expect(state().program.plannedBlockCount).toBe(count);
+  expect(state().program.plannedBlockCount).toBe(count);
   view.unmount();
   state().refreshProgram();
   expect(state().program.plannedBlockCount).toBe(count);
+});
+
+test.each([false, true])('a later horizon edit keeps committed overrides after both reads fail (paused = %s)', (paused) => {
+  if (paused) state().beginSuspension('injury', Date.now());
+  const preferences = (sets, reps, targetRpe) => ({
+    ...INPUT, slotOverrides: [{ dayIndex: 1, slotIndex: 1, sets, reps, targetRpe }],
+  });
+  expect(state().createTrainingProgram(preferences(4, 8, 7))).toBe(true);
+  const id = state().program.programId;
+  const savedSlot = () => rows(
+    'SELECT sets, reps, target_rpe FROM training_program_slot_override WHERE program_id = ?', id,
+  );
+  const { refreshProgram } = state();
+  const fail = jest.fn(() => { throw new Error('post-save program read failed'); });
+  useStore.setState({ refreshProgram: fail });
+  try {
+    expect(state().updateProgramPreferences(preferences(2, 5, 6))).toBe(true);
+  } finally {
+    useStore.setState({ refreshProgram });
+  }
+  expect(fail).toHaveBeenCalledTimes(2);
+  expect(savedSlot()).toEqual([{ sets: 2, reps: 5, target_rpe: 6 }]);
+
+  const view = render(<BlockScreen />);
+  fireEvent.press(view.getByText(state().vector === null ? 'Manage program' : 'Change future blocks'));
+  fireEvent.press(view.getByText('8 wk'));
+  fireEvent.press(view.getByText('Save future preferences'));
+  expect(view.queryByText('Save future preferences')).toBeNull();
+  view.unmount();
+  state().refreshProgram();
+  expect(state().program).toMatchObject({ programId: id, plannedBlockCount: 2 });
+  expect(savedSlot()).toEqual([{ sets: 2, reps: 5, target_rpe: 6 }]);
+});
+
+test('an unreadable edited program before commit rolls the edit back', () => {
+  expect(state().createTrainingProgram(INPUT)).toBe(true);
+  const previous = state().program;
+  const original = mockDriver.executeSync.bind(mockDriver);
+  let wrote = false;
+  const spy = jest.spyOn(mockDriver, 'executeSync').mockImplementation((sql, params) => {
+    if (/UPDATE training_program SET horizon_kind/.test(sql)) wrote = true;
+    if (wrote && /^\s*SELECT\b/.test(sql) && /FROM training_program_slot_override/.test(sql)) throw new Error('override read failed');
+    return original(sql, params);
+  });
+  try {
+    expect(state().updateProgramPreferences({ ...INPUT, horizon: { kind: 'weeks', blockCount: 2 } })).toBe(false);
+    expect(state().error).toBe('override read failed');
+    expect(spy.mock.calls.filter(([sql]) => sql === 'ROLLBACK')).toHaveLength(1);
+    expect(spy.mock.calls.some(([sql]) => sql === 'COMMIT')).toBe(false);
+    expect(state().program).toEqual(previous);
+  } finally {
+    spy.mockRestore();
+  }
+  state().refreshProgram();
+  expect(state().program).toEqual(previous);
 });
 
 test('a failed sport read during a paused dated edit cannot repeat the save or block the program refresh', () => {

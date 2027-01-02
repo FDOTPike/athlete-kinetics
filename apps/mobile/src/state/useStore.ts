@@ -4424,6 +4424,98 @@ export const useStore = create<KineticsStore>()((set, get) => {
       }
     }
   };
+  const readCurrentProgram = (d: DB): TrainingProgram | null => {
+    const row = rowsOf<{
+      program_id: number; objective: string; start_date: string; horizon_kind: 'weeks' | 'date';
+      requested_review_date: string | null; planned_end_date: string; planned_block_count: number;
+      starting_macro_block_index: number; schema_type: SchemaType;
+      status: 'active' | 'review_due' | 'archived'; current_sequence_index: number;
+    }>(d.executeSync(
+      `SELECT tp.*, COALESCE(MAX(CASE WHEN NOT EXISTS (
+             SELECT 1 FROM block_suspension_origin bso WHERE bso.block_id = tbp.block_id
+           ) THEN tbp.sequence_index END), 0) AS current_sequence_index
+         FROM training_program tp
+         LEFT JOIN training_block_program tbp ON tbp.program_id = tp.program_id
+        WHERE tp.status IN ('active','review_due')
+        GROUP BY tp.program_id
+        ORDER BY tp.program_id DESC LIMIT 1`,
+    ))[0];
+    if (row === undefined) return null;
+    const days = rowsOf<{ day_index: number; focus: string }>(d.executeSync(
+      `SELECT tpd.day_index, COALESCE(tpdfe.focus, tpd.focus) AS focus
+         FROM training_program_day tpd
+         LEFT JOIN training_program_day_focus_ext tpdfe
+           ON tpdfe.program_id = tpd.program_id AND tpdfe.day_index = tpd.day_index
+        WHERE tpd.program_id = ? ORDER BY tpd.day_index`,
+      [row.program_id],
+    )).map((day) => ({ dayIndex: day.day_index, focus: day.focus }));
+    const movementPreferences = rowsOf<{
+      day_index: number; slot_index: number; pattern: MovementPattern; movement_id: number;
+    }>(d.executeSync(
+      `SELECT day_index, slot_index, pattern, movement_id
+         FROM training_program_movement_preference
+        WHERE program_id = ? ORDER BY day_index, slot_index`,
+      [row.program_id],
+    )).map((preference) => ({
+      dayIndex: preference.day_index, slotIndex: preference.slot_index,
+      pattern: preference.pattern, movementId: preference.movement_id,
+    }));
+    const scheduleModeRow = rowsOf<{ mode: ProgramScheduleMode }>(d.executeSync(
+      'SELECT mode FROM training_program_schedule_mode WHERE program_id = ?',
+      [row.program_id],
+    ))[0];
+    // Pre-078 legacy programs keep relative offset semantics unless explicitly updated.
+    const scheduleMode: ProgramScheduleMode = scheduleModeRow?.mode ?? 'relative_day_index';
+    const slotOverrides = rowsOf<{
+      day_index: number; slot_index: number; sets: number | null; reps: number | null; target_rpe: number | null;
+    }>(d.executeSync(
+      `SELECT day_index, slot_index, sets, reps, target_rpe
+         FROM training_program_slot_override
+        WHERE program_id = ? ORDER BY day_index, slot_index`,
+      [row.program_id],
+    )).map((ov) => ({
+      dayIndex: ov.day_index,
+      slotIndex: ov.slot_index,
+      ...(ov.sets !== null ? { sets: ov.sets } : {}),
+      ...(ov.reps !== null ? { reps: ov.reps } : {}),
+      ...(ov.target_rpe !== null ? { targetRpe: ov.target_rpe } : {}),
+    }));
+    const routineAssignmentRows = rowsOf<{
+      day_index: number; routine_template_id: number; routine_day_index: number; routine_name: string;
+    }>(d.executeSync(
+      `SELECT tpdr.day_index, tpdr.routine_template_id, tpdr.routine_day_index, rt.name AS routine_name
+         FROM training_program_day_routine tpdr
+         JOIN routine_template rt ON rt.routine_template_id = tpdr.routine_template_id
+        WHERE tpdr.program_id = ? ORDER BY tpdr.day_index`,
+      [row.program_id],
+    ));
+    const routineByProgramDay = new Map(routineAssignmentRows.map((ra) => [
+      ra.day_index,
+      {
+        routineTemplateId: ra.routine_template_id,
+        routineDayIndex: ra.routine_day_index,
+        routineName: ra.routine_name,
+      },
+    ]));
+    const routineAssignments = routineAssignmentRows.map((ra) => ({
+      dayIndex: ra.day_index,
+      routineTemplateId: ra.routine_template_id,
+      routineDayIndex: ra.routine_day_index,
+    }));
+    const daysWithRoutines: TrainingProgramDay[] = days.map((day) => {
+      const assignment = routineByProgramDay.get(day.dayIndex);
+      return assignment === undefined ? day : { ...day, routineAssignment: assignment };
+    });
+    return {
+      programId: row.program_id, objective: row.objective as UserProfile['objective'], startDate: row.start_date,
+      horizonKind: row.horizon_kind, requestedReviewDate: row.requested_review_date,
+      plannedEndDate: row.planned_end_date, plannedBlockCount: row.planned_block_count,
+      startingMacroBlockIndex: row.starting_macro_block_index, schemaType: row.schema_type,
+      status: row.status, currentSequenceIndex: row.current_sequence_index,
+      scheduleMode, days: daysWithRoutines, movementPreferences, slotOverrides, routineAssignments,
+    };
+  };
+
   const reportBlockFailure = (e: unknown): void => {
     set({ error: e instanceof Error ? e.message : String(e) });
     if (e instanceof StaleBlockError) resyncRefusedPlan(true);
@@ -6956,99 +7048,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
   },
 
   refreshProgram: () => {
-    const d = getDb();
-    const row = rowsOf<{
-      program_id: number; objective: string; start_date: string; horizon_kind: 'weeks' | 'date';
-      requested_review_date: string | null; planned_end_date: string; planned_block_count: number;
-      starting_macro_block_index: number; schema_type: SchemaType;
-      status: 'active' | 'review_due' | 'archived'; current_sequence_index: number;
-    }>(d.executeSync(
-      `SELECT tp.*, COALESCE(MAX(CASE WHEN NOT EXISTS (
-             SELECT 1 FROM block_suspension_origin bso WHERE bso.block_id = tbp.block_id
-           ) THEN tbp.sequence_index END), 0) AS current_sequence_index
-         FROM training_program tp
-         LEFT JOIN training_block_program tbp ON tbp.program_id = tp.program_id
-        WHERE tp.status IN ('active','review_due')
-        GROUP BY tp.program_id
-        ORDER BY tp.program_id DESC LIMIT 1`,
-    ))[0];
-    if (row === undefined) {
-      set({ program: null });
-      return;
-    }
-    const days = rowsOf<{ day_index: number; focus: string }>(d.executeSync(
-      `SELECT tpd.day_index, COALESCE(tpdfe.focus, tpd.focus) AS focus
-         FROM training_program_day tpd
-         LEFT JOIN training_program_day_focus_ext tpdfe
-           ON tpdfe.program_id = tpd.program_id AND tpdfe.day_index = tpd.day_index
-        WHERE tpd.program_id = ? ORDER BY tpd.day_index`,
-      [row.program_id],
-    )).map((day) => ({ dayIndex: day.day_index, focus: day.focus }));
-    const movementPreferences = rowsOf<{
-      day_index: number; slot_index: number; pattern: MovementPattern; movement_id: number;
-    }>(d.executeSync(
-      `SELECT day_index, slot_index, pattern, movement_id
-         FROM training_program_movement_preference
-        WHERE program_id = ? ORDER BY day_index, slot_index`,
-      [row.program_id],
-    )).map((preference) => ({
-      dayIndex: preference.day_index, slotIndex: preference.slot_index,
-      pattern: preference.pattern, movementId: preference.movement_id,
-    }));
-    const scheduleModeRow = rowsOf<{ mode: ProgramScheduleMode }>(d.executeSync(
-      'SELECT mode FROM training_program_schedule_mode WHERE program_id = ?',
-      [row.program_id],
-    ))[0];
-    // Pre-078 legacy programs keep relative offset semantics unless explicitly updated.
-    const scheduleMode: ProgramScheduleMode = scheduleModeRow?.mode ?? 'relative_day_index';
-    const slotOverrides = rowsOf<{
-      day_index: number; slot_index: number; sets: number | null; reps: number | null; target_rpe: number | null;
-    }>(d.executeSync(
-      `SELECT day_index, slot_index, sets, reps, target_rpe
-         FROM training_program_slot_override
-        WHERE program_id = ? ORDER BY day_index, slot_index`,
-      [row.program_id],
-    )).map((ov) => ({
-      dayIndex: ov.day_index,
-      slotIndex: ov.slot_index,
-      ...(ov.sets !== null ? { sets: ov.sets } : {}),
-      ...(ov.reps !== null ? { reps: ov.reps } : {}),
-      ...(ov.target_rpe !== null ? { targetRpe: ov.target_rpe } : {}),
-    }));
-    const routineAssignmentRows = rowsOf<{
-      day_index: number; routine_template_id: number; routine_day_index: number; routine_name: string;
-    }>(d.executeSync(
-      `SELECT tpdr.day_index, tpdr.routine_template_id, tpdr.routine_day_index, rt.name AS routine_name
-         FROM training_program_day_routine tpdr
-         JOIN routine_template rt ON rt.routine_template_id = tpdr.routine_template_id
-        WHERE tpdr.program_id = ? ORDER BY tpdr.day_index`,
-      [row.program_id],
-    ));
-    const routineByProgramDay = new Map(routineAssignmentRows.map((ra) => [
-      ra.day_index,
-      {
-        routineTemplateId: ra.routine_template_id,
-        routineDayIndex: ra.routine_day_index,
-        routineName: ra.routine_name,
-      },
-    ]));
-    const routineAssignments = routineAssignmentRows.map((ra) => ({
-      dayIndex: ra.day_index,
-      routineTemplateId: ra.routine_template_id,
-      routineDayIndex: ra.routine_day_index,
-    }));
-    const daysWithRoutines: TrainingProgramDay[] = days.map((day) => {
-      const assignment = routineByProgramDay.get(day.dayIndex);
-      return assignment === undefined ? day : { ...day, routineAssignment: assignment };
-    });
-    set({ program: {
-      programId: row.program_id, objective: row.objective as UserProfile['objective'], startDate: row.start_date,
-      horizonKind: row.horizon_kind, requestedReviewDate: row.requested_review_date,
-      plannedEndDate: row.planned_end_date, plannedBlockCount: row.planned_block_count,
-      startingMacroBlockIndex: row.starting_macro_block_index, schemaType: row.schema_type,
-      status: row.status, currentSequenceIndex: row.current_sequence_index,
-      scheduleMode, days: daysWithRoutines, movementPreferences, slotOverrides, routineAssignments,
-    } });
+    set({ program: readCurrentProgram(getDb()) });
   },
 
   updateProgramPreferences: (input) => {
@@ -7079,6 +7079,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       const d = getDb();
       const now = Date.now();
       const sportOnEdit = readSportProfile(d);
+      let savedProgram: TrainingProgram | null;
       d.executeSync('BEGIN');
       try {
         d.executeSync(
@@ -7129,6 +7130,12 @@ export const useStore = create<KineticsStore>()((set, get) => {
           'UPDATE athlete_profile SET weekly_frequency = ?, session_duration_cap_min = ?, base_rpe_cap = ?, updated_at_ms = ? WHERE profile_id = 1',
           [preview.days.length, nextCapMin, nextBaseRpeCap, now],
         );
+        // Read our own writes while a failed read can still roll them back.
+        // If both later refreshes fail, reopening the form must use this edit.
+        savedProgram = readCurrentProgram(d);
+        if (savedProgram?.programId !== current.programId || savedProgram.status !== 'active') {
+          throw new StaleBlockError(BLOCK_NOT_READY);
+        }
         d.executeSync('COMMIT');
         committed = true;
       } catch (e) {
@@ -7136,6 +7143,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
         throw e;
       }
       set({
+        program: savedProgram,
         profile: {
           ...get().profile,
           weekly_frequency: preview.days.length,
