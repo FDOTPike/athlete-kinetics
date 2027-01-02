@@ -29,7 +29,7 @@ export interface Decision {
   readonly date: string;
   readonly movementId: number;
   readonly evidence: Outcome;
-  readonly action: 'hold' | 'review' | 'reps' | 'effort' | 'deload' | 'protected';
+  readonly action: 'hold' | 'review' | 'reps' | 'effort' | 'load' | 'deload' | 'protected';
 }
 
 function outcome(
@@ -184,14 +184,24 @@ function replay(
         if ((objective === 'hypertrophy' || objective === 'endurance') && s.amount > ref.amount) {
           amount = nextStep(s, 'amount', ref.amount, day.week);
           action = 'reps';
-        } else if ((objective === 'strength' || objective === 'gpp' || objective === 'hybrid')
-          && s.targetRpe > ref.targetRpe && amount === ref.amount) {
+        } else if (objective === 'strength' && amount < ref.amount
+          && s.maxLoadFraction! > ref.maxLoadFraction!) {
+          // The scheme trades reps for load. Keep effort flat and release
+          // only the next offered load ceiling, never an automatic weight.
+          action = 'load';
+        } else if (objective !== 'power' && objective !== 'rehab'
+          && s.targetRpe > ref.targetRpe && s.amount === ref.amount) {
           targetRpe = nextStep(s, 'targetRpe', ref.targetRpe, day.week);
           action = 'effort';
         }
       }
+      const loadSteps = action === 'load' ? plan.days.filter(d => d.week <= day.week && !d.deload)
+        .flatMap(d => d.slots).filter(row => role(row) === role(s))
+        .map(row => Math.min(row.maxLoadFraction!, targetPct(row.amount, targetRpe)))
+        .filter(load => load > ref.maxLoadFraction!) : [];
+      if (action === 'load' && loadSteps.length === 0) action = 'hold';
       const maxLoadFraction = Math.min(s.maxLoadFraction!, targetPct(amount, targetRpe),
-        action === 'effort' ? 1 : ref.maxLoadFraction!);
+        action === 'load' ? Math.min(...loadSteps) : action === 'effort' ? 1 : ref.maxLoadFraction!);
       const revised = { ...s, amount, sets, targetRpe, maxLoadFraction };
       slots.push(revised);
       record(action);

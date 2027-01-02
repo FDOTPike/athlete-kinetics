@@ -55,6 +55,18 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
   const baseline = generateBlock(input);
   const conflicts: string[] = [];
   const movements = new Map(input.movements.map(m => [m.movement_id, m]));
+  // Isolate the L2 / #219 conflict without reimplementing the strength
+  // schedule or silently classifying an undeclared implement. Only compare
+  // identical placements. The control is never used as the saved plan.
+  const nonBodyweightChain = input.movements.some(m =>
+    m.progressionGroup !== undefined && !isPurelyBodyweight(m));
+  const control = nonBodyweightChain && input.profile.objective === 'strength'
+    ? generateBlock({
+        ...input,
+        movements: input.movements.map(m => isPurelyBodyweight(m)
+          ? m : { ...m, progressionGroup: undefined, chainAdvancementReps: undefined }),
+      })
+    : null;
   const daysByIndex = new Map(input.programDays?.map(d => [d.day_index, d]));
   // Match the generator's open-left, closed-right competition week.
   const taper = (day: PlannedSessionPlan): boolean => {
@@ -80,6 +92,13 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
       || timed !== undefined || rounds;
     const dose = { sets: slot.sets, reps: slot.reps, targetRpe: slot.target_rpe };
     const chain = movement.progressionGroup !== undefined;
+    if (chain && !isPurelyBodyweight(movement) && control && day.phase !== 'deload') {
+      const peer = control.sessions.find(d => d.session_date === day.session_date)
+        ?.slots.find(s => s.slot_index === slot.slot_index && s.movement_id === slot.movement_id);
+      if (peer && peer.reps !== slot.reps) {
+        conflicts.push(`${day.session_date}/${slot.slot_index}: ladder changes ${peer.reps} reps to ${slot.reps}`);
+      }
+    }
     const perSide = !fixed && !chain && rule?.perSide === true;
     if ((fixed || chain) && rule?.perSide) {
       conflicts.push(`${day.session_date}/${slot.slot_index}: protected dose has unresolved per-side units`);

@@ -78,7 +78,13 @@ export function reviewWeeklyWork(input: BlockInput, options: WeeklyOptions): Pro
   for (const week of new Set(days.map(d => d.week))) {
     const rows = days.filter(d => d.week === week).flatMap(d => entries.get(d.date)!);
     const remaining = new Map(options.patternSets);
-    let available = ceiling;
+    const recoveryWeek = days.some(d => d.week === week && d.deload && !d.taper);
+    // Apply the generator's rounded-up half-set convention to what actually
+    // fit in the preceding week. Never trim protected work or a meet taper.
+    const preceding = days.filter(d => d.week === week - 1)
+      .reduce((sum, d) => sum + (totals.get(d.date) ?? 0), 0);
+    let available = recoveryWeek && !plan.baseline.recovery
+      ? Math.min(ceiling, Math.ceil(preceding / 2)) : ceiling;
     const spend = (e: Entry, n: number) => {
       available -= n;
       const left = remaining.get(e.slot.pattern);
@@ -88,27 +94,45 @@ export function reviewWeeklyWork(input: BlockInput, options: WeeklyOptions): Pro
     if (available < 0 || [...remaining.values()].some(n => n < 0)) {
       conflicts.push(`Week ${week}: protected work exceeds allowance`);
     }
-    // Give feasible days a first set before filling existing slots. Every pass
+    const seen = new Set(rows.filter(e => e.assigned).map(e => e.slot.movementId));
+    // Cover each selected movement before repeating it, then give feasible
+    // days a first set before filling existing slots. Every pass
     // spends a set or terminates. Break ties in chronological and slot order.
     while (available > 0) {
       let next: Entry | undefined;
       for (const e of rows) {
         if (e.assigned >= e.slot.sets || (!e.assigned && neighbours(e))
           || (remaining.get(e.slot.pattern) ?? 1) <= 0) continue;
+        if (next && seen.has(e.slot.movementId) !== seen.has(next.slot.movementId)) {
+          if (!seen.has(e.slot.movementId)) next = e;
+          continue;
+        }
         if (!next || e.assigned < next.assigned
           || (e.assigned === next.assigned && (totals.get(e.date) ?? 0) < (totals.get(next.date) ?? 0))) next = e;
       }
       if (!next) break;
+      seen.add(next.slot.movementId);
       reserve(next, 1);
       spend(next, 1);
     }
-    const delivered = new Set(rows.filter(e => e.assigned > 0).map(e => e.slot.movementId));
     for (const id of new Set(rows.map(e => e.slot.movementId))) {
-      if (!delivered.has(id)) conflicts.push(`Week ${week}/${id}: no exposure within constraints`);
+      if (!seen.has(id)) conflicts.push(`Week ${week}/${id}: no exposure within constraints`);
     }
     // Introductory frequency and set reductions cannot both expire into a spike.
     if (week === 1 && input.longitudinalControl?.introductoryWeek1) {
       ceiling = Math.min(ceiling, ceiling - available);
+    }
+  }
+  // Variations with no shared family may still impose consecutive work.
+  // Report that uncertainty without inventing a new movement classification.
+  for (const [date, list] of entries) {
+    const yesterday = entries.get(addDaysIso(date, -1)) ?? [];
+    for (const e of list) {
+      if (!e.assigned || !e.keys.length) continue;
+      if (yesterday.some(other => other.assigned && other.keys.length
+        && other.slot.pattern === e.slot.pattern && other.slot.movementId !== e.slot.movementId)) {
+        conflicts.push(`${date}: adjacent ${e.slot.pattern} variants need review`);
+      }
     }
   }
   return {
