@@ -403,6 +403,27 @@ test('a rep override cannot convert time to repetitions during deload', () => {
   expect(result.conflicts.join(' ')).toContain('protected deload needs review');
 });
 
+test.each([
+  [2, 8, 7, false],
+  [3, 13, 14, true],
+  [4, 18, 14, false],
+])('count the real work in a protected hinge with %i sets', (sets, before, after, flag) => {
+  const input = singleDay('strength', {
+    programDays: [{ day_index: 1, focus: 'lower', slot_overrides: [{ slot_index: 2, sets }] }],
+  });
+  input.profile.equipment_inventory = ['barbell', 'bench', 'squat_rack'];
+  movement(input, 'hinge').required = ['barbell'];
+  const result = reviewProgression(input, { rules: new Map(), weeklySets: 90 }, []);
+  const [work, deload] = result.days.slice(2).map(d => d.slots.find(s => s.pattern === 'hinge'));
+  expect(work).toMatchObject({ fixed: true, amount: 3, sets, backOff: { sets: sets - 1, reps: 5 } });
+  expect(work.amount + work.backOff.sets * work.backOff.reps).toBe(before);
+  expect(deload.backOff).toBeUndefined();
+  expect(deload.sets * deload.amount).toBe(after);
+  const issues = result.conflicts.filter(c => c.includes('/' + id('hinge') + '/'));
+  expect(issues.some(c => c.includes('protected deload needs review'))).toBe(flag);
+  expect(issues.some(c => c.includes('no reduction in work'))).toBe(flag);
+});
+
 test('a working ceiling of one cannot double the deload sets', () => {
   const input = singleDay('rehab', { longitudinalControl: { patternMrvSets: { squat: 1 } } });
   const result = reviewProgression(input, settings, []);

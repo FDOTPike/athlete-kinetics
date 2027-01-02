@@ -54,6 +54,14 @@ const exposure = (d: ReviewDay, s: ReviewSlot) => role(s) + '/' + isoWeekdayOfIs
 const count = (days: readonly ReviewDay[], week: number, s: ReviewSlot) =>
   days.filter(d => d.week === week).flatMap(d => d.slots).filter(row => key(row) === key(s)).length;
 
+// Total sets already include back-offs. Retain at least the top set if a
+// ceiling trimmed the slot, matching the session duration calculation.
+function workInUnit(slot: ReviewSlot): number {
+  if (!slot.backOff || slot.sets <= 1) return slot.sets * slot.amount;
+  const backOffSets = Math.min(slot.backOff.sets, slot.sets - 1);
+  return (slot.sets - backOffSets) * slot.amount + backOffSets * slot.backOff.reps;
+}
+
 export interface ProgressionOptions extends WeeklyOptions {
   /** Preserve evidence and negative signals without releasing a higher target. */
   readonly holdAdvancement?: boolean;
@@ -172,7 +180,7 @@ function replay(
           conflicts.push(`${day.date}/${k}: protected increase needs review`);
         }
         if (day.deload && !day.taper && last
-          && (s.amount * s.sets >= last.slot.amount * last.slot.sets || s.targetRpe > last.slot.targetRpe)) {
+          && (workInUnit(s) >= workInUnit(last.slot) || s.targetRpe > last.slot.targetRpe)) {
           conflicts.push(`${day.date}/${k}: protected deload needs review`);
         }
         if (!day.deload) previous.set(k, { date: day.date, slot: s });
@@ -231,7 +239,7 @@ function replay(
   for (const week of new Set(days.filter(d => d.deload && !d.taper).map(d => d.week))) {
     const rows = (w: number) => days.filter(d => d.week === w).flatMap(d => d.slots);
     for (const k of new Set(rows(week).map(key))) {
-      const total = (w: number) => rows(w).filter(s => key(s) === k).reduce((n, s) => n + s.sets * s.amount, 0);
+      const total = (w: number) => rows(w).filter(s => key(s) === k).reduce((n, s) => n + workInUnit(s), 0);
       if (total(week) >= total(week - 1)) conflicts.push(`Week ${week}/${k}: no reduction in work`);
     }
   }
