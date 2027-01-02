@@ -1438,41 +1438,33 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
       && !inspectXcodeTargetSettings(duplicateLibcxxPbx).appLdFlagsOk,
   );
   const hasCompatibilityViewportRevealReach = (src) => {
-    const code = stripSwiftComments(src);
-    const upMatch = code.match(/while\s+!el\.isHittable\s*&&\s*tries\s*<\s*(\d+)\s*\{\s*app\.swipeUp\(velocity:\s*\.slow\);\s*tries\s*\+=\s*1\s*\}/);
-    const downMatch = code.match(/while\s+!el\.isHittable\s*&&\s*tries\s*<\s*(\d+)\s*\{\s*app\.swipeDown\(velocity:\s*\.slow\);\s*tries\s*\+=\s*1\s*\}/);
-    const between = upMatch && downMatch && upMatch.index < downMatch.index
-      ? code.slice(upMatch.index + upMatch[0].length, downMatch.index)
-      : '';
-    const hasResetBetweenLoops = /\btries\s*=\s*0\b/.test(between);
-    return upMatch !== null
-      && downMatch !== null
-      && hasResetBetweenLoops
-      && Number(upMatch[1]) >= 30
-      && Number(downMatch[1]) >= 45
-      && !code.includes('scrollViews');
+    // #362 and Xcode 27 job 164946249179. A hit on the last upward swipe
+    // must also stop the search. No extra hit test between the two loops.
+    const code = stripSwiftComments(src).replace(/\s+/g, ' ');
+    const search = [
+      'var hittable = el.isHittable var tries = 0',
+      'while !hittable && tries < 30 { app.swipeUp(velocity: .slow) tries += 1 hittable = el.isHittable }',
+      'tries = 0',
+      'while !hittable && tries < 45 { app.swipeDown(velocity: .slow) tries += 1 hittable = el.isHittable }',
+      'if !hittable && !el.isHittable { XCTFail(',
+    ].join(' ');
+    return code.includes(search) && !code.includes('scrollViews');
   };
   check(
-    'reveal() swipes at least 30 slow ups, resets tries = 0, then swipes at least 45 slow downs to reach controls in a 375x667 viewport (#362)',
+    'reveal() stops on the first hit and allows 30 slow ups then 45 slow downs for the 375x667 viewport (#362)',
     hasCompatibilityViewportRevealReach(reveal),
   );
-  const shortReveal = [
-    'while !el.isHittable && tries < 15 { app.swipeUp(velocity: .slow); tries += 1 }',
-    'tries = 0',
-    'while !el.isHittable && tries < 30 { app.swipeDown(velocity: .slow); tries += 1 }',
-  ].join('\n');
-  check(
-    'falsifier: 15-swipe reveal() fails the 375x667 viewport reach contract',
-    !hasCompatibilityViewportRevealReach(shortReveal),
-  );
-  const noResetReveal = [
-    'while !el.isHittable && tries < 30 { app.swipeUp(velocity: .slow); tries += 1 }',
-    'while !el.isHittable && tries < 45 { app.swipeDown(velocity: .slow); tries += 1 }',
-  ].join('\n');
-  check(
-    'falsifier: omitting tries = 0 reset between reveal() swipe loops fails the 375x667 viewport reach contract',
-    !hasCompatibilityViewportRevealReach(noResetReveal),
-  );
+  for (const [fault, from, to] of [
+    ['short upward search', 'tries < 30', 'tries < 15'],
+    ['short downward search', 'tries < 45', 'tries < 30'],
+    ['missing reset', '\n    tries = 0\n', '\n'],
+    ['second hit test between loops', '\n    tries = 0\n', '\n    tries = 0\n    hittable = el.isHittable\n'],
+    ['ignoring a hit on the final swipe', '!hittable && !el.isHittable', '!el.isHittable'],
+    ['missing failure on exhaustion', 'XCTFail(', 'log('],
+  ]) {
+    const broken = reveal.replace(from, to);
+    check('falsifier: reveal rejects ' + fault, broken !== reveal && !hasCompatibilityViewportRevealReach(broken));
+  }
   const dismissBody = suite.slice(suite.indexOf('private func dismissHealthAccessAlertIfShown('), suite.indexOf('// MARK: - tests'));
   const hasCompatibilityHealthAlertHandling = (src) => {
     const code = stripSwiftComments(src);
@@ -1589,9 +1581,11 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
       && preReveal.includes('"Coach mode,"')
       && /while\s+Date\(\)\s*</.test(preReveal)
       && preReveal.includes('pollCoachLabel(')
-      && preTap.includes('pollCoachLabel(')
-      && /\bif\s*\(?\s*(?!\s*!)[^!{}\n]*?\.hasSuffix\(\s*"collapsed"\s*\)\s*\)?\s*\{\s*coach\.tap\(\)/.test(tapBlock)
-      && /XCTAssertFalse\(\s*label\.hasSuffix\("collapsed"\)/.test(postSettled)
+      && preTap.includes('guard let preTapLabel = pollCoachLabel(timeout: 30,')
+      && preTap.includes('$0.hasSuffix(", collapsed") || $0.hasSuffix(", expanded")')
+      && /\}\) else \{\s*XCTFail\([^\n]*\)\s*return "<absent>"\s*\}/.test(preTap)
+      && /\bif\s+preTapLabel\.hasSuffix\(", collapsed"\)\s*\{\s*coach\.tap\(\)/.test(tapBlock)
+      && postSettled.includes('XCTAssertTrue(label.hasSuffix(", expanded"),')
       && !/\bcoach\.label\b|\.exists\b|waitForExistence|XCTWaiter|XCTNSPredicateExpectation/.test(code);
   };
   check(
@@ -1609,8 +1603,8 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     '}',
   ].join('\n');
   const negatedTapExpandCoach = expandCoachBody.replace(
-    '(preTapLabel ?? "").hasSuffix("collapsed")',
-    '!(preTapLabel ?? "").hasSuffix("collapsed")',
+    'if preTapLabel.hasSuffix(", collapsed")',
+    'if !preTapLabel.hasSuffix(", collapsed")',
   );
   check(
     'falsifier: unhardened expandCoachMode reading coach.label without pre-reveal polling or bringClear fails',
@@ -1619,6 +1613,18 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
   check(
     'falsifier: negated collapsed check gating coach.tap() fails the expandCoachMode contract',
     negatedTapExpandCoach !== expandCoachBody && !isHardenedExpandCoachMode(negatedTapExpandCoach),
+  );
+
+  const silentCoachMiss = expandCoachBody.replace('XCTFail("Coach mode state unavailable before tapping")', '');
+  check(
+    'falsifier: a missing pre-tap Coach state cannot silently skip the tap',
+    silentCoachMiss !== expandCoachBody && !isHardenedExpandCoachMode(silentCoachMiss),
+  );
+
+  const weakExpansion = expandCoachBody.replace('XCTAssertTrue(label.hasSuffix(", expanded")', 'XCTAssertFalse(label.hasSuffix(", collapsed")');
+  check(
+    'falsifier: Coach Mode must explicitly report expansion after the tap',
+    weakExpansion !== expandCoachBody && !isHardenedExpandCoachMode(weakExpansion),
   );
 
   const cancelFilesBody = suite.match(/private func cancelFilesSheet\([\s\S]*?\n  \}/)?.[0] ?? '';
