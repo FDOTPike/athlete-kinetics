@@ -288,9 +288,9 @@ export default function ProgramSetupScreen({
     } catch (error) {
       return { preview: null, error: error instanceof Error ? error.message : String(error) };
     }
-    // previewTrainingProgram reads the prior-experience list and profile.base_rpe_cap
-    // from the store at call time, so changes to either must redraw the preview (#211, #229).
-  }, [input, previewTrainingProgram, movementAvailabilityRevision, activePriorExperienceMovementIds, profile.base_rpe_cap]);
+    // The store supplies the active program's review anchor as well as prior experience
+    // and the RPE cap (#211, #229). A recovered program can change without a form edit.
+  }, [input, program, previewTrainingProgram, movementAvailabilityRevision, activePriorExperienceMovementIds, profile.base_rpe_cap]);
 
   const availableIdsByContext = useMemo(() => ({
     weight_room: new Set(getVerdicts('weight_room')

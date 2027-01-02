@@ -429,9 +429,15 @@ test.each([false, true])('a later horizon edit keeps committed overrides after b
   expect(savedSlot()).toEqual([{ sets: 2, reps: 5, target_rpe: 6 }]);
 });
 
-test.each([false, true])('a stale edit of a finished program refreshes Plan without writing (gated = %s)', (gated) => {
-  expect(state().createTrainingProgram(INPUT)).toBe(true);
+test.each([false, true].flatMap(gated => ['relative_day_index', 'iso_weekday'].map(mode => [gated, mode])))(
+  'a stale edit of a finished program refreshes Plan without writing (gated = %s, mode = %s)', (gated, scheduleMode) => {
+  // With iso_weekday the form input stays unchanged when editing turns into
+  // creation. The preview must still drop the old program's date anchor.
+  expect(state().createTrainingProgram({ ...INPUT, scheduleMode })).toBe(true);
   const id = state().program.programId;
+  mockDriver.raw.prepare('UPDATE training_program SET start_date = ?, planned_end_date = ? WHERE program_id = ?')
+    .run(addDaysIso(state().today, -28), state().today, id);
+  state().refreshProgram();
   mockDriver.raw.prepare('UPDATE training_block SET start_date = ? WHERE block_id = ?')
     .run(addDaysIso(state().today, -28), state().block.blockId);
   state().refreshBlock();
@@ -459,6 +465,8 @@ test.each([false, true])('a stale edit of a finished program refreshes Plan with
   } else {
     fireEvent.press(view.getByText('Set up a four-week block'));
   }
+  fireEvent.press(view.getByText('8 wk'));
+  expect(view.getByText(new RegExp('Normalized review boundary: ' + addDaysIso(state().today, 28)))).toBeTruthy();
   const execute = jest.spyOn(mockDriver, 'executeSync');
   try {
     fireEvent.press(view.getByText('Save future preferences'));
@@ -469,6 +477,7 @@ test.each([false, true])('a stale edit of a finished program refreshes Plan with
   expect(planRows()).toEqual(saved);
   expect(state().program).toMatchObject({ programId: id, status: 'review_due' });
   expect(view.queryByText('Save future preferences')).toBeNull();
+  expect(view.getByText(new RegExp('Normalized review boundary: ' + addDaysIso(state().today, 56)))).toBeTruthy();
   fireEvent.press(view.getByText('Cancel'));
   expect(view.getByText('Reassess goal')).toBeTruthy();
   view.unmount();
