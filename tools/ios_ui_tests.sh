@@ -69,6 +69,33 @@ xcrun simctl bootstatus "$UDID" -b
 ) > "$OUT/network-samples.log" 2>&1 &
 SAMPLER_PID=$!
 
+# SpringBoard refuses to open an app the simulator is still installing (run
+# 52046520201). No code of the app has run then, so the refusal says nothing
+# about the app. True for that refusal at a test's first launch, and nothing else.
+refused_while_installing() {
+  local log; log=$(cat "$1")
+  grep -q 'is installing or uninstalling, and cannot be launched' <<< "$log" && ! grep -q 'AKUI launch 2:' <<< "$log"
+}
+
+# Under pipefail a failed find may have already printed some paths. Never
+# present that partial count as complete or stop the remaining UI tests.
+count_crash_reports() {
+  local count
+  # Bash file tests cannot distinguish absence from denied traversal.
+  # lstat also keeps a dangling link distinct from a missing directory.
+  if [ ! -d "$1" ] && node -e '
+    try { require("node:fs").lstatSync(process.argv[1]); }
+    catch (e) { if (e.code === "ENOENT") process.exit(0); }
+    process.exit(1);
+  ' -- "$1" 2>/dev/null; then
+    echo 0
+  elif [ -d "$1" ] && count=$(find -H "$1" -type f -name 'AthleteKinetics*' -newer "$2" -print0 2>/dev/null | LC_ALL=C tr -cd '\000' | wc -c | tr -d '[:space:]'); then
+    echo "$count"
+  else
+    echo 'NOT VERIFIED — the search failed'
+  fi
+}
+
 FAILED=0
 for test in "${TESTS[@]}"; do
   # A fresh install per test: no state carries between tests.
@@ -83,11 +110,22 @@ for test in "${TESTS[@]}"; do
     > "$OUT/$test.system.log" 2>&1 &
   LOG_PID=$!
   # A failing test is reported once, by the annotator below (not the ERR trap).
+  run_ui_test() {
+    xcodebuild test-without-building -xctestrun "$XCTESTRUN" \
+      -destination "id=$UDID" -resultBundlePath "$OUT/$test.xcresult" \
+      -only-testing:"AthleteKineticsUITests/AthleteKineticsUITests/$test" \
+      > "$OUT/$test.log" 2>&1
+  }
   code=0
-  xcodebuild test-without-building -xctestrun "$XCTESTRUN" \
-    -destination "id=$UDID" -resultBundlePath "$OUT/$test.xcresult" \
-    -only-testing:"AthleteKineticsUITests/AthleteKineticsUITests/$test" \
-    > "$OUT/$test.log" 2>&1 || code=$?
+  run_ui_test || code=$?
+  # Once more, and only then: a crash or any other failed launch stands.
+  if [ "$code" -ne 0 ] && refused_while_installing "$OUT/$test.log"; then
+    echo "::warning title=ui $test launch::the simulator was still installing the app and refused to open it, so no code of the app ran; the test is run once more"
+    mv "$OUT/$test.log" "$OUT/$test.refused.log"
+    if [ -d "$OUT/$test.xcresult" ]; then mv "$OUT/$test.xcresult" "$OUT/$test.refused.xcresult"; fi
+    code=0
+    run_ui_test || code=$?
+  fi
   kill "$LOG_PID" >/dev/null 2>&1 || true
   echo "$test exit=$code"
   # test3 may accept that HealthKit never answered ONLY if the app's own trace
@@ -133,7 +171,7 @@ for test in "${TESTS[@]}"; do
   # "does not have a process ID" is either the simulator not launching the app or
   # the app ending at launch. The app's own log and any crash report tell which.
   if [ "$code" -ne 0 ] && grep -q 'does not have a process ID' "$OUT/$test.log"; then
-    CRASHES=$(find "$HOME/Library/Logs/DiagnosticReports" -name 'AthleteKinetics*' -newer "$OUT/simulator.json" 2>/dev/null | wc -l | tr -d ' ')
+    CRASHES=$(count_crash_reports "$HOME/Library/Logs/DiagnosticReports" "$OUT/simulator.json")
     { grep 'AthleteKinetics' "$OUT/$test.system.log" || true; } | tail -25 | cut -c1-200 > "$OUT/$test.launch-excerpt.txt"
     echo "::warning title=ui $test launch::crash reports since the simulator started: $CRASHES; the app's last system log lines: $(tr '\n' '~' < "$OUT/$test.launch-excerpt.txt" | cut -c1-5000)"
   fi

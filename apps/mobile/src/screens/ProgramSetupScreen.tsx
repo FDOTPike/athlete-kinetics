@@ -185,7 +185,7 @@ export default function ProgramSetupScreen({
     editing ? (program?.plannedBlockCount ?? recommended.blockCount) : recommended.blockCount,
   );
   const [reviewDate, setReviewDate] = useState(
-    program?.requestedReviewDate ?? countdownCompDate ?? '',
+    (editing ? program?.requestedReviewDate : null) ?? countdownCompDate ?? '',
   );
   const [schemaType, setSchemaType] = useState<SchemaType>(
     editing ? (program?.schemaType ?? recommended.schemaType) : recommended.schemaType,

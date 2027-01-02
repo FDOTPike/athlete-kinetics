@@ -31,8 +31,10 @@
  *
  * Run: npm run verify:native-config
  */
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KNOWN_SHA256 } from '../scripts/embedder-integrity.mjs';
 import {
@@ -1166,6 +1168,64 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     'falsifier: silently exiting the 60 s post-restore loop with restoreOfferHandled == false fails the restore race contract',
     !hasPostRestoreOfferLoop(silentDeadlineExitPostRestore),
   );
+  // SpringBoard refuses to open an app the simulator is still installing (run
+  // 52046520201). No code of the app has run then. Only that refusal, at a
+  // test's first launch, may be followed by one more run of the test.
+  const refusedFn = runner.match(/^refused_while_installing\(\) \{\n[\s\S]*?\n\}/m)?.[0] ?? '';
+  const refused = (fn, log) => spawnSync('bash', ['-c', `${fn}\nrefused_while_installing <(cat)`], { input: log }).status === 0;
+  const BUSY = 'Busy ("Application "com.pikemethods.training" is installing or uninstalling, and cannot be launched").';
+  const repeatsOnlyThatRefusal = (fn, script) => fn !== ''
+    && refused(fn, `AKUI launch 1: x\n${BUSY}\n`)
+    && !refused(fn, `AKUI launch 1: x\nAKUI launch 2: y\n${BUSY}\n`)
+    && !refused(fn, "AKUI launch 1: x\nApplication 'com.pikemethods.training' does not have a process ID\n")
+    && !refused(fn, 'AKUI launch 1: x\nerror: the app shell did not appear within 90 s\n')
+    && !refused(fn, '')
+    && (script.match(/^\s*run_ui_test \|\| code=\$\?$/gm) ?? []).length === 2
+    && /if \[ "\$code" -ne 0 \] && refused_while_installing "\$OUT\/\$test\.log"; then\n\s*echo "::warning [^\n]*\n(?:(?!\n  fi\n)[\s\S])*?run_ui_test \|\| code=\$\?\n  fi\n/.test(script);
+  check('the UI test script repeats a test once, only when the simulator refused its first launch while installing the app',
+    repeatsOnlyThatRefusal(refusedFn, runner));
+  check('falsifier: repeating after any failed launch, after a later launch, or more than once fails closed',
+    !repeatsOnlyThatRefusal("refused_while_installing() {\n  grep -q 'launch' \"$1\"\n}", runner)
+      && !repeatsOnlyThatRefusal("refused_while_installing() {\n  grep -q 'is installing or uninstalling' \"$1\"\n}", runner)
+      && !repeatsOnlyThatRefusal(refusedFn, runner.replace('    run_ui_test || code=$?\n  fi\n', '    run_ui_test || code=$?\n    run_ui_test || code=$?\n  fi\n')));
+  const countFn = runner.match(/^count_crash_reports\(\) \{\n[\s\S]*?\n\}/m)?.[0] ?? '';
+  check('the UI launch warning uses the checked diagnostic count',
+    runner.includes('CRASHES=$(count_crash_reports "$HOME/Library/Logs/DiagnosticReports" "$OUT/simulator.json")')
+      && runner.includes('crash reports since the simulator started: $CRASHES'));
+  const reportsDir = mkdtempSync(join(tmpdir(), 'ak-ios-reports-'));
+  try {
+    const counts = (expected, stub = '', folder = 'reports') => {
+      const script = ['set -euo pipefail', countFn, stub,
+        'result=$(count_crash_reports "$1" simulator.json)', 'echo "$result"', 'echo continued'].join('\n');
+      const run = spawnSync('bash', ['-c', script, 'test', folder], { cwd: reportsDir, encoding: 'utf8' });
+      return run.status === 0 && run.stdout.replaceAll('\r', '') === expected + '\ncontinued\n';
+    };
+    const stamp = join(reportsDir, 'simulator.json');
+    writeFileSync(stamp, '');
+    utimesSync(stamp, 100, 100);
+    check('no diagnostics folder counts zero and testing continues', counts('0'));
+    mkdirSync(join(reportsDir, 'reports'));
+    check('an empty diagnostics folder counts zero and testing continues', counts('0'));
+    const old = join(reportsDir, 'reports', 'AthleteKinetics-old.ips');
+    writeFileSync(old, '');
+    utimesSync(old, 10, 10);
+    writeFileSync(join(reportsDir, 'reports', 'other.ips'), '');
+    writeFileSync(join(reportsDir, 'reports', 'AthleteKinetics-new.ips'), '');
+    check('only a matching report newer than simulator start counts', counts('1'));
+    const unknown = 'NOT VERIFIED — the search failed';
+    // chmod cannot force EACCES for every runner (including root).
+    writeFileSync(join(reportsDir, 'denied.cjs'),
+      "require('node:fs').lstatSync = () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); };");
+    check('denied traversal is not an absent diagnostics directory',
+      counts(unknown, 'node() { command node --require ./denied.cjs "$@"; }', 'denied/reports'));
+    check('failed and partial searches report uncertainty and testing continues',
+      counts(unknown, 'find() { return 1; }')
+        && counts(unknown, "find() { printf 'partial.ips\\000'; return 1; }"));
+    symlinkSync(join(reportsDir, 'reports'), join(reportsDir, 'linked'), 'junction');
+    check('a linked diagnostics directory counts its reports', counts('1', '', 'linked'));
+  } finally {
+    rmSync(reportsDir, { recursive: true, force: true });
+  }
   // An app-wide tab tap after an accessibility audit twice left the previous
   // screen open (runs 50281024379 and 51846863206). test1 taps the shell's own
   // controls and checks each switch.

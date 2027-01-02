@@ -4,6 +4,7 @@ export { MigrationLineageError } from './migrationRunner';
 export * from './backup';
 export {
   archiveActiveTrainingBlock,
+  archiveFinishedTrainingProgram,
   insertTrainingProgram,
   linkTrainingBlockProgram,
   mapBaseProgramFocus,
