@@ -54,10 +54,15 @@ const exposure = (d: ReviewDay, s: ReviewSlot) => role(s) + '/' + isoWeekdayOfIs
 const count = (days: readonly ReviewDay[], week: number, s: ReviewSlot) =>
   days.filter(d => d.week === week).flatMap(d => d.slots).filter(row => key(row) === key(s)).length;
 
+export interface ProgressionOptions extends WeeklyOptions {
+  /** Preserve evidence and negative signals without releasing a higher target. */
+  readonly holdAdvancement?: boolean;
+}
+
 export type ProgressionReview = ProgrammingReview & { readonly decisions: readonly Decision[] };
 
 export function reviewProgression(
-  input: BlockInput, options: WeeklyOptions, logs: readonly ExposureLog[],
+  input: BlockInput, options: ProgressionOptions, logs: readonly ExposureLog[],
 ): ProgressionReview {
   return replay(input, options, logs, new Map());
 }
@@ -65,7 +70,7 @@ export function reviewProgression(
 /** Only a contiguous run of the same athlete's synthetic blocks can carry
  * evidence forward. Build it from the last actual comparison, never raw logs. */
 export function reviewProgressionSeries(
-  blocks: readonly BlockInput[], options: WeeklyOptions, logs: readonly ExposureLog[],
+  blocks: readonly BlockInput[], options: ProgressionOptions, logs: readonly ExposureLog[],
 ): ProgressionReview[] {
   const previous = new Map<string, Previous>();
   return blocks.map((input, i) => {
@@ -91,7 +96,7 @@ export function reviewProgressionSeries(
 }
 
 function replay(
-  input: BlockInput, options: WeeklyOptions, logs: readonly ExposureLog[], previous: Map<string, Previous>,
+  input: BlockInput, options: ProgressionOptions, logs: readonly ExposureLog[], previous: Map<string, Previous>,
 ): ProgressionReview {
   const opener = input.macroBlockIndex && input.macroBlockIndex > 1
     ? reviewWeeklyWork({ ...input, macroBlockIndex: 1, longitudinalControl: {
@@ -191,7 +196,7 @@ function replay(
       const objective = input.profile.objective;
       // Release only a step the chosen scheme already offers. Do not combine
       // rising attendance, sets, reps and effort. Skill and speed require review.
-      if (!day.deload && evidence === 'met' && sameFrequency
+      if (!options.holdAdvancement && !day.deload && evidence === 'met' && sameFrequency
         && s.purpose !== 'technique' && s.purpose !== 'speed' && s.purpose !== 'low_fatigue') {
         if ((objective === 'hypertrophy' || objective === 'endurance') && s.amount > ref.amount) {
           amount = nextStep(s, 'amount', ref.amount, day.week);

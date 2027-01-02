@@ -40,8 +40,8 @@ export function reviewReturn(
   }
   // A declared break or unknown history can request the existing introductory
   // comparison independently of experience. A calendar gap alone cannot.
-  const introductory = (reason === 'after_break' || daysSinceTraining === null)
-    && input.longitudinalControl?.introductoryWeek1 !== true;
+  const holdAdvancement = reason === 'after_break' || daysSinceTraining === null;
+  const introductory = holdAdvancement && input.longitudinalControl?.introductoryWeek1 !== true;
   // The generator suppresses autopilot corrections in an introductory week.
   // Keep a report with existing controls on its original path rather than
   // risking the loss of a reduction. This is not a clinical classification.
@@ -54,7 +54,7 @@ export function reviewReturn(
   } : input;
   // Keep rehab's access gates and effort ceiling even when a separate goal is
   // known. Changing the objective underneath a saved program is out of scope.
-  const comparison = reviewProgression(candidate, options, logs);
+  const comparison = reviewProgression(candidate, { ...options, holdAdvancement }, logs);
   const original = introductory ? generateBlock(input) : comparison.baseline;
   return { ...prior, status: 'comparison_only', original, comparison } as const;
 }
