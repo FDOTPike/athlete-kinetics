@@ -2,7 +2,7 @@
  * Replay one generated block against completed exposures, in date order.
  * This is a comparison, never a writer or a substitute for a stop decision.
  */
-import { targetPct, type BlockInput, type GeneratorMovement } from './blockGenerator';
+import { addDaysIso, BLOCK_WEEKS, targetPct, type BlockInput, type GeneratorMovement } from './blockGenerator';
 import type { Objective } from './types';
 import type { ProgrammingReview, ReviewDay, ReviewSlot } from './programmingReview';
 import { reviewWeeklyWork, type WeeklyOptions } from './weeklyWorkReview';
@@ -39,22 +39,58 @@ function outcome(
   const { slot, date } = previous;
   const matches = logs.filter(l => l.date === date && l.movementId === slot.movementId);
   const log = matches[0];
-  if (implement === undefined || matches.length !== 1 || log.finished !== true || log.objective !== objective
-    || log.implement !== implement || log.unit !== slot.unit
-    || log.sets.length === 0 || log.sets.some(s => !Number.isSafeInteger(s.amount)
+  if (matches.length !== 1 || log.objective !== objective
+    || log.implement !== implement || log.unit !== slot.unit) return 'unknown';
+  if (log.techniqueMet === false || log.recovered === false || log.loadMet === false) return 'missed';
+  if (implement === undefined || log.finished !== true || log.sets.length === 0 || log.sets.some(s => !Number.isSafeInteger(s.amount)
       || s.amount < 0 || !Number.isFinite(s.rpe) || s.rpe < 0 || s.rpe > 10)) return 'unknown';
-  if (log.techniqueMet === false || log.recovered === false || log.loadMet === false
-    || log.sets.length < slot.sets || log.sets.some(s => s.amount < slot.amount || s.rpe > slot.targetRpe)) return 'missed';
+  if (log.sets.length < slot.sets || log.sets.some(s => s.amount < slot.amount || s.rpe > slot.targetRpe)) return 'missed';
   return log.techniqueMet === true && log.recovered === true && log.loadMet === true ? 'met' : 'unknown';
 }
 
-const key = (s: ReviewSlot) => [s.movementId, s.purpose, s.unit].join('/');
+const key = (s: ReviewSlot) => [s.movementId, s.purpose, s.unit, s.fixed].join('/');
 const count = (days: readonly ReviewDay[], week: number, s: ReviewSlot) =>
   days.filter(d => d.week === week).flatMap(d => d.slots).filter(row => key(row) === key(s)).length;
 
+export type ProgressionReview = ProgrammingReview & { readonly decisions: readonly Decision[] };
+
 export function reviewProgression(
   input: BlockInput, options: WeeklyOptions, logs: readonly ExposureLog[],
-): ProgrammingReview & { readonly decisions: readonly Decision[] } {
+): ProgressionReview {
+  return replay(input, options, logs, new Map());
+}
+
+/** Only a contiguous run of the same athlete's synthetic blocks can carry
+ * evidence forward. Build it from the last actual comparison, never raw logs. */
+export function reviewProgressionSeries(
+  blocks: readonly BlockInput[], options: WeeklyOptions, logs: readonly ExposureLog[],
+): ProgressionReview[] {
+  const previous = new Map<string, Previous>();
+  return blocks.map((input, i) => {
+    const prior = blocks[i - 1];
+    if (prior) {
+      if (input.startDate !== addDaysIso(prior.startDate, BLOCK_WEEKS * 7) || input.profile.objective !== prior.profile.objective
+        || input.profile.training_age !== prior.profile.training_age || input.longitudinalControl?.introductoryWeek1
+        || input.competitionDate || prior.competitionDate) previous.clear();
+      for (const [k, v] of previous) {
+        const id = v.slot.movementId;
+        const a = prior.movements.find(m => m.movement_id === id);
+        const b = input.movements.find(m => m.movement_id === id);
+        if (!a || !b || a.plannedImplement !== b.plannedImplement || a.pattern !== b.pattern
+          || a.progressionGroup !== b.progressionGroup || a.chainAdvancementReps !== b.chainAdvancementReps
+          // Only the last working week before the planned deload can carry over.
+          || v.date < addDaysIso(prior.startDate, (BLOCK_WEEKS - 2) * 7)) previous.delete(k);
+      }
+    }
+    const result = replay(input, options, logs, previous);
+    if (result.baseline.recovery) previous.clear();
+    return result;
+  });
+}
+
+function replay(
+  input: BlockInput, options: WeeklyOptions, logs: readonly ExposureLog[], previous: Map<string, Previous>,
+): ProgressionReview {
   const opener = input.macroBlockIndex && input.macroBlockIndex > 1
     ? reviewWeeklyWork({ ...input, macroBlockIndex: 1, longitudinalControl: {
         ...input.longitudinalControl, introductoryWeek1: true,
@@ -68,7 +104,6 @@ export function reviewProgression(
   const decisions: Decision[] = [];
   if (plan.baseline.recovery) return { ...plan, decisions };
   const conflicts = [...plan.conflicts];
-  const previous = new Map<string, Previous>();
   const movements = new Map(input.movements.map(m => [m.movement_id, m]));
   // Use the actual opening prescription as the reference, even when the caller
   // has explicitly advanced the program's macro position without logging work.
@@ -77,6 +112,12 @@ export function reviewProgression(
     for (const s of d.slots) if (!initial.has(key(s))) initial.set(key(s), s);
   }
   const days: ReviewDay[] = [];
+  // Release at most the next distinct offered value. A late success must not
+  // collect every step that the athlete previously missed.
+  const nextStep = (slot: ReviewSlot, field: 'amount' | 'targetRpe', from: number, week: number) =>
+    Math.min(slot[field], ...plan.days.filter(d => d.week <= week && !d.deload)
+      .flatMap(d => d.slots).filter(row => key(row) === key(slot) && row[field] > from)
+      .map(row => row[field]));
   for (const day of plan.days) {
     const slots: ReviewSlot[] = [];
     for (const s of day.slots) {
@@ -107,12 +148,17 @@ export function reviewProgression(
         continue;
       }
       if (day.deload && count(days, day.week, s) >= count(days, day.week - 1, s)) {
+        conflicts.push(`${day.date}/${k}: no matching deload exposure`);
         record('deload');
         continue;
       }
       let amount = Math.min(s.amount, ref.amount);
       let targetRpe = Math.min(s.targetRpe, ref.targetRpe);
-      const sets = Math.min(s.sets, day.deload ? Math.ceil(ref.sets / 2) : ref.sets);
+      // Compare volume with the same weekday, not the immediately preceding
+      // day. A planned 2+1 distribution must not ratchet down to 1+1.
+      const peer = days.find(d => d.date === addDaysIso(day.date, -7))?.slots.find(row => key(row) === k);
+      const volume = peer?.sets ?? initial.get(k)?.sets ?? ref.sets;
+      const sets = Math.min(s.sets, day.deload ? Math.ceil(volume / 2) : volume);
       let action: Decision['action'] = day.deload ? 'deload' : evidence === 'missed' ? 'review' : 'hold';
       const sameFrequency = count(plan.days, day.week, s) <= count(plan.days, day.week - 1, s);
       const objective = input.profile.objective;
@@ -121,11 +167,11 @@ export function reviewProgression(
       if (!day.deload && evidence === 'met' && sameFrequency
         && s.purpose !== 'technique' && s.purpose !== 'speed' && s.purpose !== 'low_fatigue') {
         if ((objective === 'hypertrophy' || objective === 'endurance') && s.amount > ref.amount) {
-          amount = s.amount;
+          amount = nextStep(s, 'amount', ref.amount, day.week);
           action = 'reps';
         } else if ((objective === 'strength' || objective === 'gpp' || objective === 'hybrid')
           && s.targetRpe > ref.targetRpe && amount === ref.amount) {
-          targetRpe = s.targetRpe;
+          targetRpe = nextStep(s, 'targetRpe', ref.targetRpe, day.week);
           action = 'effort';
         }
       }

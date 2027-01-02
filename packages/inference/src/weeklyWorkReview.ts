@@ -102,6 +102,10 @@ export function reviewWeeklyWork(input: BlockInput, options: WeeklyOptions): Pro
       reserve(next, 1);
       spend(next, 1);
     }
+    const delivered = new Set(rows.filter(e => e.assigned > 0).map(e => e.slot.movementId));
+    for (const id of new Set(rows.map(e => e.slot.movementId))) {
+      if (!delivered.has(id)) conflicts.push(`Week ${week}/${id}: no exposure within constraints`);
+    }
     // Introductory frequency and set reductions cannot both expire into a spike.
     if (week === 1 && input.longitudinalControl?.introductoryWeek1) {
       ceiling = Math.min(ceiling, ceiling - available);

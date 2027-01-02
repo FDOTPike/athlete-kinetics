@@ -1,7 +1,7 @@
 // Synthetic inputs only. No live prescriptions or movement classifications.
 import { DEFAULT_PROFILE, MOVEMENT_PATTERNS, generateBlock } from '@ak/inference';
 import { targetPct } from '../../../../packages/inference/src/blockGenerator';
-import { reviewProgression } from '../../../../packages/inference/src/progressionReview';
+import { reviewProgression, reviewProgressionSeries } from '../../../../packages/inference/src/progressionReview';
 import { reviewWeeklyWork } from '../../../../packages/inference/src/weeklyWorkReview';
 import { reviewProgramming } from '../../../../packages/inference/src/programmingReview';
 
@@ -50,13 +50,21 @@ test('a replacement with the same pattern and name cannot inherit another ID’s
 test.each([
   [{ timePolicy: { defaultSets: 2, targetSeconds: 75 } }, 'seconds', 75],
   [{ plannedImplement: 'Bodyweight' }, 'reps', 14],
-  [{ progressionGroup: 'practice', chainAdvancementReps: 16 }, 'reps', 16],
 ])('preserves fixed work %j', (metadata, unit, amount) => {
   const input = inputFor();
   Object.assign(movement(input, 'hinge'), metadata);
   expect(first(reviewProgramming(input, { rules }), 'hinge')).toMatchObject({
     fixed: true, amount, unit, maxLoadFraction: null,
   });
+});
+
+test.each([[undefined, 8], [16, 16]])('a ladder protects the rep floor %s without freezing exposure', (bar, amount) => {
+  const input = inputFor();
+  Object.assign(movement(input, 'hinge'), { progressionGroup: 'practice', chainAdvancementReps: bar });
+  const result = reviewProgramming(input, { rules });
+  expect(first(result, 'hinge')).toMatchObject({ fixed: false, unit: 'reps', amount });
+  expect(result.conflicts.join(' ')).toContain('ladder floor');
+  expect(result.days.at(-1).slots.find(s => s.pattern === 'hinge').amount).toBe(5);
 });
 
 test('explicit sets, reps and effort survive a conflicting movement rule', () => {
@@ -67,10 +75,19 @@ test('explicit sets, reps and effort survive a conflicting movement rule', () =>
   });
 });
 
+function expectProtected(result, day) {
+  const original = result.baseline.sessions.find(s => s.session_date === day.date);
+  expect(day.slots.length).toBeGreaterThan(0);
+  expect(day.slots).toHaveLength(original.slots.length);
+  original.slots.forEach((s, i) => expect(day.slots[i]).toMatchObject({
+    movementId: s.movement_id, fixed: true, sets: s.sets, amount: s.reps, targetRpe: s.target_rpe,
+  }));
+}
+
 test('halt protects every day', () => {
   const result = reviewProgramming(inputFor({}, { flawReport: { globalGuardrail: { halt: true } } }), { rules });
   expect(result.days.length).toBeGreaterThan(0);
-  for (const day of result.days) expect(day.slots.every(s => s.fixed)).toBe(true);
+  for (const day of result.days) expectProtected(result, day);
 });
 
 test.each(['2026-12-01', '2027-01-02', '2027-03-12', '2027-01-19'])('protect only actual taper %s', competitionDate => {
@@ -79,7 +96,7 @@ test.each(['2026-12-01', '2027-01-02', '2027-03-12', '2027-01-19'])('protect onl
   if (competitionDate === '2027-01-19') {
     const taper = result.days.filter(d => d.week === 3);
     expect(taper.length).toBeGreaterThan(0);
-    expect(taper.every(day => day.slots.every(s => s.fixed))).toBe(true);
+    for (const day of taper) expectProtected(result, day);
   }
 });
 
@@ -214,6 +231,12 @@ test.each([true, false])('partial variation mapping cannot suppress hinge protec
   expect(result.conflicts.join(' ')).toContain('protected exposure collision');
 });
 
+test('complete omission under a tight allowance is explicit', () => {
+  const result = reviewWeeklyWork(inputFor(), { rules, weeklySets: 1 });
+  expect(totals(result.days)).toEqual([1, 1, 1, 1]);
+  expect(result.conflicts.join(' ')).toContain('no exposure within constraints');
+});
+
 const singleDay = (objective = 'gpp', other = {}) => {
   const input = inputFor({ objective, weekly_frequency: 1 }, {
     programDays: [{ day_index: 1, focus: 'full' }], ...other,
@@ -308,4 +331,57 @@ test('a working ceiling of one cannot double the deload sets', () => {
   expect(result.baseline.sessions.map(d => d.slots[0].sets)).toEqual([1, 1, 1, 2]);
   expect(result.days.map(d => d.slots[0].sets)).toEqual([1, 1, 1, 1]);
   expect(result.conflicts.join(' ')).toContain('no reduction in work');
+});
+
+test('one late success releases only the first missed effort step', () => {
+  const input = singleDay();
+  const days = reviewProgression(input, settings, []).days;
+  const met = reviewProgression(input, settings, [logFor(days[1])]);
+  const [opening, next, later] = met.baseline.sessions.map(d => d.slots[0].target_rpe);
+  expect(later).toBeGreaterThan(next);
+  expect(met.days.slice(0, 3).map(d => d.slots[0].targetRpe)).toEqual([opening, opening, next]);
+  const all = reviewProgression(input, settings, [logFor(days[0]), logFor(days[1])]);
+  expect(all.days[2].slots[0].targetRpe).toBe(later);
+});
+
+test.each([3, 4])('a smaller second exposure cannot ratchet down the first, budget %i', weeklySets => {
+  const input = inputFor({ weekly_frequency: 2 }, {
+    programDays: [1, 3].map(day_index => ({ day_index, focus: 'full' })),
+  });
+  input.movements = [movement(input, 'hinge')];
+  const result = reviewProgression(input, { rules, weeklySets }, []);
+  expect(totals(result.days).slice(0, 3)).toEqual([weeklySets, weeklySets, weeklySets]);
+});
+
+test('a fixed exposure cannot consume the comparison for a flexible day', () => {
+  const input = inputFor({ weekly_frequency: 2 }, { programDays: [
+    { day_index: 1, focus: 'full', slot_overrides: [{ slot_index: 1, sets: 2, reps: 5 }] },
+    { day_index: 3, focus: 'full' },
+  ] });
+  const result = reviewProgression(input, settings, []);
+  for (const w of [1, 2, 3]) {
+    expect(weekRows(result.days, w).filter(s => s.pattern === 'squat').map(s => s.fixed)).toEqual([true, false]);
+  }
+});
+
+test('an explicit negative recovery signal survives an unfinished session', () => {
+  const input = singleDay();
+  const [day] = reviewProgression(input, settings, []).days;
+  const result = reviewProgression(input, settings, [{ ...logFor(day), recovered: false, finished: false }]);
+  expect(decision(result, 2)).toMatchObject({ evidence: 'missed', action: 'review' });
+});
+
+test('twelve weeks can use earned steps only from comparable prior work', () => {
+  const blocks = ['2027-01-02', '2027-01-30', '2027-02-27'].map((startDate, i) =>
+    singleDay('gpp', { startDate, macroBlockIndex: i + 1, longitudinalControl: { introductoryWeek1: i === 0 } }));
+  const empty = reviewProgressionSeries(blocks, settings, []);
+  const logs = empty.flatMap(r => r.days.filter(d => !d.deload).map(d => logFor(d)));
+  const trained = reviewProgressionSeries(blocks, settings, logs);
+  expect(decision(empty[1], 1).evidence).toBe('unknown');
+  expect(decision(trained[1], 1).evidence).toBe('met');
+  expect(decision(trained[2], 1).evidence).toBe('met');
+  movement(blocks[1], 'squat').plannedImplement = 'DB';
+  const changed = reviewProgressionSeries(blocks, settings, logs);
+  expect(decision(changed[1], 1).evidence).toBe('unknown');
+  expect(decision(changed[2], 1).evidence).toBe('unknown');
 });

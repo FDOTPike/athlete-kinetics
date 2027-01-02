@@ -8,6 +8,7 @@ import {
   type BlockInput, type BlockPlan, type PlannedSessionPlan, type PlannedSlotPlan,
 } from './blockGenerator';
 import { applyPurposeLimits, type RoutineStressPurpose } from './routineMicrocycle';
+import { DEFAULT_ADVANCEMENT_POLICY } from './progressionEngine';
 import type { MovementPattern } from './types';
 
 export interface MovementRule {
@@ -75,17 +76,29 @@ export function reviewProgramming(input: BlockInput, options: ReviewOptions): Pr
       || preference?.routine_assignment != null
       || preference?.slot_overrides?.some(o => o.slot_index === slot.slot_index) === true
       || slot.athleteOverride !== undefined || slot.backOff !== undefined
-      || movement.progressionGroup !== undefined || isPurelyBodyweight(movement)
+      || isPurelyBodyweight(movement)
       || timed !== undefined || rounds;
     const dose = { sets: slot.sets, reps: slot.reps, targetRpe: slot.target_rpe };
-    const perSide = !fixed && rule?.perSide === true;
-    if (fixed && rule?.perSide) {
+    const chain = movement.progressionGroup !== undefined;
+    const perSide = !fixed && !chain && rule?.perSide === true;
+    if ((fixed || chain) && rule?.perSide) {
       conflicts.push(`${day.session_date}/${slot.slot_index}: protected dose has unresolved per-side units`);
     }
     if (!fixed && rule) {
       // The existing total is an upper bound. Never double a generic rep target.
       if (perSide) dose.reps = Math.floor(dose.reps / 2);
       applyPurposeLimits(dose, rule.purpose);
+      // L2 protects the working rep floor, not every set or exposure. Never
+      // raise the generator's target in a deload or in a special strength row.
+      if (chain) {
+        const bar = movement.chainAdvancementReps ?? DEFAULT_ADVANCEMENT_POLICY.requiredReps;
+        const minimum = Math.min(slot.reps, bar);
+        if (dose.reps < minimum && day.phase !== 'deload') {
+          conflicts.push(`${day.session_date}/${slot.slot_index}: role conflicts with ladder floor`);
+          dose.reps = minimum;
+        }
+        if (rule.perSide) dose.reps = slot.reps;
+      }
     }
     return {
       movementId: slot.movement_id, slotIndex: slot.slot_index, pattern: movement.pattern,
