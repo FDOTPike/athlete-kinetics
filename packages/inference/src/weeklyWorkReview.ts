@@ -24,7 +24,7 @@ export function reviewWeeklyWork(input: BlockInput, options: WeeklyOptions): Pro
     if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError('Invalid weekly set limit');
   }
   const plan = reviewProgramming(input, options);
-  if (plan.baseline.recovery) return plan;
+  // Recovery rows are fixed. Include them in accounting without trimming them.
   const conflicts = [...plan.conflicts];
   const movements = new Map(input.movements.map(m => [m.movement_id, m]));
   const days = [...plan.days].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
