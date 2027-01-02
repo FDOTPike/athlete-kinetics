@@ -1,6 +1,7 @@
 // Synthetic inputs only. No live prescriptions or movement classifications.
 import { DEFAULT_PROFILE, MOVEMENT_PATTERNS, generateBlock } from '@ak/inference';
 import { targetPct } from '../../../../packages/inference/src/blockGenerator';
+import { reviewProgression, reviewProgressionSeries } from '../../../../packages/inference/src/progressionReview';
 import { reviewWeeklyWork } from '../../../../packages/inference/src/weeklyWorkReview';
 import { reviewProgramming } from '../../../../packages/inference/src/programmingReview';
 
@@ -292,4 +293,270 @@ test('complete omission under a tight allowance is explicit', () => {
   const result = reviewWeeklyWork(inputFor(), { rules, weeklySets: 1 });
   expect(totals(result.days)).toEqual([1, 1, 1, 1]);
   expect(result.conflicts.join(' ')).toContain('no exposure within constraints');
+});
+
+const singleDay = (objective = 'gpp', other = {}) => {
+  const input = inputFor({ objective, weekly_frequency: 1 }, {
+    programDays: [{ day_index: 1, focus: 'full' }], ...other,
+  });
+  input.movements.forEach(m => { m.plannedImplement = 'BB'; });
+  return input;
+};
+const settings = { rules, weeklySets: 90 };
+const logFor = (day, objective = 'gpp', pattern = 'squat') => {
+  const s = day.slots.find(slot => slot.pattern === pattern);
+  return { date: day.date, movementId: s.movementId, unit: s.unit, objective,
+    implement: 'BB', finished: true, recovered: true, techniqueMet: true, loadMet: true,
+    sets: Array.from({ length: s.sets }, () => ({ amount: s.amount, rpe: s.targetRpe })) };
+};
+const decision = (result, week, pattern = 'squat') =>
+  result.decisions.find(d => d.date === result.days[week - 1].date && d.movementId === id(pattern));
+
+test.each([
+  [{}, 'met', 'effort'],
+  [{ finished: false }, 'unknown', 'hold'],
+  [{ recovered: null }, 'unknown', 'hold'],
+  [{ techniqueMet: false }, 'missed', 'review'],
+  [{ recovered: false }, 'missed', 'review'],
+  [{ loadMet: false }, 'missed', 'review'],
+  [{ sets: [{ amount: 1, rpe: 9 }] }, 'missed', 'review'],
+  [{ sets: [{ amount: NaN, rpe: 5 }] }, 'unknown', 'hold'],
+  [{ objective: 'strength' }, 'unknown', 'hold'],
+  [{ unit: 'seconds' }, 'unknown', 'hold'],
+  [{ implement: 'DB' }, 'unknown', 'hold'],
+  [{ date: '2027-01-30' }, 'unknown', 'hold'],
+])('only comparable completed evidence can release a scheduled step %j', (over, evidence, action) => {
+  const input = singleDay();
+  const [day] = reviewProgression(input, settings, []).days;
+  const result = reviewProgression(input, settings, [{ ...logFor(day), ...over }]);
+  expect(decision(result, 2)).toMatchObject({ evidence, action });
+  const [a, b] = result.days.map(d => d.slots[0]);
+  expect(b.targetRpe > a.targetRpe).toBe(action === 'effort');
+  expect(b.amount).toBe(a.amount);
+  expect(b.sets).toBe(a.sets);
+  expect(decision(result, 3)).toMatchObject({ evidence: 'unknown', action: 'hold' });
+});
+
+test('duplicate evidence and undeclared implements cannot authorize an increase', () => {
+  const input = singleDay();
+  const [day] = reviewProgression(input, settings, []).days;
+  const log = logFor(day);
+  expect(decision(reviewProgression(input, settings, [log, log]), 2).evidence).toBe('unknown');
+  delete movement(input, 'squat').plannedImplement;
+  expect(decision(reviewProgression(input, settings, [{ ...log, implement: undefined }]), 2).evidence)
+    .toBe('unknown');
+});
+
+test('hypertrophy wave allows reps after a met exposure, technical work holds', () => {
+  const input = singleDay('hypertrophy', { schemaType: 'WAVE' });
+  const days = reviewProgression(input, settings, []).days;
+  const logs = ['squat', 'rotation'].map(p => logFor(days[1], 'hypertrophy', p));
+  const result = reviewProgression(input, settings, logs);
+  expect(decision(result, 3)).toMatchObject({ evidence: 'met', action: 'reps' });
+  expect(decision(result, 3, 'rotation')).toMatchObject({ evidence: 'met', action: 'hold' });
+  expect(result.days[2].slots[0].targetRpe).toBeLessThanOrEqual(result.days[1].slots[0].targetRpe);
+});
+
+test.each(['beginner', 'intermediate', 'advanced', 'elite'])('no calendar-only increase over 12 weeks for %s', training_age => {
+  const plans = [1, 2, 3].map(macroBlockIndex => reviewProgression(inputFor({ training_age }, {
+    macroBlockIndex, longitudinalControl: { introductoryWeek1: macroBlockIndex === 1 },
+  }), settings, []));
+  expect(plans.map(p => working(p)[0].reps)).toEqual([14, 14, 15]);
+  const opening = totals(plans[0].days)[0];
+  for (const plan of plans) {
+    expect(Math.max(...totals(plan.days))).toBeLessThanOrEqual(opening);
+    expect(plan.days.flatMap(d => d.slots).every(s => s.amount <= 14 && s.targetRpe <= 5.5)).toBe(true);
+    expect(weekRows(plan.days, 3).length).toBeGreaterThan(0);
+    expect(plan.decisions.every(d => d.action !== 'reps' && d.action !== 'effort')).toBe(true);
+  }
+});
+
+test('deload is measured against delivered work', () => {
+  const plan = reviewProgression(singleDay('rehab'), settings, []);
+  const [a, b] = plan.days.slice(2).map(d => d.slots[0]);
+  expect(b.sets * b.amount).toBeLessThan(a.sets * a.amount);
+  expect(b.targetRpe).toBeLessThan(a.targetRpe);
+});
+
+test.each([[5, 5], [20, 14]])('cap deload reps at the lower of override %i and generated target', (reps, expected) => {
+  const input = singleDay('rehab');
+  input.programDays[0].slot_overrides = [{ slot_index: 1, sets: 3, reps }];
+  const fixed = reviewProgression(input, settings, []);
+  const [before, after] = fixed.days.slice(2).map(d => d.slots[0]);
+  expect(before.amount).toBe(reps);
+  expect(after.amount).toBe(expected);
+  expect(after.sets * after.amount).toBeLessThan(before.sets * before.amount);
+  expect(after.targetRpe).toBeLessThanOrEqual(before.targetRpe);
+  expect(fixed.baseline.sessions[3].slots[0].reps).toBe(14);
+  if (reps === 5) {
+    expect([before.sets * before.amount, after.sets * after.amount]).toEqual([15, 10]);
+    expect(after.maxLoadFraction).toBeLessThanOrEqual(targetPct(14, after.targetRpe));
+  }
+});
+
+test('a rep override cannot convert time to repetitions during deload', () => {
+  const input = singleDay('rehab');
+  movement(input, 'squat').timePolicy = { defaultSets: 2, targetSeconds: 40 };
+  input.programDays[0].slot_overrides = [{ slot_index: 1, sets: 3, reps: 5 }];
+  const result = reviewProgression(input, settings, []);
+  expect(result.days[3].slots[0]).toMatchObject({ amount: 40, sets: 2, unit: 'seconds' });
+  expect(result.conflicts.join(' ')).toContain('protected deload needs review');
+});
+
+test.each([
+  [2, 8, 7, false],
+  [3, 13, 14, true],
+  [4, 18, 14, false],
+])('count the real work in a protected hinge with %i sets', (sets, before, after, flag) => {
+  const input = singleDay('strength', {
+    programDays: [{ day_index: 1, focus: 'lower', slot_overrides: [{ slot_index: 2, sets }] }],
+  });
+  input.profile.equipment_inventory = ['barbell', 'bench', 'squat_rack'];
+  movement(input, 'hinge').required = ['barbell'];
+  const result = reviewProgression(input, { rules: new Map(), weeklySets: 90 }, []);
+  const [work, deload] = result.days.slice(2).map(d => d.slots.find(s => s.pattern === 'hinge'));
+  expect(work).toMatchObject({ fixed: true, amount: 3, sets, backOff: { sets: sets - 1, reps: 5 } });
+  expect(work.amount + work.backOff.sets * work.backOff.reps).toBe(before);
+  expect(deload.backOff).toBeUndefined();
+  expect(deload.sets * deload.amount).toBe(after);
+  const issues = result.conflicts.filter(c => c.includes('/' + id('hinge') + '/'));
+  expect(issues.some(c => c.includes('protected deload needs review'))).toBe(flag);
+  expect(issues.some(c => c.includes('no reduction in work'))).toBe(flag);
+});
+
+test('a working ceiling of one cannot double the deload sets', () => {
+  const input = singleDay('rehab', { longitudinalControl: { patternMrvSets: { squat: 1 } } });
+  const result = reviewProgression(input, settings, []);
+  expect(result.baseline.sessions.map(d => d.slots[0].sets)).toEqual([1, 1, 1, 2]);
+  expect(result.days.map(d => d.slots[0].sets)).toEqual([1, 1, 1, 1]);
+  expect(result.conflicts.join(' ')).toContain('no reduction in work');
+});
+
+test('one late success releases only the first missed effort step', () => {
+  const input = singleDay();
+  const days = reviewProgression(input, settings, []).days;
+  const met = reviewProgression(input, settings, [logFor(days[1])]);
+  const [opening, next, later] = met.baseline.sessions.map(d => d.slots[0].target_rpe);
+  expect(later).toBeGreaterThan(next);
+  expect(met.days.slice(0, 3).map(d => d.slots[0].targetRpe)).toEqual([opening, opening, next]);
+  const all = reviewProgression(input, settings, [logFor(days[0]), logFor(days[1])]);
+  expect(all.days[2].slots[0].targetRpe).toBe(later);
+});
+
+test.each([3, 4])('a smaller second exposure cannot ratchet down the first, budget %i', weeklySets => {
+  const input = inputFor({ weekly_frequency: 2 }, {
+    programDays: [1, 3].map(day_index => ({ day_index, focus: 'full' })),
+  });
+  input.movements = [movement(input, 'hinge')];
+  const result = reviewProgression(input, { rules, weeklySets }, []);
+  expect(totals(result.days).slice(0, 3)).toEqual([weeklySets, weeklySets, weeklySets]);
+});
+
+test('a fixed exposure cannot consume the comparison for a flexible day', () => {
+  const input = inputFor({ weekly_frequency: 2 }, { programDays: [
+    { day_index: 1, focus: 'full', slot_overrides: [{ slot_index: 1, sets: 2, reps: 5 }] },
+    { day_index: 3, focus: 'full' },
+  ] });
+  const result = reviewProgression(input, settings, []);
+  for (const w of [1, 2, 3]) {
+    expect(weekRows(result.days, w).filter(s => s.pattern === 'squat').map(s => s.fixed)).toEqual([true, false]);
+  }
+});
+
+test('an explicit negative recovery signal survives an unfinished session', () => {
+  const input = singleDay();
+  const [day] = reviewProgression(input, settings, []).days;
+  const result = reviewProgression(input, settings, [{ ...logFor(day), recovered: false, finished: false }]);
+  expect(decision(result, 2)).toMatchObject({ evidence: 'missed', action: 'review' });
+});
+
+test('distinct main and assistance exposures preserve their own targets', () => {
+  const input = inputFor({ objective: 'strength', weekly_frequency: 3 });
+  const opts = { ...settings, rules: new Map() };
+  const assigned = reviewWeeklyWork(input, opts);
+  const result = reviewProgression(input, opts, []);
+  const amounts = r => weekRows(r.days, 1).filter(s => s.pattern === 'hinge').map(s => s.amount);
+  expect(amounts(assigned)).toEqual([5, 8]);
+  expect(amounts(result)).toEqual(amounts(assigned));
+});
+
+test('the first conditioning day after an introductory week keeps its assigned carry', () => {
+  const input = inputFor({ objective: 'strength', weekly_frequency: 6 });
+  const assigned = reviewWeeklyWork(input, settings);
+  const result = reviewProgression(input, settings, []);
+  const carries = (r, week) => weekRows(r.days, week).filter(s => s.pattern === 'carry');
+  expect(carries(assigned, 1)).toHaveLength(0);
+  expect(carries(assigned, 2).length).toBeGreaterThan(0);
+  expect(carries(result, 2)).toHaveLength(carries(assigned, 2).length);
+});
+
+function allMet(objective) {
+  const input = singleDay(objective);
+  const opts = { rules: new Map(), weeklySets: 90 };
+  const logs = [];
+  for (const week of [0, 1]) {
+    const day = reviewProgression(input, opts, logs).days[week];
+    logs.push(logFor(day, objective));
+  }
+  return reviewProgression(input, opts, logs);
+}
+
+test('only earned strength steps may raise the load ceiling while reps fall', () => {
+  const met = allMet('strength');
+  const empty = reviewProgression(singleDay('strength'), settings, []);
+  expect(met.days.slice(0, 3).map(d => d.slots[0].amount)).toEqual([5, 4, 3]);
+  expect(met.days[2].slots[0].maxLoadFraction).toBeGreaterThan(met.days[0].slots[0].maxLoadFraction);
+  expect(empty.days[2].slots[0].maxLoadFraction).toBeLessThanOrEqual(empty.days[0].slots[0].maxLoadFraction);
+  expect(met.days[2].slots[0].targetRpe).toBe(met.days[0].slots[0].targetRpe);
+});
+
+test.each(['hypertrophy', 'gpp', 'endurance', 'weight_loss'])('met LINEAR work can release effort at flat reps for %s', objective => {
+  const result = allMet(objective);
+  const [a, , c] = result.days.map(d => d.slots[0]);
+  expect(c.amount).toBe(a.amount);
+  expect(c.targetRpe).toBeGreaterThan(a.targetRpe);
+  expect(c.sets).toBeLessThanOrEqual(a.sets);
+});
+
+test.each(['LINEAR', 'WAVE', 'STEP', 'APRE'])('one earned change at most, with protected goals held on %s', schemaType => {
+  for (const objective of ['strength', 'power', 'hypertrophy', 'endurance', 'gpp', 'hybrid', 'rehab', 'weight_loss']) {
+    const input = singleDay(objective, { schemaType });
+    for (const technical of [false, true]) {
+      const opts = { ...settings, rules: technical ? new Map([[id('squat'), { purpose: 'technique' }]]) : new Map() };
+      const logs = [];
+      for (const week of [1, 2]) {
+        const before = reviewProgression(input, opts, logs);
+        logs.push(logFor(before.days[week - 1], objective));
+        const after = reviewProgression(input, opts, logs);
+        const [a, b] = after.days.slice(week - 1, week + 1).map(day => day.slots[0]);
+        expect(a.pattern).toBe('squat');
+        expect(b.pattern).toBe('squat');
+        // Effort and its implied load are one channel. Neither can accompany a rep gain.
+        const channels = [b.amount > a.amount, b.sets > a.sets,
+          b.targetRpe > a.targetRpe || b.maxLoadFraction > a.maxLoadFraction];
+        const hold = technical || objective === 'power' || objective === 'rehab';
+        expect(channels.filter(Boolean).length).toBeLessThanOrEqual(hold ? 0 : 1);
+        expect(decision(after, week + 1).evidence).toBe('met');
+        const locked = { ...opts, holdAdvancement: true };
+        const heldLogs = reviewProgression(input, locked, []).days.slice(0, week).map(d => logFor(d, objective));
+        expect(decision(reviewProgression(input, locked, heldLogs), week + 1))
+          .toMatchObject({ action: 'hold', evidence: 'met' });
+      }
+    }
+  }
+});
+
+test('twelve weeks can use earned steps only from comparable prior work', () => {
+  const blocks = ['2027-01-02', '2027-01-30', '2027-02-27'].map((startDate, i) =>
+    singleDay('gpp', { startDate, macroBlockIndex: i + 1, longitudinalControl: { introductoryWeek1: i === 0 } }));
+  const empty = reviewProgressionSeries(blocks, settings, []);
+  const logs = empty.flatMap(r => r.days.filter(d => !d.deload).map(d => logFor(d)));
+  const trained = reviewProgressionSeries(blocks, settings, logs);
+  expect(decision(empty[1], 1).evidence).toBe('unknown');
+  expect(decision(trained[1], 1).evidence).toBe('met');
+  expect(decision(trained[2], 1).evidence).toBe('met');
+  movement(blocks[1], 'squat').plannedImplement = 'DB';
+  const changed = reviewProgressionSeries(blocks, settings, logs);
+  expect(decision(changed[1], 1).evidence).toBe('unknown');
+  expect(decision(changed[2], 1).evidence).toBe('unknown');
 });
