@@ -423,6 +423,13 @@ test.each([false, true].flatMap(paused => [false, true].map(gated => [paused, ga
     expect(view.getByText('Your program is finished. Your current block stays active if you reassess your goal.')).toBeTruthy();
     expect(view.queryByText('Your program is finished. Reassess your goal, or set up a new block.')).toBeNull();
     expectNoEmptyBlockPrompts(view);
+    if (!gated) {
+      fireEvent.press(view.getByText('Start without a planned session'));
+      fireEvent.press(view.getByText('Start an unplanned session'));
+      expect(view.getByText('No session is ready to start')).toBeTruthy();
+      expect(view.queryByLabelText('Go to Plan')).toBeNull();
+      fireEvent.press(view.getByText('Cancel'));
+    }
     fireEvent.press(view.getByText('Reassess goal'));
     expect(blocks()).toEqual(before);
     expect(programs().map((p) => p.status)).toEqual(['archived']);
@@ -454,6 +461,11 @@ test.each([false, true].flatMap(gated => [false, true].map(active => [gated, act
     view.rerender(<Screen />);
     expect(view.queryByText('Your program is finished.')).toBeNull();
     if (!active) expect(view.getByText(gated ? 'Start a new block' : 'Set up a four-week block')).toBeTruthy();
+    if (!gated && !active) {
+      fireEvent.press(view.getByText('Start without a planned session'));
+      fireEvent.press(view.getByText('Start an unplanned session'));
+      expect(view.getByLabelText('Go to Plan')).toBeTruthy();
+    }
     expect(view.getByText(active
       ? 'Your program is finished. Your current block stays active if you reassess your goal.'
       : 'Your program is finished. Reassess your goal, or set up a new block.')).toBeTruthy();

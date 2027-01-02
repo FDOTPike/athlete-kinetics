@@ -1906,22 +1906,26 @@ function AvailableBlockScreen({ onSessionStarted, onOpenLibrary }: BlockScreenPr
               {emptyStartPromptOpen ? (
                 <View style={styles.card} testID="empty-free-form-start-card">
                   <Text style={styles.cardTitle}>No session is ready to start</Text>
-                  <Text style={styles.bodyText}>
-                    Open your plan to see your next session.
-                  </Text>
-                  <PrimaryButton
-                    label="Go to Plan"
-                    onPress={() => {
-                      setEmptyStartPromptOpen(false);
-                      setConfirmUnplannedStart(false);
-                      nav?.setTab('coach');
-                      // With a program the Manage block section is hidden, so open the program editor.
-                      if (program != null) setEditingProgram(true);
-                      else if (block === null) setShowChooser(true);
-                      else openManageBlock();
-                    }}
-                    accessibilityLabel="Go to Plan"
-                  />
+                  {!blockDetailsMissing && (
+                    <>
+                      <Text style={styles.bodyText}>
+                        Open your plan to see your next session.
+                      </Text>
+                      <PrimaryButton
+                        label="Go to Plan"
+                        onPress={() => {
+                          setEmptyStartPromptOpen(false);
+                          setConfirmUnplannedStart(false);
+                          nav?.setTab('coach');
+                          // With a program the Manage block section is hidden, so open the program editor.
+                          if (program != null) setEditingProgram(true);
+                          else if (block === null) setShowChooser(true);
+                          else openManageBlock();
+                        }}
+                        accessibilityLabel="Go to Plan"
+                      />
+                    </>
+                  )}
                   <QuietAction
                     label="Cancel"
                     onPress={() => {
