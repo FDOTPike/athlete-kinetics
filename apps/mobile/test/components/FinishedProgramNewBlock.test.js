@@ -219,6 +219,29 @@ test('the form Plan opens for a finished program can be saved', () => {
   expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
 });
 
+test('a new dated plan uses the upcoming competition rather than the finished review date', () => {
+  const meet = addDaysIso(state().today, 42);
+  expect(state().saveSport({
+    sportId: 'powerlifting', outcomeId: 'bigger_competition_lifts', experienceId: '2_to_5_years',
+    otherSportName: null, practiceSessionsPerWeek: 0, matchesPerWeek: 2,
+    typicalSessionMinutes: null, competitionDate: meet,
+  })).toBe(true);
+  const old = addDaysIso(state().today, -1);
+  mockDriver.raw.prepare("UPDATE training_program SET start_date = ?, horizon_kind = 'date', requested_review_date = ?, planned_end_date = ? WHERE program_id = ?")
+    .run(addDaysIso(old, -28), old, old, finished.programId);
+  state().refreshProgram();
+  expect(state().program).toMatchObject({ status: 'review_due', requestedReviewDate: old });
+  const onComplete = jest.fn();
+  const view = render(<ProgramSetupScreen onComplete={onComplete} onCancel={jest.fn()} />);
+  fireEvent.press(view.getByLabelText('Fine-tune your program (optional)'));
+  expect(view.getByPlaceholderText('YYYY-MM-DD').props.value).toBe(meet);
+  fireEvent.press(view.getByRole('button', { name: 'Create program' }));
+  expect(onComplete).toHaveBeenCalledTimes(1);
+  expect(programs().map((p) => p.status)).toEqual(['archived', 'active']);
+  expect(state().program.requestedReviewDate).toBe(meet);
+  expect(state().sport.competitionDate).toBe(meet);
+});
+
 test.each([false, true])('an active block missed by the screen still prevents program creation (pause = %s)', (paused) => {
   if (paused) state().beginSuspension('injury', Date.now());
   const { refreshBlock } = state();

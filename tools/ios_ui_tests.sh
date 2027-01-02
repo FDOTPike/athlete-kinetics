@@ -81,7 +81,13 @@ refused_while_installing() {
 # present that partial count as complete or stop the remaining UI tests.
 count_crash_reports() {
   local count
-  if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+  # Bash file tests cannot distinguish absence from denied traversal.
+  # lstat also keeps a dangling link distinct from a missing directory.
+  if [ ! -d "$1" ] && node -e '
+    try { require("node:fs").lstatSync(process.argv[1]); }
+    catch (e) { if (e.code === "ENOENT") process.exit(0); }
+    process.exit(1);
+  ' -- "$1" 2>/dev/null; then
     echo 0
   elif [ -d "$1" ] && count=$(find -H "$1" -type f -name 'AthleteKinetics*' -newer "$2" -print0 2>/dev/null | LC_ALL=C tr -cd '\000' | wc -c | tr -d '[:space:]'); then
     echo "$count"

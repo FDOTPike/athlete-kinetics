@@ -1213,6 +1213,11 @@ console.log('[N10] CI user-interaction tests (XCUITest)');
     writeFileSync(join(reportsDir, 'reports', 'AthleteKinetics-new.ips'), '');
     check('only a matching report newer than simulator start counts', counts('1'));
     const unknown = 'NOT VERIFIED — the search failed';
+    // chmod cannot force EACCES for every runner (including root).
+    writeFileSync(join(reportsDir, 'denied.cjs'),
+      "require('node:fs').lstatSync = () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); };");
+    check('denied traversal is not an absent diagnostics directory',
+      counts(unknown, 'node() { command node --require ./denied.cjs "$@"; }', 'denied/reports'));
     check('failed and partial searches report uncertainty and testing continues',
       counts(unknown, 'find() { return 1; }')
         && counts(unknown, "find() { printf 'partial.ips\\000'; return 1; }"));
