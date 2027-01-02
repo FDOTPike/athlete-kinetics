@@ -1,6 +1,7 @@
 // Synthetic inputs only. No live prescriptions or movement classifications.
 import { DEFAULT_PROFILE, MOVEMENT_PATTERNS, generateBlock } from '@ak/inference';
 import { targetPct } from '../../../../packages/inference/src/blockGenerator';
+import { reviewProgression } from '../../../../packages/inference/src/progressionReview';
 import { reviewWeeklyWork } from '../../../../packages/inference/src/weeklyWorkReview';
 import { reviewProgramming } from '../../../../packages/inference/src/programmingReview';
 
@@ -211,4 +212,100 @@ test.each([true, false])('partial variation mapping cannot suppress hinge protec
   expect(weekRows(result.days, 1).filter(s => s.pattern === 'hinge').map(s => s.movementId))
     .toEqual([id('hinge'), 101]);
   expect(result.conflicts.join(' ')).toContain('protected exposure collision');
+});
+
+const singleDay = (objective = 'gpp', other = {}) => {
+  const input = inputFor({ objective, weekly_frequency: 1 }, {
+    programDays: [{ day_index: 1, focus: 'full' }], ...other,
+  });
+  input.movements.forEach(m => { m.plannedImplement = 'BB'; });
+  return input;
+};
+const settings = { rules, weeklySets: 90 };
+const logFor = (day, objective = 'gpp', pattern = 'squat') => {
+  const s = day.slots.find(slot => slot.pattern === pattern);
+  return { date: day.date, movementId: s.movementId, unit: s.unit, objective,
+    implement: 'BB', finished: true, recovered: true, techniqueMet: true, loadMet: true,
+    sets: Array.from({ length: s.sets }, () => ({ amount: s.amount, rpe: s.targetRpe })) };
+};
+const decision = (result, week, pattern = 'squat') =>
+  result.decisions.find(d => d.date === result.days[week - 1].date && d.movementId === id(pattern));
+
+test.each([
+  [{}, 'met', 'effort'],
+  [{ finished: false }, 'unknown', 'hold'],
+  [{ recovered: null }, 'unknown', 'hold'],
+  [{ techniqueMet: false }, 'missed', 'review'],
+  [{ recovered: false }, 'missed', 'review'],
+  [{ loadMet: false }, 'missed', 'review'],
+  [{ sets: [{ amount: 1, rpe: 9 }] }, 'missed', 'review'],
+  [{ sets: [{ amount: NaN, rpe: 5 }] }, 'unknown', 'hold'],
+  [{ objective: 'strength' }, 'unknown', 'hold'],
+  [{ unit: 'seconds' }, 'unknown', 'hold'],
+  [{ implement: 'DB' }, 'unknown', 'hold'],
+  [{ date: '2027-01-30' }, 'unknown', 'hold'],
+])('only comparable completed evidence can release a scheduled step %j', (over, evidence, action) => {
+  const input = singleDay();
+  const [day] = reviewProgression(input, settings, []).days;
+  const result = reviewProgression(input, settings, [{ ...logFor(day), ...over }]);
+  expect(decision(result, 2)).toMatchObject({ evidence, action });
+  const [a, b] = result.days.map(d => d.slots[0]);
+  expect(b.targetRpe > a.targetRpe).toBe(action === 'effort');
+  expect(b.amount).toBe(a.amount);
+  expect(b.sets).toBe(a.sets);
+  expect(decision(result, 3)).toMatchObject({ evidence: 'unknown', action: 'hold' });
+});
+
+test('duplicate evidence and undeclared implements cannot authorize an increase', () => {
+  const input = singleDay();
+  const [day] = reviewProgression(input, settings, []).days;
+  const log = logFor(day);
+  expect(decision(reviewProgression(input, settings, [log, log]), 2).evidence).toBe('unknown');
+  delete movement(input, 'squat').plannedImplement;
+  expect(decision(reviewProgression(input, settings, [{ ...log, implement: undefined }]), 2).evidence)
+    .toBe('unknown');
+});
+
+test('hypertrophy wave allows reps after a met exposure, technical work holds', () => {
+  const input = singleDay('hypertrophy', { schemaType: 'WAVE' });
+  const days = reviewProgression(input, settings, []).days;
+  const logs = ['squat', 'rotation'].map(p => logFor(days[1], 'hypertrophy', p));
+  const result = reviewProgression(input, settings, logs);
+  expect(decision(result, 3)).toMatchObject({ evidence: 'met', action: 'reps' });
+  expect(decision(result, 3, 'rotation')).toMatchObject({ evidence: 'met', action: 'hold' });
+  expect(result.days[2].slots[0].targetRpe).toBeLessThanOrEqual(result.days[1].slots[0].targetRpe);
+});
+
+test.each(['beginner', 'intermediate', 'advanced', 'elite'])('no calendar-only increase over 12 weeks for %s', training_age => {
+  const plans = [1, 2, 3].map(macroBlockIndex => reviewProgression(inputFor({ training_age }, {
+    macroBlockIndex, longitudinalControl: { introductoryWeek1: macroBlockIndex === 1 },
+  }), settings, []));
+  expect(plans.map(p => working(p)[0].reps)).toEqual([14, 14, 15]);
+  const opening = totals(plans[0].days)[0];
+  for (const plan of plans) {
+    expect(Math.max(...totals(plan.days))).toBeLessThanOrEqual(opening);
+    expect(plan.days.flatMap(d => d.slots).every(s => s.amount <= 14 && s.targetRpe <= 5.5)).toBe(true);
+    expect(weekRows(plan.days, 3).length).toBeGreaterThan(0);
+    expect(plan.decisions.every(d => d.action !== 'reps' && d.action !== 'effort')).toBe(true);
+  }
+});
+
+test('deload is measured against delivered work, including a protected override reversal', () => {
+  const plan = reviewProgression(singleDay('rehab'), settings, []);
+  const [a, b] = plan.days.slice(2).map(d => d.slots[0]);
+  expect(b.sets * b.amount).toBeLessThan(a.sets * a.amount);
+  expect(b.targetRpe).toBeLessThan(a.targetRpe);
+  const input = singleDay('rehab');
+  input.programDays[0].slot_overrides = [{ slot_index: 1, sets: 3, reps: 5 }];
+  const fixed = reviewProgression(input, settings, []);
+  expect(fixed.days.slice(2).map(d => d.slots[0].sets * d.slots[0].amount)).toEqual([15, 28]);
+  expect(fixed.conflicts.join(' ')).toContain('protected deload needs review');
+});
+
+test('a working ceiling of one cannot double the deload sets', () => {
+  const input = singleDay('rehab', { longitudinalControl: { patternMrvSets: { squat: 1 } } });
+  const result = reviewProgression(input, settings, []);
+  expect(result.baseline.sessions.map(d => d.slots[0].sets)).toEqual([1, 1, 1, 2]);
+  expect(result.days.map(d => d.slots[0].sets)).toEqual([1, 1, 1, 1]);
+  expect(result.conflicts.join(' ')).toContain('no reduction in work');
 });
