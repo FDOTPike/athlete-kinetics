@@ -57,32 +57,42 @@ test.each([
   });
 });
 
-test.each([[undefined, 8], [16, 16]])('a ladder protects the rep floor %s without freezing exposure', (bar, amount) => {
-  const input = inputFor();
-  Object.assign(movement(input, 'hinge'), { progressionGroup: 'practice', chainAdvancementReps: bar });
-  const result = reviewProgramming(input, { rules });
-  expect(first(result, 'hinge')).toMatchObject({ fixed: false, unit: 'reps', amount });
-  expect(result.conflicts.join(' ')).toContain('ladder floor');
-  expect(result.days.at(-1).slots.find(s => s.pattern === 'hinge').amount).toBe(5);
+test.each([[undefined, 8], [16, 16]])('protect the bodyweight ladder floor %s independently of loaded work', (bar, amount) => {
+  const input = inputFor({ objective: 'strength', weekly_frequency: 1 });
+  const m = movement(input, 'squat');
+  Object.assign(m, { progressionGroup: 'practice', chainAdvancementReps: bar, plannedImplement: 'Bodyweight' });
+  const opts = { rules: new Map() };
+  expect(first(reviewProgramming(input, opts), 'squat')).toMatchObject({ fixed: true, amount });
+  m.plannedImplement = 'BB';
+  expect(first(reviewProgramming(input, opts), 'squat').amount).toBe(5);
+  expect(m.progressionGroup).toBe('practice');
 });
 
-test.each([['BB', true], [undefined, true], ['Bodyweight', false]])(
-  'distinguish the strength ladder from the actual prescription for %s', (implement, conflict) => {
-    const input = inputFor({ objective: 'strength', weekly_frequency: 1 }, {
-      programDays: [{ day_index: 1, focus: 'full' }],
-    });
-    const squat = movement(input, 'squat');
-    squat.plannedImplement = implement;
-    const reps = result => result.baseline.sessions.slice(0, 3).map(s => s.slots[0].reps);
-    const control = reviewProgramming(input, { rules: new Map() });
-    squat.progressionGroup = 'squat-competition';
-    const ladder = reviewProgramming(input, { rules: new Map() });
-    expect(reps(ladder)).toEqual([8, 8, 8]);
-    if (conflict) expect(reps(control)).toEqual([5, 4, 3]);
-    expect(ladder.conflicts.some(c => c.includes('ladder changes'))).toBe(conflict);
-    expect(control.conflicts).toEqual([]);
-  },
-);
+test.each(['squat', 'push_h', 'hinge'])('a loaded primary %s uses its goal with real ladder membership', pattern => {
+  const input = inputFor({ objective: 'strength', weekly_frequency: 1 }, {
+    programDays: [{ day_index: 1, focus: pattern === 'hinge' ? 'lower' : 'full' }],
+  });
+  const m = movement(input, pattern);
+  Object.assign(m, { progressionGroup: 'fixture', plannedImplement: 'BB' });
+  const result = reviewProgramming(input, { rules: new Map() });
+  expect(result.days.slice(0, 3).map(d => d.slots.find(s => s.pattern === pattern)?.amount)).toEqual([5, 4, 3]);
+  expect(result.baseline.sessions.slice(0, 3).map(d => d.slots.find(s => s.movement_id === m.movement_id)?.reps))
+    .toEqual([8, 8, 8]);
+});
+
+test('a missing implement is explicitly under review and cannot inherit the loaded rule', () => {
+  const input = inputFor({ objective: 'strength', weekly_frequency: 1 });
+  movement(input, 'squat').progressionGroup = 'fixture';
+  const result = reviewProgramming(input, { rules: new Map([[id('squat'), { purpose: 'heavy' }]]) });
+  expect(first(result, 'squat').amount).toBe(8);
+  expect(result.conflicts.some(c => c.includes('undeclared implement'))).toBe(true);
+});
+
+test('a loaded ladder movement can be counted per side without doubling the total', () => {
+  const input = inputFor();
+  Object.assign(movement(input, 'rotation'), { progressionGroup: 'fixture', plannedImplement: 'KB' });
+  expect(first(reviewProgramming(input, { rules }), 'rotation')).toMatchObject({ amount: 5, unit: 'reps_each_side' });
+});
 
 test('explicit sets, reps and effort survive a conflicting movement rule', () => {
   const input = inputFor({}, { programDays: [{ day_index: 1, focus: 'full',
