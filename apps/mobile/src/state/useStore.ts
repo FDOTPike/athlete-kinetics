@@ -3416,6 +3416,7 @@ interface PendingProgramCreation {
 
 const CURRENT_PLAN_ERROR = 'Archive the current block or program before creating another.';
 const BLOCK_NOT_READY = 'The current block is not ready to continue.';
+const ROUTINE_PROGRAM_ERROR = 'Standalone routines cannot replace a goal-program block. Manage the program instead.';
 class StaleBlockError extends Error {}
 
 // Check inside the write transaction. A pause block has no program link,
@@ -3433,6 +3434,16 @@ function requireVisibleBlock(d: DB, blockId: number | null, programId?: number):
     ))[0];
     if (active?.program_id !== programId) throw new StaleBlockError(BLOCK_NOT_READY);
   }
+}
+
+// Both standalone writes can overwrite a plan after its refresh failed.
+// Check the program separately because a pause block may have no program link.
+function requireStandaloneBlock(d: DB, visibleBlockId: number | null, activeProgramError: string): void {
+  const current = rowsOf<{ active: number }>(d.executeSync(
+    "SELECT EXISTS(SELECT 1 FROM training_program WHERE status = 'active') AS active",
+  ))[0];
+  if (Number(current?.active) !== 0) throw new StaleBlockError(activeProgramError);
+  requireVisibleBlock(d, visibleBlockId);
 }
 
 let pendingProgramCreation: PendingProgramCreation | null = null;
@@ -4403,16 +4414,115 @@ export const useStore = create<KineticsStore>()((set, get) => {
     });
     return true;
   };
-  const resyncRefusedPlan = (includeBlock: boolean): void => {
-    const refusal = get().error;
+  // A standalone block or routine is already saved. Retry only the read,
+  // once. The second failure must still reach the original error handler.
+  const refreshSavedStandaloneBlock = (): void => {
+    try { get().refreshBlock(); } catch { get().refreshBlock(); }
+  };
+  const resyncRefusedPlan = (includeBlock: boolean, refusal = get().error): boolean => {
+    let recovered = true;
     const reads = includeBlock ? [get().refreshProgram, get().refreshBlock] : [get().refreshProgram];
     for (const read of reads) {
       try { read(); } catch (e) {
         // Recover each part independently without masking the refusal.
         if (refusal === null) throw e;
+        recovered = false;
       }
     }
+    return recovered;
   };
+  const readCurrentProgram = (d: DB): TrainingProgram | null => {
+    const row = rowsOf<{
+      program_id: number; objective: string; start_date: string; horizon_kind: 'weeks' | 'date';
+      requested_review_date: string | null; planned_end_date: string; planned_block_count: number;
+      starting_macro_block_index: number; schema_type: SchemaType;
+      status: 'active' | 'review_due' | 'archived'; current_sequence_index: number;
+    }>(d.executeSync(
+      `SELECT tp.*, COALESCE(MAX(CASE WHEN NOT EXISTS (
+             SELECT 1 FROM block_suspension_origin bso WHERE bso.block_id = tbp.block_id
+           ) THEN tbp.sequence_index END), 0) AS current_sequence_index
+         FROM training_program tp
+         LEFT JOIN training_block_program tbp ON tbp.program_id = tp.program_id
+        WHERE tp.status IN ('active','review_due')
+        GROUP BY tp.program_id
+        ORDER BY tp.program_id DESC LIMIT 1`,
+    ))[0];
+    if (row === undefined) return null;
+    const days = rowsOf<{ day_index: number; focus: string }>(d.executeSync(
+      `SELECT tpd.day_index, COALESCE(tpdfe.focus, tpd.focus) AS focus
+         FROM training_program_day tpd
+         LEFT JOIN training_program_day_focus_ext tpdfe
+           ON tpdfe.program_id = tpd.program_id AND tpdfe.day_index = tpd.day_index
+        WHERE tpd.program_id = ? ORDER BY tpd.day_index`,
+      [row.program_id],
+    )).map((day) => ({ dayIndex: day.day_index, focus: day.focus }));
+    const movementPreferences = rowsOf<{
+      day_index: number; slot_index: number; pattern: MovementPattern; movement_id: number;
+    }>(d.executeSync(
+      `SELECT day_index, slot_index, pattern, movement_id
+         FROM training_program_movement_preference
+        WHERE program_id = ? ORDER BY day_index, slot_index`,
+      [row.program_id],
+    )).map((preference) => ({
+      dayIndex: preference.day_index, slotIndex: preference.slot_index,
+      pattern: preference.pattern, movementId: preference.movement_id,
+    }));
+    const scheduleModeRow = rowsOf<{ mode: ProgramScheduleMode }>(d.executeSync(
+      'SELECT mode FROM training_program_schedule_mode WHERE program_id = ?',
+      [row.program_id],
+    ))[0];
+    // Pre-078 legacy programs keep relative offset semantics unless explicitly updated.
+    const scheduleMode: ProgramScheduleMode = scheduleModeRow?.mode ?? 'relative_day_index';
+    const slotOverrides = rowsOf<{
+      day_index: number; slot_index: number; sets: number | null; reps: number | null; target_rpe: number | null;
+    }>(d.executeSync(
+      `SELECT day_index, slot_index, sets, reps, target_rpe
+         FROM training_program_slot_override
+        WHERE program_id = ? ORDER BY day_index, slot_index`,
+      [row.program_id],
+    )).map((ov) => ({
+      dayIndex: ov.day_index,
+      slotIndex: ov.slot_index,
+      ...(ov.sets !== null ? { sets: ov.sets } : {}),
+      ...(ov.reps !== null ? { reps: ov.reps } : {}),
+      ...(ov.target_rpe !== null ? { targetRpe: ov.target_rpe } : {}),
+    }));
+    const routineAssignmentRows = rowsOf<{
+      day_index: number; routine_template_id: number; routine_day_index: number; routine_name: string;
+    }>(d.executeSync(
+      `SELECT tpdr.day_index, tpdr.routine_template_id, tpdr.routine_day_index, rt.name AS routine_name
+         FROM training_program_day_routine tpdr
+         JOIN routine_template rt ON rt.routine_template_id = tpdr.routine_template_id
+        WHERE tpdr.program_id = ? ORDER BY tpdr.day_index`,
+      [row.program_id],
+    ));
+    const routineByProgramDay = new Map(routineAssignmentRows.map((ra) => [
+      ra.day_index,
+      {
+        routineTemplateId: ra.routine_template_id,
+        routineDayIndex: ra.routine_day_index,
+        routineName: ra.routine_name,
+      },
+    ]));
+    const routineAssignments = routineAssignmentRows.map((ra) => ({
+      dayIndex: ra.day_index,
+      routineTemplateId: ra.routine_template_id,
+      routineDayIndex: ra.routine_day_index,
+    }));
+    const daysWithRoutines: TrainingProgramDay[] = days.map((day) => {
+      const assignment = routineByProgramDay.get(day.dayIndex);
+      return assignment === undefined ? day : { ...day, routineAssignment: assignment };
+    });
+    return {
+      programId: row.program_id, objective: row.objective as UserProfile['objective'], startDate: row.start_date,
+      horizonKind: row.horizon_kind, requestedReviewDate: row.requested_review_date,
+      plannedEndDate: row.planned_end_date, plannedBlockCount: row.planned_block_count,
+      startingMacroBlockIndex: row.starting_macro_block_index, schemaType: row.schema_type,
+      status: row.status, currentSequenceIndex: row.current_sequence_index,
+      scheduleMode, days: daysWithRoutines, movementPreferences, slotOverrides, routineAssignments,
+    };
+  };
+
   const reportBlockFailure = (e: unknown): void => {
     set({ error: e instanceof Error ? e.message : String(e) });
     if (e instanceof StaleBlockError) resyncRefusedPlan(true);
@@ -6502,13 +6612,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
         updateTrainingProgramEndDate(d, pendingProgramContinuation.programId,
           pendingProgramContinuation.plannedEndDate, Date.now());
       } else if (programDraft === null) {
-        // A failed program read can make a program block look standalone.
-        // Only allow standalone replacement when SQLite agrees.
-        const current = rowsOf<{ active: number }>(d.executeSync(
-          "SELECT EXISTS(SELECT 1 FROM training_program WHERE status = 'active') AS active",
-        ))[0];
-        if (Number(current?.active) !== 0) throw new StaleBlockError(reviewRequired);
-        requireVisibleBlock(d, visibleBlockId);
+        requireStandaloneBlock(d, visibleBlockId, reviewRequired);
       }
       if (programDraft === null) archiveActiveTrainingBlock(d);
       d.executeSync(
@@ -6589,7 +6693,8 @@ export const useStore = create<KineticsStore>()((set, get) => {
         get().refreshSport();
         get().refreshFocusAndGoals();
       }
-      get().refreshBlock();
+      if (pendingProgramCreation === null && pendingProgramContinuation === null) refreshSavedStandaloneBlock();
+      else get().refreshBlock();
       get().refreshProgram();
     };
     // Prescription work can write support records. Run it only once and
@@ -6797,7 +6902,20 @@ export const useStore = create<KineticsStore>()((set, get) => {
       set({ error: "Today's workout cannot be rebuilt because its block's plan details are missing. Nothing was changed." });
       return false;
     }
-    const program = state.program;
+    // Same program ID does not mean the same preferences. An edit can
+    // commit while its follow-up read fails. Use the persisted overrides.
+    const rebuildError = "Today's workout could not be rebuilt in its place. Nothing was changed.";
+    try {
+      get().refreshProgram();
+    } catch {
+      set({ error: rebuildError });
+      return false;
+    }
+    const program = get().program;
+    if (program?.programId !== state.program?.programId || program?.status !== state.program?.status) {
+      reportBlockFailure(new StaleBlockError(rebuildError));
+      return false;
+    }
     const programDays: ProgramDayPreference[] | undefined = program?.status === 'active'
       ? buildProgramDayPreferences(
           program.days, program.movementPreferences, program.slotOverrides, program.routineAssignments,
@@ -6865,7 +6983,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     if (rebuilt === undefined
       || rebuilt.focus !== row.focus
       || (!fromRoutine && (rebuilt.session_date !== row.session_date || rebuilt.phase !== row.phase))) {
-      set({ error: "Today's workout could not be rebuilt in its place. Nothing was changed." });
+      set({ error: rebuildError });
       return false;
     }
     // No load goes up. A movement kept from today's plan keeps at most its planned
@@ -6907,6 +7025,10 @@ export const useStore = create<KineticsStore>()((set, get) => {
     const declaredIntents = readMovementLoadIntents(d);
     d.executeSync('BEGIN');
     try {
+      // The rebuild uses the visible program's slot overrides. A failed read
+      // can make an active goal program look like a standalone block.
+      if (program?.status === 'active') requireVisibleBlock(d, state.block.blockId, program.programId);
+      else requireStandaloneBlock(d, state.block.blockId, rebuildError);
       if (plannedSessionStarted(d, plan.plannedSessionId)) {
         throw new Error("Today's workout has already started, so it is not changed.");
       }
@@ -6925,7 +7047,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       d.executeSync('COMMIT');
     } catch (e) {
       d.executeSync('ROLLBACK');
-      set({ error: e instanceof Error ? e.message : String(e) });
+      reportBlockFailure(e instanceof StaleBlockError ? new StaleBlockError(rebuildError) : e);
       return false;
     }
     get().refreshBlock();
@@ -6934,99 +7056,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
   },
 
   refreshProgram: () => {
-    const d = getDb();
-    const row = rowsOf<{
-      program_id: number; objective: string; start_date: string; horizon_kind: 'weeks' | 'date';
-      requested_review_date: string | null; planned_end_date: string; planned_block_count: number;
-      starting_macro_block_index: number; schema_type: SchemaType;
-      status: 'active' | 'review_due' | 'archived'; current_sequence_index: number;
-    }>(d.executeSync(
-      `SELECT tp.*, COALESCE(MAX(CASE WHEN NOT EXISTS (
-             SELECT 1 FROM block_suspension_origin bso WHERE bso.block_id = tbp.block_id
-           ) THEN tbp.sequence_index END), 0) AS current_sequence_index
-         FROM training_program tp
-         LEFT JOIN training_block_program tbp ON tbp.program_id = tp.program_id
-        WHERE tp.status IN ('active','review_due')
-        GROUP BY tp.program_id
-        ORDER BY tp.program_id DESC LIMIT 1`,
-    ))[0];
-    if (row === undefined) {
-      set({ program: null });
-      return;
-    }
-    const days = rowsOf<{ day_index: number; focus: string }>(d.executeSync(
-      `SELECT tpd.day_index, COALESCE(tpdfe.focus, tpd.focus) AS focus
-         FROM training_program_day tpd
-         LEFT JOIN training_program_day_focus_ext tpdfe
-           ON tpdfe.program_id = tpd.program_id AND tpdfe.day_index = tpd.day_index
-        WHERE tpd.program_id = ? ORDER BY tpd.day_index`,
-      [row.program_id],
-    )).map((day) => ({ dayIndex: day.day_index, focus: day.focus }));
-    const movementPreferences = rowsOf<{
-      day_index: number; slot_index: number; pattern: MovementPattern; movement_id: number;
-    }>(d.executeSync(
-      `SELECT day_index, slot_index, pattern, movement_id
-         FROM training_program_movement_preference
-        WHERE program_id = ? ORDER BY day_index, slot_index`,
-      [row.program_id],
-    )).map((preference) => ({
-      dayIndex: preference.day_index, slotIndex: preference.slot_index,
-      pattern: preference.pattern, movementId: preference.movement_id,
-    }));
-    const scheduleModeRow = rowsOf<{ mode: ProgramScheduleMode }>(d.executeSync(
-      'SELECT mode FROM training_program_schedule_mode WHERE program_id = ?',
-      [row.program_id],
-    ))[0];
-    // Pre-078 legacy programs keep relative offset semantics unless explicitly updated.
-    const scheduleMode: ProgramScheduleMode = scheduleModeRow?.mode ?? 'relative_day_index';
-    const slotOverrides = rowsOf<{
-      day_index: number; slot_index: number; sets: number | null; reps: number | null; target_rpe: number | null;
-    }>(d.executeSync(
-      `SELECT day_index, slot_index, sets, reps, target_rpe
-         FROM training_program_slot_override
-        WHERE program_id = ? ORDER BY day_index, slot_index`,
-      [row.program_id],
-    )).map((ov) => ({
-      dayIndex: ov.day_index,
-      slotIndex: ov.slot_index,
-      ...(ov.sets !== null ? { sets: ov.sets } : {}),
-      ...(ov.reps !== null ? { reps: ov.reps } : {}),
-      ...(ov.target_rpe !== null ? { targetRpe: ov.target_rpe } : {}),
-    }));
-    const routineAssignmentRows = rowsOf<{
-      day_index: number; routine_template_id: number; routine_day_index: number; routine_name: string;
-    }>(d.executeSync(
-      `SELECT tpdr.day_index, tpdr.routine_template_id, tpdr.routine_day_index, rt.name AS routine_name
-         FROM training_program_day_routine tpdr
-         JOIN routine_template rt ON rt.routine_template_id = tpdr.routine_template_id
-        WHERE tpdr.program_id = ? ORDER BY tpdr.day_index`,
-      [row.program_id],
-    ));
-    const routineByProgramDay = new Map(routineAssignmentRows.map((ra) => [
-      ra.day_index,
-      {
-        routineTemplateId: ra.routine_template_id,
-        routineDayIndex: ra.routine_day_index,
-        routineName: ra.routine_name,
-      },
-    ]));
-    const routineAssignments = routineAssignmentRows.map((ra) => ({
-      dayIndex: ra.day_index,
-      routineTemplateId: ra.routine_template_id,
-      routineDayIndex: ra.routine_day_index,
-    }));
-    const daysWithRoutines: TrainingProgramDay[] = days.map((day) => {
-      const assignment = routineByProgramDay.get(day.dayIndex);
-      return assignment === undefined ? day : { ...day, routineAssignment: assignment };
-    });
-    set({ program: {
-      programId: row.program_id, objective: row.objective as UserProfile['objective'], startDate: row.start_date,
-      horizonKind: row.horizon_kind, requestedReviewDate: row.requested_review_date,
-      plannedEndDate: row.planned_end_date, plannedBlockCount: row.planned_block_count,
-      startingMacroBlockIndex: row.starting_macro_block_index, schemaType: row.schema_type,
-      status: row.status, currentSequenceIndex: row.current_sequence_index,
-      scheduleMode, days: daysWithRoutines, movementPreferences, slotOverrides, routineAssignments,
-    } });
+    set({ program: readCurrentProgram(getDb()) });
   },
 
   updateProgramPreferences: (input) => {
@@ -7039,6 +7069,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       set({ error: 'No active program to manage.' });
       return false;
     }
+    let committed = false;
     try {
       const preview = get().previewTrainingProgram(input);
       if (preview.plannedBlockCount < current.currentSequenceIndex) {
@@ -7056,6 +7087,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
       const d = getDb();
       const now = Date.now();
       const sportOnEdit = readSportProfile(d);
+      let savedProgram: TrainingProgram | null;
       d.executeSync('BEGIN');
       try {
         d.executeSync(
@@ -7106,12 +7138,20 @@ export const useStore = create<KineticsStore>()((set, get) => {
           'UPDATE athlete_profile SET weekly_frequency = ?, session_duration_cap_min = ?, base_rpe_cap = ?, updated_at_ms = ? WHERE profile_id = 1',
           [preview.days.length, nextCapMin, nextBaseRpeCap, now],
         );
+        // Read our own writes while a failed read can still roll them back.
+        // If both later refreshes fail, reopening the form must use this edit.
+        savedProgram = readCurrentProgram(d);
+        if (savedProgram?.programId !== current.programId || savedProgram.status !== 'active') {
+          throw new StaleBlockError(BLOCK_NOT_READY);
+        }
         d.executeSync('COMMIT');
+        committed = true;
       } catch (e) {
         d.executeSync('ROLLBACK');
         throw e;
       }
       set({
+        program: savedProgram,
         profile: {
           ...get().profile,
           weekly_frequency: preview.days.length,
@@ -7120,18 +7160,25 @@ export const useStore = create<KineticsStore>()((set, get) => {
         },
         error: null,
       });
-      if (input.baseRpeCap !== undefined && get().prescription !== null) {
-        get().computePrescription([]);
+      // As for creation, never repeat a committed edit or prescription work.
+      // A failed read should not prevent refreshing the other parts of Plan.
+      try {
+        if (input.baseRpeCap !== undefined && get().prescription !== null) get().computePrescription([]);
+      } finally {
+        const reads = [get().refreshProgram];
+        if (input.horizon.kind === 'date' && sportOnEdit !== null) reads.push(get().refreshSport, get().refreshFocusAndGoals);
+        for (const read of reads) {
+          try { read(); } catch {
+            try { read(); } catch (e) {
+              set({ error: e instanceof Error ? e.message : String(e) });
+            }
+          }
+        }
       }
-      if (input.horizon.kind === 'date' && sportOnEdit !== null) {
-        get().refreshSport();
-        get().refreshFocusAndGoals();
-      }
-      get().refreshProgram();
       return true;
     } catch (e) {
-      set({ error: e instanceof Error ? e.message : String(e) });
-      return false;
+      reportBlockFailure(e);
+      return committed;
     }
   },
 
@@ -7524,8 +7571,9 @@ export const useStore = create<KineticsStore>()((set, get) => {
   freezeRoutineTemplateToPlannedSession: (routineTemplateId, sessionDate, routineDayIndex = 1) => {
     if (get().session !== null) throw new Error('End the active session before replacing today\'s plan.');
     if (get().program?.status === 'active') {
-      throw new Error('Standalone routines cannot replace a goal-program block. Manage the program instead.');
+      throw new Error(ROUTINE_PROGRAM_ERROR);
     }
+    const visibleBlockId = get().block?.blockId ?? null;
     const d = getDb();
     const today = sessionDate ?? localToday();
     const template = get().routineTemplates.find((candidate) => candidate.routineTemplateId === routineTemplateId);
@@ -7596,6 +7644,7 @@ export const useStore = create<KineticsStore>()((set, get) => {
     let plannedSessionId = 0;
     let archivedPreviousBlock = false;
     try {
+      requireStandaloneBlock(d, visibleBlockId, ROUTINE_PROGRAM_ERROR);
       let blockRow: { block_id: number; start_date: string } | undefined = rowsOf<{ block_id: number; start_date: string }>(d.executeSync(
         "SELECT block_id, start_date FROM training_block WHERE status = 'active' ORDER BY block_id DESC LIMIT 1",
       ))[0];
@@ -7748,10 +7797,12 @@ export const useStore = create<KineticsStore>()((set, get) => {
       d.executeSync('COMMIT');
     } catch (error) {
       try { d.executeSync('ROLLBACK'); } catch { /* transaction already closed */ }
+      // The routine panel displays this thrown refusal locally. Do not pass it to the next form.
+      if (error instanceof StaleBlockError && resyncRefusedPlan(true, error.message)) set({ error: null });
       throw error;
     }
 
-    get().refreshBlock();
+    refreshSavedStandaloneBlock();
     return { plannedSessionId, archivedPreviousBlock };
   },
   /**
